@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Blish_HUD;
 
@@ -13,6 +14,10 @@ namespace Bytex.ModuleShared
     internal sealed class SavedClipboard
     {
         private static readonly Logger Logger = Logger.GetLogger(typeof(SavedClipboard));
+
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool OpenClipboard(IntPtr owner);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool EmptyClipboard();
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool CloseClipboard();
 
         private bool _restored;
 
@@ -31,12 +36,35 @@ namespace Bytex.ModuleShared
             _restored = true;
             try
             {
-                await ClipboardUtil.WindowsClipboardService.SetTextAsync(Text ?? "");
+                // SetTextAsync throws on empty text, so an empty clipboard is put back by clearing it.
+                if (string.IsNullOrEmpty(Text)) await ClearAsync();
+                else await ClipboardUtil.WindowsClipboardService.SetTextAsync(Text);
             }
             catch (Exception ex)
             {
                 Logger.Warn(ex, "Couldn't restore the clipboard.");
             }
+        }
+
+        /// <summary>Empties the clipboard, trying again for a moment if another program has it open.</summary>
+        private static async Task ClearAsync()
+        {
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                if (OpenClipboard(IntPtr.Zero))
+                {
+                    try
+                    {
+                        if (EmptyClipboard()) return;
+                    }
+                    finally
+                    {
+                        CloseClipboard();
+                    }
+                }
+                await Task.Delay(20);
+            }
+            throw new InvalidOperationException("The clipboard stayed in use by another program.");
         }
     }
 }
