@@ -21,7 +21,7 @@ A layout is a set of bars. One is shown at a time, and only the hotkeys of the i
 
 - **Make and manage them** in the settings, under Layouts: **New Layout**, and for each one its name, **Switch To**, **Duplicate** (copies its bars too), **Delete** (click twice if it has bars) and a hotkey that switches to it.
 - **Switch by themselves:** tick **Use on <character>** to show a layout whenever you play that character, or **Use as Any <profession>** for every character of that profession. A character's layout comes before its profession's. Switching by hand overrides them until you change character.
-- **Switch by hand:** a layout's hotkey, **Next Layout Hotkey**, **Switch Layout** on a bar's right-click menu, or the corner icon set to **Choose Layout**. Hotkeys say which layout they switched to.
+- **Switch by hand:** a layout's hotkey, **Next Layout Hotkey** or **Previous Layout Hotkey**, **Switch Layout** on a bar's right-click menu, or the corner icon set to **Choose Layout**. Hotkeys say which layout they switched to.
 - **Move bars between them:** while editing, right-click a bar for **Move to Layout** or **Copy to Layout**.
 
 Your bars from before layouts existed are in the first layout, **Main**.
@@ -68,6 +68,7 @@ Corner Icon:
 ### Layouts
 
 - **Next Layout Hotkey** (unset) – switches to the next layout, in the order they're listed.
+- **Previous Layout Hotkey** (unset) – switches to the previous layout, in the order they're listed.
 - The list of layouts, each with its name, **Switch To**, **Delete**, **Hotkey** (and **Clear**), **Duplicate**, **Use on <character>** and **Use as Any <profession>** (see [Layouts](#layouts)).
 - **New Layout** – add an empty layout, switch to it, and start editing its first bar.
 

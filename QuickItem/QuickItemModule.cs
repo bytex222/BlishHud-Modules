@@ -65,6 +65,7 @@ namespace Bytex.QuickItem
         private SettingEntry<UseClick> _useWith;
         private SettingEntry<bool> _showHotkeys;
         private SettingEntry<KeyBinding> _nextLayoutKey;
+        private SettingEntry<KeyBinding> _previousLayoutKey;
         private SettingEntry<KeyBinding> _depositKey;
         private SettingEntry<KeyBinding> _inventoryKey;
         private SettingEntry<bool> _closeInventory;
@@ -157,6 +158,9 @@ namespace Bytex.QuickItem
             _nextLayoutKey = settings.DefineSetting("NextLayoutKey", new KeyBinding(),
                 () => "Next Layout Hotkey",
                 () => "Switches to the next layout, in the order they're listed below. Kept from the game.");
+            _previousLayoutKey = settings.DefineSetting("PreviousLayoutKey", new KeyBinding(),
+                () => "Previous Layout Hotkey",
+                () => "Switches to the previous layout, in the order they're listed below. Kept from the game.");
 
             _depositKey = settings.DefineSetting("DepositMaterialsKey", new KeyBinding(),
                 () => "Deposit All Materials Hotkey",
@@ -203,7 +207,7 @@ namespace Bytex.QuickItem
                     ("New Bar", "Add an empty bar to this layout, in the middle of the screen, and start editing.", NewBar)),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _layoutsTab = _settingsWindow.AddTab("Layouts", SettingsWindow.Icons.Layouts, () => new SettingsWithValuesView(
-                new SettingsSection("Layouts", new SettingEntry[] { _nextLayoutKey },
+                new SettingsSection("Layouts", new SettingEntry[] { _nextLayoutKey, _previousLayoutKey },
                     ("New Layout", "Add an empty layout, switch to it, and start editing its first bar.", NewLayout))
                 {
                     BuildExtra = panel => LayoutsList.Build(panel, this),
@@ -284,6 +288,8 @@ namespace Bytex.QuickItem
             // Kept from the game, like the item hotkeys, so a key the game also uses does only this.
             _nextLayoutKey.Value.BlockSequenceFromGw2 = true;
             _nextLayoutKey.Value.Activated += NextLayoutKey_Activated;
+            _previousLayoutKey.Value.BlockSequenceFromGw2 = true;
+            _previousLayoutKey.Value.Activated += PreviousLayoutKey_Activated;
             _depositKey.Value.BlockSequenceFromGw2 = true;
             _depositKey.Value.Activated += DepositKey_Activated;
             _editBars.SettingChanged += EditBars_SettingChanged;
@@ -415,9 +421,10 @@ namespace Bytex.QuickItem
             _unloading.Cancel();
             _keyWindow?.Dispose();
             _keyWindow = null;
-            foreach (var key in new[] { _showBarsKey, _nextLayoutKey, _depositKey }) key.Value.Enabled = false;
+            foreach (var key in new[] { _showBarsKey, _nextLayoutKey, _previousLayoutKey, _depositKey }) key.Value.Enabled = false;
             _showBarsKey.Value.Activated -= ShowBarsKey_Activated;
             _nextLayoutKey.Value.Activated -= NextLayoutKey_Activated;
+            _previousLayoutKey.Value.Activated -= PreviousLayoutKey_Activated;
             _depositKey.Value.Activated -= DepositKey_Activated;
             _editBars.SettingChanged -= EditBars_SettingChanged;
             GameService.Graphics.SpriteScreen.Resized -= SpriteScreen_Resized;
@@ -492,6 +499,14 @@ namespace Bytex.QuickItem
             if (!HotkeysAllowed() || _store.Layouts.Count < 2) return;
             int index = _store.Layouts.IndexOf(_layout);
             SwitchLayout(_store.Layouts[(index + 1) % _store.Layouts.Count], announce: true);
+        }
+
+        private void PreviousLayoutKey_Activated(object sender, EventArgs e)
+        {
+            if (!HotkeysAllowed() || _store.Layouts.Count < 2) return;
+            int count = _store.Layouts.Count;
+            int index = _store.Layouts.IndexOf(_layout);
+            SwitchLayout(_store.Layouts[index < 0 ? count - 1 : (index + count - 1) % count], announce: true);
         }
 
         private void DepositKey_Activated(object sender, EventArgs e)
@@ -578,6 +593,7 @@ namespace Bytex.QuickItem
             bool on = !_inPvp;
             _showBarsKey.Value.Enabled = on;
             _nextLayoutKey.Value.Enabled = on;
+            _previousLayoutKey.Value.Enabled = on;
             _depositKey.Value.Enabled = on;
             if (!on) return;
 
