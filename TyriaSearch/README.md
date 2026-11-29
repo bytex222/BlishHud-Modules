@@ -41,16 +41,19 @@ What clicking and right-clicking do can be changed in the settings.
 
 ## Settings
 
-Left-click the Tyria Search icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
+Left-click the Tyria Search icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. The settings are in tabs down the window's left side: General, Search, Search Data, World Map, Portals and Chat, then **Information and Help** (the version, how to use the module and troubleshooting) and **Updates** (what's new in each version). Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
 
-### Search Window
+### General
 
-- **Register Corner Icon** (on) – show the Tyria Search icon at the top left. Its tooltip shows the Open Search Hotkey in square brackets after its name while one is set. Off: open the search with the hotkey.
-- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Open Search) – Open Settings, Open Search or Nothing.
 - **Open Search Hotkey** (unset) – shows or hides the search window.
 - **Left-Click a Result** (Copy Chat Link) and **Right-Click a Result** (Show Menu) – also Paste into Chat, Whisper to Yourself, Show on Map, Open Wiki Page, Copy Wiki Command or Toggle Favourite. A result with no chat link or map position opens its wiki page instead.
 
-### Search Options
+Corner Icon:
+
+- **Register Corner Icon** (on) – show the Tyria Search icon at the top left. Its tooltip shows the Open Search Hotkey in square brackets after its name while one is set. Off: open the search with the hotkey.
+- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Open Search) – Open Settings, Open Search or Nothing.
+
+### Search
 
 - **Search Waypoints**, **Search Points of Interest**, **Search Vistas**, **Search Portals**, **Search Renown Hearts**, **Search Hero Challenges**, **Search Mastery Points**, **Search Adventures** (all on) – which kinds of result to include. Turning one off (these or the ones below) also removes its category from the dropdown.
 - **Search NPCs**, **Search Events**, **Search Effects**, **Search Items**, **Search Skills**, **Search Traits** (all on).

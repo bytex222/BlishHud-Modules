@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Blish_HUD;
 using Bytex.ModuleShared;
+using Microsoft.Xna.Framework;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -48,14 +49,42 @@ namespace Bytex.QuickItem
         [JsonProperty("id")] public Guid Id { get; set; } = Guid.NewGuid();
         /// <summary>The layout the bar belongs to; null when it's in every layout.</summary>
         [JsonProperty("layout")] public Guid? Layout { get; set; }
-        /// <summary>Top left, in Blish HUD's UI units.</summary>
+        /// <summary>
+        /// The top left, in Blish HUD's UI units, counted from the screen point <see cref="AnchorX"/>, <see cref="AnchorY"/>.
+        /// </summary>
         [JsonProperty("x")] public int X { get; set; }
         [JsonProperty("y")] public int Y { get; set; }
+        /// <summary>
+        /// Where on the screen <see cref="X"/> and <see cref="Y"/> count from, as a fraction of its width and height:
+        /// 0 the left or top edge, 0.5 the middle, 1 the right or bottom edge. Like the game's own UI, a bar keeps its
+        /// distance from the nearest edge (or the middle) when the window, resolution or interface size changes.
+        /// </summary>
+        [JsonProperty("anchorX")] public float AnchorX { get; set; }
+        [JsonProperty("anchorY")] public float AnchorY { get; set; }
         [JsonProperty("columns")] public int Columns { get; set; } = 10;
         [JsonProperty("iconSize")] public int IconSize { get; set; } = 44;
         /// <summary>Shown only while this character is played; null on every character.</summary>
         [JsonProperty("character")] public string Character { get; set; }
         [JsonProperty("items")] public List<BarItem> Items { get; set; } = new List<BarItem>();
+
+        /// <summary>The top left on a screen of this size (in UI units).</summary>
+        public Point TopLeftOn(Point screen) =>
+            new Point((int)Math.Round(AnchorX * screen.X) + X, (int)Math.Round(AnchorY * screen.Y) + Y);
+
+        /// <summary>
+        /// Puts the bar's top left at a point on a screen of this size, counted from the screen's edge or middle in
+        /// whichever third of it the bar's middle is (its <paramref name="size"/>, items only).
+        /// </summary>
+        public void PlaceAt(Point topLeft, Point size, Point screen)
+        {
+            AnchorX = AnchorFor(topLeft.X + size.X / 2f, screen.X);
+            AnchorY = AnchorFor(topLeft.Y + size.Y / 2f, screen.Y);
+            X = topLeft.X - (int)Math.Round(AnchorX * screen.X);
+            Y = topLeft.Y - (int)Math.Round(AnchorY * screen.Y);
+        }
+
+        private static float AnchorFor(float middle, int length) =>
+            length <= 0 ? 0 : middle < length / 3f ? 0 : middle > length * 2 / 3f ? 1 : 0.5f;
 
         /// <summary>A copy with a new id, its items copied too.</summary>
         public Bar Copy()
@@ -87,7 +116,8 @@ namespace Bytex.QuickItem
     public sealed class BarStore
     {
         private static readonly Logger Logger = Logger.GetLogger<BarStore>();
-        private const int FileVersion = 2;
+        // 3: bars count from an anchor (AnchorX, AnchorY); before, x and y were from the top left.
+        private const int FileVersion = 3;
 
         private readonly string _path;
 
@@ -98,6 +128,12 @@ namespace Bytex.QuickItem
 
         /// <summary>True when there was no saved file: the player hasn't set anything up yet.</summary>
         public bool IsNew { get; private set; }
+
+        /// <summary>
+        /// True when the file is older than anchors: its bars' positions are from the screen's top left, and should be
+        /// given anchors (<see cref="Bar.PlaceAt"/>) at the screen size they're seen at now.
+        /// </summary>
+        public bool NeedsAnchors { get; set; }
 
         /// <summary>Raised after any change, once it's saved.</summary>
         public event Action Changed;
@@ -135,6 +171,7 @@ namespace Bytex.QuickItem
                     // Version 1 was just the bars. They become the first layout's.
                     Bars = json.ToObject<List<Bar>>() ?? new List<Bar>();
                     migrated = true;
+                    NeedsAnchors = true;
                 }
                 else
                 {
@@ -142,6 +179,7 @@ namespace Bytex.QuickItem
                     Bars = saved?.Bars ?? new List<Bar>();
                     Layouts = saved?.Layouts ?? new List<Layout>();
                     ChosenLayout = saved?.ChosenLayout ?? Guid.Empty;
+                    NeedsAnchors = (saved?.Version ?? 0) < 3;
                 }
             }
             catch (Exception ex)

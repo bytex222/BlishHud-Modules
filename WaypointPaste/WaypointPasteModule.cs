@@ -16,7 +16,6 @@ using Microsoft.Xna.Framework.Graphics;
 using Bytex.ModuleShared;
 using static Bytex.ModuleShared.ChatInput;
 using Mouse = Blish_HUD.Controls.Intern.Mouse;
-using MouseButton = Blish_HUD.Controls.Intern.MouseButton;
 
 namespace Bytex.WaypointPaste
 {
@@ -36,10 +35,6 @@ namespace Bytex.WaypointPaste
         private const string ModuleName = "Waypoint Paste";
 
         [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
-        [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref NativePoint point);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct NativePoint { public int X, Y; }
 
         // The desktop across all monitors; a monitor left of or above the main one has negative coordinates.
         private const int SmXVirtualScreen = 76, SmYVirtualScreen = 77, SmCxVirtualScreen = 78, SmCyVirtualScreen = 79;
@@ -66,7 +61,7 @@ namespace Bytex.WaypointPaste
         private Texture2D _icon32; // the corner icon's, drawn at 32 px
         private Texture2D _iconHover32;
         private RegisteredCornerIcon _cornerIcon;
-        private StandardWindow _settingsWindow;
+        private SettingsWindow _settingsWindow;
 
         private ClickMarker _clickMarker;
         // The marker is also shown until then, after the position is set or changed.
@@ -135,14 +130,20 @@ namespace Bytex.WaypointPaste
         // Blish HUD's settings page only opens the module's own settings window.
         public override IView GetSettingsView() => new OpenSettingsView(OpenSettingsWindow);
 
-        private IView SettingsView() => new SettingsWithValuesView(ModuleParameters.SettingsManager.ModuleSettings);
-
-        private void OpenSettingsWindow()
+        private void AddSettingsTabs()
         {
-            if (_settingsWindow == null) return; // not loaded yet
-            if (!_settingsWindow.Visible) _settingsWindow.Show(SettingsView());
-            _settingsWindow.BringWindowToFront();
+            _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _pasteKey, _waypoint, _useClipboardFirst }),
+                new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
+            _settingsWindow.AddTab("Auto-Click", SettingsWindow.Icons.Mouse, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _autoClickLink, _setClickPositionKey, _clickX, _clickY, _showClickPosition, _clickWaitMs })));
+            _settingsWindow.AddTab("Chat", SettingsWindow.Icons.Chat, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs })));
+            _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
+            _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
+
+        private void OpenSettingsWindow() => _settingsWindow?.Open(); // null until loaded
 
         // Textures are loaded here rather than in Initialize, as Blish HUD's module guide asks.
         protected override Task LoadAsync()
@@ -156,15 +157,8 @@ namespace Bytex.WaypointPaste
                 rightClickOnRelease: true, _iconLeftClick, _iconRightClick);
             _cornerIcon.ShowKeybind(_pasteKey);
             // The same window as the other modules' settings, so they look alike.
-            _settingsWindow = new StandardWindow(AsyncTexture2D.FromAssetId(155997), new Rectangle(25, 26, 560, 640), new Rectangle(40, 50, 540, 590))
-            {
-                Parent = GameService.Graphics.SpriteScreen,
-                Title = "Waypoint Paste",
-                Subtitle = "Settings",
-                Emblem = _icon,
-                Id = "bytex.waypointpaste.settings",
-                SavesPosition = true,
-            };
+            _settingsWindow = new SettingsWindow("Waypoint Paste", _icon, "bytex.waypointpaste.settings");
+            AddSettingsTabs();
             return Task.CompletedTask;
         }
 
@@ -173,8 +167,7 @@ namespace Bytex.WaypointPaste
             switch (action)
             {
                 case IconAction.OpenSettings:
-                    if (_settingsWindow.Visible) _settingsWindow.Hide();
-                    else OpenSettingsWindow();
+                    _settingsWindow.Toggle();
                     break;
                 case IconAction.PasteWaypoint:
                     StartPaste(click: false, fromIcon: true);
@@ -213,11 +206,9 @@ namespace Bytex.WaypointPaste
         private static bool TryScreenToUi(int x, int y, out Point position)
         {
             position = default;
-            var window = GameService.GameIntegration.Gw2Instance.Gw2WindowHandle;
-            var origin = new NativePoint();
-            if (window == IntPtr.Zero || !ClientToScreen(window, ref origin)) return false;
+            if (!Gw2Window.TryGetClientArea(out var client)) return false;
             float scale = GameService.Graphics.UIScaleMultiplier;
-            position = new Point((int)Math.Round((x - origin.X) / scale), (int)Math.Round((y - origin.Y) / scale));
+            position = new Point((int)Math.Round((x - client.X) / scale), (int)Math.Round((y - client.Y) / scale));
             return true;
         }
 
@@ -291,12 +282,12 @@ namespace Bytex.WaypointPaste
         {
             // The whisper is typed through the clipboard, so it's always put back afterwards. Even an empty
             // clipboard is restored, so the message typed last isn't left behind.
-            string previousClipboard = null;
+            SavedClipboard saved = null;
             try
             {
                 int delay = _keyDelayMs.Value;
-                string clipboard = await ClipboardUtil.WindowsClipboardService.GetTextAsync();
-                previousClipboard = clipboard ?? "";
+                saved = await SavedClipboard.SaveAsync();
+                string clipboard = saved.Text;
 
                 string waypoint = _useClipboardFirst.Value && IsPointOfInterest(clipboard) ? clipboard.Trim() : _waypoint.Value.Trim();
                 if (!IsPointOfInterest(waypoint)) throw new AbortException("The saved waypoint isn't a valid chat code. Check Waypoint Chat Code in the settings.");
@@ -319,15 +310,7 @@ namespace Bytex.WaypointPaste
             }
             finally
             {
-                try
-                {
-                    if (previousClipboard != null)
-                        await ClipboardUtil.WindowsClipboardService.SetTextAsync(previousClipboard);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn(ex, "Couldn't restore the clipboard.");
-                }
+                if (saved != null) await saved.RestoreAsync();
                 _busy = false;
             }
         }
@@ -341,27 +324,12 @@ namespace Bytex.WaypointPaste
             await Task.Delay(_clickWaitMs.Value);
             EnsureSafe(chatOpen: false);
 
-            var previous = Mouse.GetPosition();
-            bool buttonDown = false;
-            try
+            // Real input at the link, as GW2 needs the cursor over it; the player gets their cursor back afterwards.
+            await ClickAtAsync(_clickX.Value, _clickY.Value, delay, () =>
             {
-                // sendToSystem: screen coordinates, and real input rather than window messages, as GW2 needs the cursor over the link.
-                Mouse.SetPosition(_clickX.Value, _clickY.Value, true);
-                await Task.Delay(delay); // let GW2 see the cursor over the link before clicking
                 EnsureSafe(chatOpen: false);
-                Mouse.Press(MouseButton.LEFT, sendToSystem: true);
-                buttonDown = true;
-                await Task.Delay(delay); // GW2 reads input once per frame
-                Mouse.Release(MouseButton.LEFT, sendToSystem: true);
-                buttonDown = false;
-                await Task.Delay(delay);
-            }
-            finally
-            {
-                // Never leave the left button held down, and give the player their cursor back.
-                if (buttonDown) Mouse.Release(MouseButton.LEFT, sendToSystem: true);
-                Mouse.SetPosition(previous.X, previous.Y, true);
-            }
+                return true;
+            });
         }
 
         /// <summary>Waypoints, points of interest and vistas all share the PointOfInterest link type.</summary>

@@ -6,12 +6,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Blish_HUD;
 using Blish_HUD.Controls;
-using Blish_HUD.Controls.Extern;
 using Blish_HUD.Input;
 using Bytex.ModuleShared;
-using Microsoft.Xna.Framework.Input;
 using static Bytex.ModuleShared.ChatInput;
-using Keyboard = Blish_HUD.Controls.Intern.Keyboard;
 using Mouse = Blish_HUD.Controls.Intern.Mouse;
 using MouseButton = Blish_HUD.Controls.Intern.MouseButton;
 
@@ -97,18 +94,12 @@ namespace Bytex.QuickItem
     {
         private static readonly Logger Logger = Logger.GetLogger<ItemUser>();
 
-        private static readonly Keys[] Modifiers =
-            { Keys.LeftShift, Keys.RightShift, Keys.LeftControl, Keys.RightControl, Keys.LeftAlt, Keys.RightAlt };
-
         // Inventory icon size in screen pixels at each interface size, before the game's DPI scaling.
         private static readonly int[] IconSizes = { 45, 50, 56, 62 }; // Small, Normal, Large, Larger
 
         private const int MaxScreenshots = 10;
 
-        // Blish HUD's Mouse.RotateWheel takes the distance modulo a notch (120), so a whole notch would send nothing:
-        // this is the most one call can send, and it's sent once for each notch.
-        private const int WheelStep = 119;
-        // Between the notches of one scroll step, about a game frame apart.
+        // Between the notches (each ChatInput.WheelNotch) of one scroll step, about a game frame apart.
         private const int NotchGapMs = 20;
         // Scroll steps in one search, up and down together: the most a large inventory needs, and a limit on how far
         // the camera zooms if the wheel somehow misses the inventory.
@@ -140,9 +131,6 @@ namespace Bytex.QuickItem
         // The most looks while waiting for a scroll to finish; the game's smooth scroll takes a few frames.
         private const int MaxSettleLooks = 10;
 
-        // After this many blank window captures in a row, stop trying them this session and copy the screen instead.
-        private const int MaxWindowCaptureFailures = 3;
-        private int _windowCaptureFailures;
         private bool _barsHidden;
         // Where the inventory window was last seen this session, checked first as it rarely moves; null if unknown.
         private InventorySpot _inventory;
@@ -203,7 +191,8 @@ namespace Bytex.QuickItem
                 }
                 if (item.Action != null) throw new AbortException("This Quick Item version can't do that.");
 
-                var icon = await _icons.GetAsync(item, _unloading);
+                var (icon, iconSource) = await _icons.GetAsync(item, _unloading);
+                Step($"icon from {iconSource}");
                 if (fromHotkey) await ReleaseModifiersAsync();
 
                 await ChatActions.FocusGameAsync();
@@ -535,7 +524,7 @@ namespace Bytex.QuickItem
             if (!ScreenGrab.TryGetClientArea(window, out var area)) return;
             int x = area.X + spot.X, y = area.Y + spot.Y;
             int delay = _options.KeyDelayMs();
-            int distance = Math.Sign(steps) * -WheelStep; // a positive wheel turn scrolls up
+            int distance = Math.Sign(steps) * -WheelNotch; // a positive wheel turn scrolls up
             int notches = Math.Max(1, _options.ScrollNotches());
 
             SavePlayerCursor();
@@ -604,16 +593,11 @@ namespace Bytex.QuickItem
         /// </summary>
         private async Task<BgraImage> CaptureScreenAsync(IntPtr window, System.Drawing.Rectangle area)
         {
-            if (_windowCaptureFailures < MaxWindowCaptureFailures)
+            // Stops asking for the window's picture for the session after it has come back blank a few times in a row.
+            if (WindowCapture.UseWindow)
             {
                 var own = ScreenGrab.CaptureWindow(window, area);
-                if (own != null)
-                {
-                    _windowCaptureFailures = 0;
-                    return own;
-                }
-                if (++_windowCaptureFailures == MaxWindowCaptureFailures)
-                    Logger.Info("The game window's own picture keeps coming back blank; copying the screen instead from now on.");
+                if (own != null) return own;
             }
 
             await HideBarsAsync();
@@ -631,7 +615,7 @@ namespace Bytex.QuickItem
         private static int ExpectedIconSize(IntPtr window)
         {
             int index = Math.Max(0, Math.Min(IconSizes.Length - 1, (int)GameService.Gw2Mumble.UI.UISize));
-            return (int)Math.Round(IconSizes[index] * Dpi.GameScale(window));
+            return (int)Math.Round(IconSizes[index] * Gw2Window.GameDpiScale());
         }
 
         /// <summary>
@@ -664,38 +648,10 @@ namespace Bytex.QuickItem
 
         private async Task PressInventoryKeyAsync()
         {
-            var binding = _options.InventoryKey();
-            if (binding == null || binding.PrimaryKey == Keys.None)
-                throw new AbortException("Set Inventory Key in the settings.");
             int delay = _options.KeyDelayMs();
-
-            EnsureAllowed();
-            EnsureSafe(chatOpen: false);
-            var modifiers = ModifierKeysOf(binding.ModifierKeys);
-            foreach (var modifier in modifiers) Keyboard.Press(modifier, true);
-            try
-            {
-                // GW2 reads keys once per frame, so the modifiers must be down a moment before the key.
-                if (modifiers.Length > 0) await Task.Delay(delay);
-                EnsureSafe(chatOpen: false);
-                Keyboard.Stroke((VirtualKeyShort)binding.PrimaryKey, true);
-                Step("pressed Inventory Key");
-                await Task.Delay(delay);
-            }
-            finally
-            {
-                // Never leave a simulated modifier held down system-wide.
-                foreach (var modifier in modifiers) Keyboard.Release(modifier, true);
-            }
-        }
-
-        private static VirtualKeyShort[] ModifierKeysOf(ModifierKeys keys)
-        {
-            var result = new System.Collections.Generic.List<VirtualKeyShort>();
-            if (keys.HasFlag(ModifierKeys.Ctrl)) result.Add(VirtualKeyShort.LCONTROL);
-            if (keys.HasFlag(ModifierKeys.Alt)) result.Add(VirtualKeyShort.LMENU);
-            if (keys.HasFlag(ModifierKeys.Shift)) result.Add(VirtualKeyShort.LSHIFT);
-            return result.ToArray();
+            await PressBindingAsync(_options.InventoryKey(), delay, "Set Inventory Key in the settings.", EnsureAllowed);
+            Step("pressed Inventory Key");
+            await Task.Delay(delay);
         }
 
         /// <summary>Clicks (or double-clicks) at a screen position, then parks the cursor in a corner.</summary>
@@ -754,10 +710,7 @@ namespace Bytex.QuickItem
         }
 
         /// <summary>A held modifier would turn the clicks and the inventory key into other shortcuts.</summary>
-        private static async Task ReleaseModifiersAsync()
-        {
-            if (!await WaitAsync(() => !GameService.Input.Keyboard.KeysDown.Any(Modifiers.Contains), 2000))
-                throw new AbortException("Let go of Shift, Ctrl and Alt first.");
-        }
+        private static Task ReleaseModifiersAsync() =>
+            WaitForModifiersReleasedAsync("Let go of Shift, Ctrl and Alt first.", sendRelease: false);
     }
 }

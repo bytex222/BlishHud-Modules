@@ -1,8 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Blish_HUD;
 using Blish_HUD.Controls.Extern;
+using Blish_HUD.Input;
+using Microsoft.Xna.Framework.Input;
 using Keyboard = Blish_HUD.Controls.Intern.Keyboard;
+using Mouse = Blish_HUD.Controls.Intern.Mouse;
+using MouseButton = Blish_HUD.Controls.Intern.MouseButton;
 
 namespace Bytex.ModuleShared
 {
@@ -81,6 +86,106 @@ namespace Bytex.ModuleShared
                 await Task.Delay(10);
             }
             return false;
+        }
+
+        /// <summary>
+        /// Blish HUD's Mouse.RotateWheel takes the distance modulo a notch (120), so a whole notch would send nothing:
+        /// this is the most one call can send. Send it once for each notch.
+        /// </summary>
+        public const int WheelNotch = 119;
+
+        /// <summary>
+        /// Whether Shift is held, as Blish HUD saw it this frame. It's one value, so it can be read from any thread,
+        /// unlike walking Blish HUD's list of keys down while the update thread changes it.
+        /// </summary>
+        public static bool IsShiftDown() => GameService.Input.Keyboard.ActiveModifiers.HasFlag(ModifierKeys.Shift);
+
+        /// <summary>Whether Shift, Ctrl or Alt is held, as <see cref="IsShiftDown"/>.</summary>
+        public static bool ModifiersDown() => GameService.Input.Keyboard.ActiveModifiers != ModifierKeys.None;
+
+        /// <summary>
+        /// Waits for the player to let go of Shift, Ctrl and Alt, which would turn the keys and clicks that follow into
+        /// other shortcuts (a hotkey's own modifiers are often still held). With <paramref name="sendRelease"/>, releases
+        /// are sent for them first, in case a simulated one was left down.
+        /// </summary>
+        /// <param name="message">Shown if they're still held after 2 seconds.</param>
+        public static async Task WaitForModifiersReleasedAsync(string message, bool sendRelease)
+        {
+            if (sendRelease)
+            {
+                foreach (var key in new[] { VirtualKeyShort.LSHIFT, VirtualKeyShort.RSHIFT, VirtualKeyShort.LCONTROL,
+                             VirtualKeyShort.RCONTROL, VirtualKeyShort.LMENU, VirtualKeyShort.RMENU })
+                    Keyboard.Release(key, true);
+            }
+            if (!await WaitAsync(() => !ModifiersDown(), 2000)) throw new AbortException(message);
+        }
+
+        /// <summary>
+        /// Presses one of the game's key bindings: its modifiers, then (after a moment, as GW2 reads keys once per frame
+        /// and must see them held) its key. The modifiers are always let go again. Chat must be closed.
+        /// </summary>
+        /// <param name="unsetMessage">The <see cref="AbortException"/> message if the binding has no key.</param>
+        /// <param name="check">Also called before each key, with <see cref="EnsureSafe"/>; throws to stop.</param>
+        public static async Task PressBindingAsync(KeyBinding binding, int delay, string unsetMessage, Action check = null)
+        {
+            if (binding == null || binding.PrimaryKey == Keys.None) throw new AbortException(unsetMessage);
+
+            var modifiers = new List<VirtualKeyShort>();
+            if (binding.ModifierKeys.HasFlag(ModifierKeys.Ctrl)) modifiers.Add(VirtualKeyShort.LCONTROL);
+            if (binding.ModifierKeys.HasFlag(ModifierKeys.Alt)) modifiers.Add(VirtualKeyShort.LMENU);
+            if (binding.ModifierKeys.HasFlag(ModifierKeys.Shift)) modifiers.Add(VirtualKeyShort.LSHIFT);
+
+            check?.Invoke();
+            EnsureSafe(chatOpen: false);
+            try
+            {
+                foreach (var key in modifiers) Keyboard.Press(key, true);
+                if (modifiers.Count > 0)
+                {
+                    await Task.Delay(delay);
+                    check?.Invoke();
+                    EnsureSafe(chatOpen: false);
+                }
+                // XNA key codes are Windows virtual-key codes.
+                Keyboard.Stroke((VirtualKeyShort)binding.PrimaryKey, true);
+                if (modifiers.Count > 0) await Task.Delay(delay); // held until GW2 has read the key with them
+            }
+            finally
+            {
+                // Never leave a simulated modifier held down system-wide.
+                foreach (var key in modifiers) Keyboard.Release(key, true);
+            }
+        }
+
+        /// <summary>
+        /// Clicks the left button at a screen position (real input, as GW2 needs the cursor there), then puts the cursor
+        /// back where the player had it. <paramref name="beforePress"/> is asked right before the button goes down; if it
+        /// returns false, nothing is clicked. The button is never left held down.
+        /// </summary>
+        /// <returns>Whether it clicked.</returns>
+        public static async Task<bool> ClickAtAsync(int x, int y, int delay, Func<bool> beforePress)
+        {
+            var previous = Mouse.GetPosition();
+            bool buttonDown = false;
+            try
+            {
+                // sendToSystem: screen coordinates, and real input rather than window messages.
+                Mouse.SetPosition(x, y, true);
+                await Task.Delay(delay); // let GW2 see the cursor there before clicking
+                if (!beforePress()) return false;
+                Mouse.Press(MouseButton.LEFT, sendToSystem: true);
+                buttonDown = true;
+                await Task.Delay(delay); // GW2 reads input once per frame
+                Mouse.Release(MouseButton.LEFT, sendToSystem: true);
+                buttonDown = false;
+                await Task.Delay(delay);
+                return true;
+            }
+            finally
+            {
+                if (buttonDown) Mouse.Release(MouseButton.LEFT, sendToSystem: true);
+                Mouse.SetPosition(previous.X, previous.Y, true);
+            }
         }
     }
 }

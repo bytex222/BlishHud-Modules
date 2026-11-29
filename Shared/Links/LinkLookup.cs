@@ -1,14 +1,14 @@
 using System;
 using System.Collections.Concurrent;
 using System.ComponentModel;
-using System.Net;
-using System.Net.Http;
 using System.Threading.Tasks;
 using Blish_HUD;
+using Gw2Sharp;
 using Gw2Sharp.ChatLinks;
 using Gw2Sharp.WebApi;
+using Gw2Sharp.WebApi.Exceptions;
+using Gw2Sharp.WebApi.V2;
 using Microsoft.Xna.Framework;
-using Newtonsoft.Json.Linq;
 
 namespace Bytex.ModuleShared
 {
@@ -57,48 +57,63 @@ namespace Bytex.ModuleShared
     }
 
     /// <summary>
-    /// Looks up what a chat link (as GW2 copies it out of chat, "[&amp;AgH1WQAA]") points to, through the GW2 API. One request
-    /// per link, kept for the session, so it stays far inside the API's rate limit.
+    /// Looks up what a chat link (as GW2 copies it out of chat, "[&amp;AgH1WQAA]") points to, through the GW2 API
+    /// (Gw2Sharp, which Blish HUD ships). One request per link, kept for the session, so it stays far inside the API's
+    /// rate limit. In Blish HUD's own language it goes through Blish HUD's connection, which shares its cache and rate
+    /// limit with every module; that connection is fixed to Blish HUD's language, so any other gets one of its own.
     /// </summary>
     internal sealed class LinkLookup : IDisposable
     {
         private static readonly Logger Log = Logger.GetLogger(typeof(LinkLookup));
 
-        private readonly HttpClient _http;
+        private readonly string _userAgent;
         private readonly ConcurrentDictionary<string, LinkedThing> _cache = new ConcurrentDictionary<string, LinkedThing>();
+        // Clients for languages other than Blish HUD's, each made the first time it's needed.
+        private readonly ConcurrentDictionary<Locale, Gw2Client> _clients = new ConcurrentDictionary<Locale, Gw2Client>();
 
-        /// <param name="product">The module's name without spaces and its version, for the User-Agent ("CopyItemName/1.0.0").</param>
+        /// <param name="product">The module's name without spaces and its version ("CopyItemName/1.0.0"), for the
+        /// User-Agent of the connections it makes itself.</param>
         public LinkLookup(string product)
         {
-            _http = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate })
-            {
-                Timeout = TimeSpan.FromSeconds(15),
-            };
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd($"{product} (Blish HUD module; +https://github.com/mfdavies7/BlishHud-Modules)");
+            _userAgent = $"{product} (Blish HUD module; +https://github.com/mfdavies7/BlishHud-Modules)";
         }
 
-        /// <summary>The API's code for the language; Blish HUD Language follows Blish HUD's language setting.</summary>
-        public static string LanguageCode(BackupLanguage language)
+        /// <summary>The API's language; Blish HUD Language follows Blish HUD's language setting.</summary>
+        public static Locale LocaleOf(BackupLanguage language)
         {
             if (language == BackupLanguage.BlishHudLanguage)
             {
-                language = GameService.Overlay.UserLocale.Value switch
-                {
-                    Locale.German => BackupLanguage.German,
-                    Locale.French => BackupLanguage.French,
-                    Locale.Spanish => BackupLanguage.Spanish,
-                    Locale.Chinese => BackupLanguage.Chinese,
-                    _ => BackupLanguage.English,
-                };
+                // Korean has no names in the API; English as before.
+                var blish = GameService.Overlay.UserLocale.Value;
+                return blish == Locale.German || blish == Locale.French || blish == Locale.Spanish || blish == Locale.Chinese
+                    ? blish : Locale.English;
             }
             return language switch
             {
-                BackupLanguage.German => "de",
-                BackupLanguage.French => "fr",
-                BackupLanguage.Spanish => "es",
-                BackupLanguage.Chinese => "zh",
-                _ => "en",
+                BackupLanguage.German => Locale.German,
+                BackupLanguage.French => Locale.French,
+                BackupLanguage.Spanish => Locale.Spanish,
+                BackupLanguage.Chinese => Locale.Chinese,
+                _ => Locale.English,
             };
+        }
+
+        /// <summary>The language's code ("de"), as the API and the wikis name it.</summary>
+        public static string LanguageCode(BackupLanguage language) => LocaleOf(language) switch
+        {
+            Locale.German => "de",
+            Locale.French => "fr",
+            Locale.Spanish => "es",
+            Locale.Chinese => "zh",
+            _ => "en",
+        };
+
+        private IGw2WebApiV2Client ClientFor(Locale locale)
+        {
+            if (locale == GameService.Overlay.UserLocale.Value) return GameService.Gw2WebApi.AnonymousConnection.Client.V2;
+            var client = _clients.GetOrAdd(locale, l =>
+                new Gw2Client(new Connection(string.Empty, l, userAgent: _userAgent)));
+            return client.WebApi.V2;
         }
 
         /// <summary>What the chat code is, without looking anything up. Null if it isn't a chat code.</summary>
@@ -129,32 +144,49 @@ namespace Bytex.ModuleShared
         public async Task<LinkedThing> LookUpAsync(LinkedThing thing, BackupLanguage language)
         {
             if (thing.Kind == LinkKind.Other) return thing;
-            string lang = LanguageCode(language);
-            string key = $"{thing.Kind}:{thing.Id}:{lang}";
+            var locale = LocaleOf(language);
+            string key = $"{thing.Kind}:{thing.Id}:{locale}";
             if (_cache.TryGetValue(key, out var known)) return WithQuantity(known, thing);
 
             var found = new LinkedThing { ChatCode = thing.ChatCode, Kind = thing.Kind, Id = thing.Id };
             try
             {
-                JObject json;
+                var api = ClientFor(locale);
+                var token = ModuleLifetime.Token;
                 switch (thing.Kind)
                 {
+                    case LinkKind.Item:
                     case LinkKind.Recipe:
-                        var recipe = await GetAsync($"recipes/{thing.Id}", lang);
-                        int output = (int?)recipe["output_item_id"] ?? 0;
-                        json = await GetAsync($"items/{output}", lang);
+                        // A recipe is named after the item it makes.
+                        int itemId = thing.Kind == LinkKind.Recipe ? (await api.Recipes.GetAsync(thing.Id, token)).OutputItemId : thing.Id;
+                        var item = await api.Items.GetAsync(itemId, token);
+                        (found.Name, found.IconUrl, found.Rarity) = (item.Name, item.Icon.Url?.ToString(), item.Rarity?.RawValue);
                         break;
-                    default:
-                        json = await GetAsync($"{Endpoint(thing.Kind)}/{thing.Id}", lang);
+                    case LinkKind.Skin:
+                        var skin = await api.Skins.GetAsync(thing.Id, token);
+                        (found.Name, found.IconUrl, found.Rarity) = (skin.Name, skin.Icon.Url?.ToString(), skin.Rarity?.RawValue);
+                        break;
+                    case LinkKind.Skill:
+                        var skill = await api.Skills.GetAsync(thing.Id, token);
+                        (found.Name, found.IconUrl) = (skill.Name, skill.Icon?.Url?.ToString());
+                        break;
+                    case LinkKind.Trait:
+                        var trait = await api.Traits.GetAsync(thing.Id, token);
+                        (found.Name, found.IconUrl) = (trait.Name, trait.Icon.Url?.ToString());
+                        break;
+                    case LinkKind.Outfit:
+                        var outfit = await api.Outfits.GetAsync(thing.Id, token);
+                        (found.Name, found.IconUrl) = (outfit.Name, outfit.Icon.Url?.ToString());
                         break;
                 }
-                found.Name = (string)json["name"];
-                found.IconUrl = (string)json["icon"];
-                found.Rarity = (string)json["rarity"];
             }
-            catch (HttpRequestException ex) when (ex.Message.Contains("404"))
+            catch (NotFoundException)
             {
                 throw new AbortException("The API doesn't know that one.");
+            }
+            catch (OperationCanceledException) when (ModuleLifetime.Ended)
+            {
+                ModuleLifetime.ThrowIfEnded(); // turned off mid-request: nothing to log or show
             }
             catch (Exception ex) when (!(ex is AbortException))
             {
@@ -179,26 +211,10 @@ namespace Bytex.ModuleShared
             Rarity = named.Rarity,
         };
 
-        private static string Endpoint(LinkKind kind) => kind switch
+        public void Dispose()
         {
-            LinkKind.Item => "items",
-            LinkKind.Skin => "skins",
-            LinkKind.Skill => "skills",
-            LinkKind.Trait => "traits",
-            LinkKind.Outfit => "outfits",
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-
-        private async Task<JObject> GetAsync(string path, string lang)
-        {
-            using (var response = await _http.GetAsync($"https://api.guildwars2.com/v2/{path}?lang={lang}"))
-            {
-                if ((int)response.StatusCode == 404) throw new HttpRequestException("404");
-                response.EnsureSuccessStatusCode();
-                return JObject.Parse(await response.Content.ReadAsStringAsync());
-            }
+            foreach (var client in _clients.Values) client.Dispose();
+            _clients.Clear();
         }
-
-        public void Dispose() => _http.Dispose();
     }
 }

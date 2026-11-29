@@ -17,23 +17,23 @@ To shift-click items into chat as usual, turn Wiki Search off with a hotkey or b
 
 ## Settings
 
-Left-click the Wiki Search icon at the top left to open its settings, or press **Settings** on the module's page in Blish HUD. Each slider has a box to type its value in and a **Default** button.
+Left-click the Wiki Search icon at the top left to open its settings, or press **Settings** on the module's page in Blish HUD. The settings are in tabs, ending with **Information and Help** and **Updates**, which shows what's new in each version. Each slider has a box to type its value in and a **Default** button.
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| Register Corner Icon | On | Shows the Wiki Search icon at the top left. |
-| Corner Icon Left / Right Click Action | Open Settings / Toggle Wiki Search | Open Settings, Toggle Wiki Search, Open Wiki (the main page) or Nothing. |
-| Toggle Hotkey | Unset | Turns Wiki Search on or off. |
-| Enabled | On | Turn off to shift-click items into chat normally. |
-| Turn Off on Right-Click | Off | Right-click anywhere in the game to turn Wiki Search off. |
-| Wiki Language | Game Language | Game Language, English, German, French or Spanish. |
-| Overwrite Unsent Chat Text | Off | Also search when chat is already open, replacing any unsent text. That text can't be recovered. |
-| Work When the Map Is Open | On | Off: shift-clicking map points links them as usual. |
-| Return to the Game After Searching | Off | Switch back to Guild Wars 2 once the browser opens. |
-| Key Press Delay (ms) | 60 | Raise it if the command is sometimes typed wrong. |
-| Wait for Shift Release Before Sending | Off | Turn on if the command goes missing or the link gets replaced. |
-| Show Hint While Holding Shift | On | Shows the hint next to the cursor. |
-| Hide Hint Over Blish HUD Windows | On | Hides the hint over Blish HUD windows, menus and other modules' panels. It always hides over corner icons. |
+| Tab | Setting | Default | What it does |
+| --- | --- | --- | --- |
+| General | Enabled | On | Turn off to shift-click items into chat normally. |
+| General | Toggle Hotkey | Unset | Turns Wiki Search on or off. |
+| General | Wiki Language | Game Language | Game Language, English, German, French or Spanish. |
+| General | Work When the Map Is Open | On | Off: shift-clicking map points links them as usual. |
+| General | Turn Off on Right-Click | Off | Right-click anywhere in the game to turn Wiki Search off. |
+| General | Return to the Game After Searching | Off | Switch back to Guild Wars 2 once the browser opens. |
+| General | Show Hint While Holding Shift | On | Shows the hint next to the cursor. |
+| General | Hide Hint Over Blish HUD Windows | On | Hides the hint over Blish HUD windows, menus and other modules' panels. It always hides over corner icons. |
+| General | Register Corner Icon | On | Shows the Wiki Search icon at the top left. |
+| General | Corner Icon Left / Right Click Action | Open Settings / Toggle Wiki Search | Open Settings, Toggle Wiki Search, Open Wiki (the main page) or Nothing. |
+| Chat | Overwrite Unsent Chat Text | Off | Also search when chat is already open, replacing any unsent text. That text can't be recovered. |
+| Chat | Wait for Shift Release Before Sending | Off | Turn on if the command goes missing or the link gets replaced. |
+| Chat | Key Press Delay (ms) | 60 | Raise it if the command is sometimes typed wrong. |
 
 ## Troubleshooting
 
@@ -43,7 +43,5 @@ Left-click the Wiki Search icon at the top left to open its settings, or press *
 ## Credits
 
 Inspired by the Wiki Search feature of KenediaDev's TyrianQoL.
-
-Wiki Search is an unofficial fan project, not affiliated with, endorsed by or sponsored by ArenaNet or NCSOFT. © ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.
 
 Found a bug or have an idea? [Open an issue on GitHub](https://github.com/mfdavies7/BlishHud-Modules/issues).

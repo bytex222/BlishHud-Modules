@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Blish_HUD.Controls;
+using Bytex.ModuleShared;
 using Microsoft.Xna.Framework;
 
 namespace Bytex.QuickItem
@@ -54,6 +55,7 @@ namespace Bytex.QuickItem
                 ControlPadding = new Vector2(0, 4),
             };
             Fill();
+            SettingsWithValuesView.FollowWidth(parent, _list, 10, Fill); // stretches with the settings window
             _host.LayoutsChanged += Fill;
             _list.Disposed += (_, __) => _host.LayoutsChanged -= Fill;
         }

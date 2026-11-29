@@ -8,7 +8,7 @@ Put bars of your inventory items anywhere on screen: food, utilities, boosters, 
 
 1. Right-click the Quick Item icon at the top left to edit the bars. The first time, an empty bar is already waiting in the middle of the screen.
 2. Click **+** and choose an item, or **Deposit All Materials** at the top of the list. With an API key, the items in your bags are listed; otherwise paste an item's chat link.
-3. Drag the bar's header to move it, and drag items to rearrange them. Right-click for columns, icon size, hotkeys and more.
+3. Drag the bar's header to move it, and drag items to rearrange them. Right-click for columns, icon size, hotkeys and more. Bars stay in place, like the game's own interface, when you resize the window or change the resolution or Interface Size.
 4. Right-click the icon again to lock the bars, then double-click an item to use it.
 
 The item must be in this character's bags, and chat must be closed. If it isn't in view, Quick Item scrolls the inventory to find it. It finds the inventory window by the bag picture at its top left, so keep that on screen.
@@ -26,12 +26,10 @@ The item must be in this character's bags, and chat must be closed. If it isn't 
 
 ## Settings
 
-Left-click the Quick Item icon to open the settings, or press **Settings** on the module's page in Blish HUD. Each slider has a box to type its value in and a **Default** button. They're grouped into Corner Icon, Bars, Layouts and Using Items. The [full settings list](https://github.com/mfdavies7/BlishHud-Modules/blob/main/QuickItem/README.md#settings) describes each one.
+Left-click the Quick Item icon to open the settings, or press **Settings** on the module's page in Blish HUD. Each slider has a box to type its value in and a **Default** button. They're in tabs: Bars, Layouts and Using Items, then Information and Help, and Updates with what's new in each version. The [full settings list](https://github.com/mfdavies7/BlishHud-Modules/blob/main/QuickItem/README.md#settings) describes each one.
 
 ## Credits
 
 Based on the idea of Quick Items by Pentose.
-
-Quick Item is an unofficial fan project, not affiliated with, endorsed by or sponsored by ArenaNet or NCSOFT. © ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.
 
 Found a bug or have an idea? [Open an issue on GitHub](https://github.com/mfdavies7/BlishHud-Modules/issues).

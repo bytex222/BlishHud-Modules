@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Blish_HUD.Controls;
+using Bytex.ModuleShared;
 using Microsoft.Xna.Framework;
 
 namespace Bytex.TyriaSearch
@@ -30,6 +31,7 @@ namespace Bytex.TyriaSearch
                 ControlPadding = new Vector2(0, 4),
             };
             Fill();
+            SettingsWithValuesView.FollowWidth(parent, _list, 10, Fill); // stretches with the settings window
             _learner.Changed += Learner_Changed;
             _list.Disposed += (_, __) => _learner.Changed -= Learner_Changed;
         }

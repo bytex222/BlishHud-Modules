@@ -10,7 +10,7 @@ A rewrite of Pentose's Quick Items, without its native screen-capture library an
 
 1. Right-click the Quick Item icon at the top left to edit the bars. The first time, an empty bar is already waiting in the middle of the screen.
 2. Click **+** on a bar and choose an item. **Deposit All Materials** is always at the top of the list. With an API key, the items in your bags are listed (this character's first); otherwise paste an item's chat link (shift-click it into chat, then select and copy it) or its ID.
-3. Drag the bar's header to move it, and drag items to rearrange them. Right-click a bar or an item for more: columns, icon size, hotkeys, which layouts a bar is in, showing a bar on one character only, removing items and bars.
+3. Drag the bar's header to move it, and drag items to rearrange them. Right-click a bar or an item for more: columns, icon size, hotkeys, which layouts a bar is in, showing a bar on one character only, removing items and bars. Like the game's own interface, a bar keeps its distance from the screen edge (or the middle) it's nearest, so it stays in place when you resize the window or change the resolution or Interface Size.
 4. Right-click the icon again (or choose **Done Editing**) to lock the bars. Now double-click an item to use it.
 
 The item must be in this character's bags, and chat must be closed. If the inventory is already open, it's used as it is and left open.
@@ -42,12 +42,7 @@ If Windows can't provide the game window's own picture (it comes back blank on s
 
 ## Settings
 
-Left-click the Quick Item icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
-
-### Corner Icon
-
-- **Register Corner Icon** (on) – show the Quick Item icon at the top left. Its tooltip shows the Show or Hide Bars Hotkey in square brackets after its name while one is set. Off: edit the bars with Edit Bars in the settings.
-- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Edit Bars) – Open Settings, Edit Bars, Show or Hide Bars, Choose Layout (a menu of the layouts) or Nothing.
+Left-click the Quick Item icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. The settings are in tabs down the window's left side: Bars, Layouts and Using Items, then **Information and Help** (the version, how to use the module and troubleshooting) and **Updates** (what's new in each version). Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
 
 ### Bars
 
@@ -59,6 +54,11 @@ Left-click the Quick Item icon at the top left to open the settings, or press **
 - **Use Items With** (Double-Click) – Click or Double-Click.
 - **Show Hotkeys on Icons** (on) – write each item's hotkey in the corner of its icon.
 - **New Bar** – add an empty bar to the layout in use, in the middle of the screen, and start editing.
+
+Corner Icon:
+
+- **Register Corner Icon** (on) – show the Quick Item icon at the top left. Its tooltip shows the Show or Hide Bars Hotkey in square brackets after its name while one is set. Off: edit the bars with Edit Bars in the settings.
+- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Edit Bars) – Open Settings, Edit Bars, Show or Hide Bars, Choose Layout (a menu of the layouts) or Nothing.
 
 ### Layouts
 

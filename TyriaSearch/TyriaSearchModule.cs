@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.ComponentModel.Composition;
 using System.Diagnostics;
 using System.Linq;
@@ -16,19 +17,39 @@ using Gw2Sharp.WebApi;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Bytex.ModuleShared;
-using Blish_HUD.Controls.Extern;
-using Keyboard = Blish_HUD.Controls.Intern.Keyboard;
 using Mouse = Blish_HUD.Controls.Intern.Mouse;
 
 namespace Bytex.TyriaSearch
 {
-    public enum SearchLanguage { None, English, German, French, Spanish }
+    public enum SearchLanguage
+    {
+        [Description("None")] None,
+        [Description("English")] English,
+        [Description("German")] German,
+        [Description("French")] French,
+        [Description("Spanish")] Spanish,
+    }
 
-    /// <summary>What clicking a result does. Blish HUD shows the names split into words.</summary>
-    public enum ResultAction { CopyChatLink, PasteIntoChat, WhisperToYourself, ShowOnMap, OpenWikiPage, CopyWikiCommand, ToggleFavourite, ShowMenu }
+    /// <summary>What clicking a result does.</summary>
+    public enum ResultAction
+    {
+        [Description("Copy Chat Link")] CopyChatLink,
+        [Description("Paste into Chat")] PasteIntoChat,
+        [Description("Whisper to Yourself")] WhisperToYourself,
+        [Description("Show on Map")] ShowOnMap,
+        [Description("Open Wiki Page")] OpenWikiPage,
+        [Description("Copy Wiki Command")] CopyWikiCommand,
+        [Description("Toggle Favourite")] ToggleFavourite,
+        [Description("Show Menu")] ShowMenu,
+    }
 
-    /// <summary>What clicking the corner icon does. Blish HUD shows the names split into words.</summary>
-    public enum IconAction { OpenSettings, OpenSearch, Nothing }
+    /// <summary>What clicking the corner icon does.</summary>
+    public enum IconAction
+    {
+        [Description("Open Settings")] OpenSettings,
+        [Description("Open Search")] OpenSearch,
+        [Description("Nothing")] Nothing,
+    }
 
     [Export(typeof(Module))]
     public class TyriaSearchModule : Module
@@ -80,7 +101,7 @@ namespace Bytex.TyriaSearch
         private RegisteredCornerIcon _cornerIcon;
         private SettingsUsedWhen _mapOpenSettings; // Keep Search Open / Zoom Out only matter when Show on Map opens the map
         private SettingsUsedWhen _minimapSettings; // Show Distance on the Minimap only matters with Show on the Minimap
-        private StandardWindow _settingsWindow;
+        private SettingsWindow _settingsWindow;
         private SearchWindow _window;
         private MapMarker _mapMarker;
         private Gw2Data _data;
@@ -257,40 +278,40 @@ namespace Bytex.TyriaSearch
         // Blish HUD's settings page only opens the module's own settings window.
         public override IView GetSettingsView() => new OpenSettingsView(OpenSettingsWindow);
 
-        /// <summary>The settings, in sections, for the settings window.</summary>
-        private IView SettingsView() => new SettingsWithValuesView(
-            new SettingsSection("Search Window", new SettingEntry[] { _registerCornerIcon,_iconLeftClick, _iconRightClick, _openKey, _leftClick, _rightClick }),
-            new SettingsSection("Search Options", new SettingEntry[]
+        /// <summary>The settings window's tabs. A new setting must be added to one, or it won't appear.</summary>
+        private void AddSettingsTabs()
+        {
+            _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _openKey, _leftClick, _rightClick }),
+                new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
+            _settingsWindow.AddTab("Search", SettingsWindow.Icons.Search, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[]
                 {
                     _searchWaypoints, _searchPointsOfInterest, _searchVistas, _searchPortals, _searchHearts, _searchHeroChallenges,
                     _searchMasteryPoints, _searchAdventures, _searchNpcs, _searchEvents, _searchEffects, _searchItems, _searchSkills, _searchTraits, _searchWiki, _wikiBelowResults,
-                }),
-            new SettingsSection("Search Data", new SettingEntry[] { _secondLanguage, _fullDownloadDays },
-                ("Update Data", "Download all search data again now: places, plus skills, traits, NPCs, events, effects and items when they're on. A few minutes with items. Game updates are handled automatically.", UpdateData),
-                ("Clear Cache", "Delete all saved search data and wiki icons, then download them again. Use it if Update Data doesn't fix missing or wrong results or icons. Searches keep working with the old data until the new data arrives. Learned portals are kept.", ClearCache)),
-            new SettingsSection("World Map", new SettingEntry[] { _clearMarkerKey, _openMapOnShow, _keepSearchOpenOnMap, _zoomOutMap, _gameMapKey, _showOnMinimap, _showDistanceOnMap, _showDistanceOnMinimap }),
-            new SettingsSection("Portals", new SettingEntry[] { _showPortals, _learnPortals },
-                ("Forget Learned Portals", "Remove every portal that Learn New Portals added. The bundled portals stay.", ForgetLearnedPortals),
-                ("Forget Ignored Locations", "Ask again about portals at every spot you chose Do Not Ask Again for This Location for.", ForgetIgnoredLocations),
-                ("Forget Ignored Destinations", "Ask again about portals to every map you chose Do Not Ask Again for This Destination for. Portals to and from fractals, guild halls, homesteads, the Mistlock Sanctuary, PvP and WvW are never asked about.", ForgetIgnoredDestinations))
-                { BuildExtra = panel => LearnedPortalsList.Build(panel, _portalLearner) },
-            new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs }))
-        {
-            NamedValues = { [_fullDownloadDays] = new Dictionary<int, string> { [EveryUpdate] = "Every Update", [Never] = "Never" } },
-        };
-
-        internal void OpenSettingsWindow()
-        {
-            if (_settingsWindow == null) return; // not loaded yet
-            if (!_settingsWindow.Visible) _settingsWindow.Show(SettingsView());
-            _settingsWindow.BringWindowToFront();
+                })));
+            _settingsWindow.AddTab("Search Data", SettingsWindow.Icons.Data, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _secondLanguage, _fullDownloadDays },
+                    ("Update Data", "Download all search data again now: places, plus skills, traits, NPCs, events, effects and items when they're on. A few minutes with items. Game updates are handled automatically.", UpdateData),
+                    ("Clear Cache", "Delete all saved search data and wiki icons, then download them again. Use it if Update Data doesn't fix missing or wrong results or icons. Searches keep working with the old data until the new data arrives. Learned portals are kept.", ClearCache)))
+            {
+                NamedValues = { [_fullDownloadDays] = new Dictionary<int, string> { [EveryUpdate] = "Every Update", [Never] = "Never" } },
+            });
+            _settingsWindow.AddTab("World Map", SettingsWindow.Icons.Map, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _clearMarkerKey, _openMapOnShow, _keepSearchOpenOnMap, _zoomOutMap, _gameMapKey, _showOnMinimap, _showDistanceOnMap, _showDistanceOnMinimap })));
+            _settingsWindow.AddTab("Portals", SettingsWindow.Icons.Portals, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _showPortals, _learnPortals },
+                    ("Forget Learned Portals", "Remove every portal that Learn New Portals added. The bundled portals stay.", ForgetLearnedPortals),
+                    ("Forget Ignored Locations", "Ask again about portals at every spot you chose Do Not Ask Again for This Location for.", ForgetIgnoredLocations),
+                    ("Forget Ignored Destinations", "Ask again about portals to every map you chose Do Not Ask Again for This Destination for. Portals to and from fractals, guild halls, homesteads, the Mistlock Sanctuary, PvP and WvW are never asked about.", ForgetIgnoredDestinations))
+                { BuildExtra = panel => LearnedPortalsList.Build(panel, _portalLearner) }));
+            _settingsWindow.AddTab("Chat", SettingsWindow.Icons.Chat, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs })));
+            _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
+            _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
 
-        private void ToggleSettingsWindow()
-        {
-            if (_settingsWindow.Visible) _settingsWindow.Hide();
-            else OpenSettingsWindow();
-        }
+        internal void OpenSettingsWindow() => _settingsWindow?.Open(); // null until loaded
 
         // Textures and bundled files are loaded here rather than in Initialize, as Blish HUD's module guide asks.
         protected override Task LoadAsync()
@@ -325,16 +346,8 @@ namespace Bytex.TyriaSearch
                 () => RunIconAction(_iconLeftClick.Value), () => RunIconAction(_iconRightClick.Value),
                 rightClickOnRelease: false, _iconLeftClick, _iconRightClick);
             _cornerIcon.ShowKeybind(_openKey);
-            // The same window as the search window, so the two look alike.
-            _settingsWindow = new StandardWindow(AsyncTexture2D.FromAssetId(155997), new Rectangle(25, 26, 560, 640), new Rectangle(40, 50, 540, 590))
-            {
-                Parent = GameService.Graphics.SpriteScreen,
-                Title = "Tyria Search",
-                Subtitle = "Settings",
-                Emblem = _icon,
-                Id = "bytex.tyriasearch.settings",
-                SavesPosition = true,
-            };
+            _settingsWindow = new SettingsWindow("Tyria Search", _icon, "bytex.tyriasearch.settings");
+            AddSettingsTabs();
 
             _openKey.Value.Enabled = true;
             _openKey.Value.Activated += OpenKey_Activated;
@@ -523,7 +536,7 @@ namespace Bytex.TyriaSearch
         {
             switch (action)
             {
-                case IconAction.OpenSettings: ToggleSettingsWindow(); break;
+                case IconAction.OpenSettings: _settingsWindow.Toggle(); break;
                 case IconAction.OpenSearch: _window.Toggle(); break;
             }
         }
@@ -1183,7 +1196,7 @@ namespace Bytex.TyriaSearch
             if (_busy) return;
             _busy = true;
             // Those actions type through the clipboard, behind the player's back, so it's always put back.
-            string previousClipboard = null;
+            SavedClipboard saved = null;
             try
             {
                 int delay = _keyDelayMs.Value;
@@ -1191,7 +1204,7 @@ namespace Bytex.TyriaSearch
                 await ChatActions.FocusGameAsync();
                 await Task.Delay(delay);
 
-                previousClipboard = await ClipboardUtil.WindowsClipboardService.GetTextAsync() ?? "";
+                saved = await SavedClipboard.SaveAsync();
                 await action(delay);
             }
             catch (AbortException ex)
@@ -1205,15 +1218,7 @@ namespace Bytex.TyriaSearch
             }
             finally
             {
-                try
-                {
-                    if (previousClipboard != null)
-                        await ClipboardUtil.WindowsClipboardService.SetTextAsync(previousClipboard);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn(ex, "Couldn't restore the clipboard.");
-                }
+                if (saved != null) await saved.RestoreAsync();
                 _busy = false;
             }
         }
@@ -1235,28 +1240,7 @@ namespace Bytex.TyriaSearch
                 int delay = _keyDelayMs.Value;
                 await Task.Delay(delay);
 
-                var binding = _gameMapKey.Value;
-                if (binding.PrimaryKey == Microsoft.Xna.Framework.Input.Keys.None)
-                    throw new AbortException("Set Game's Map Key in Tyria Search's settings.");
-                // XNA key codes are Windows virtual-key codes.
-                var modifiers = new List<VirtualKeyShort>();
-                if (binding.ModifierKeys.HasFlag(Microsoft.Xna.Framework.Input.ModifierKeys.Ctrl)) modifiers.Add(VirtualKeyShort.LCONTROL);
-                if (binding.ModifierKeys.HasFlag(Microsoft.Xna.Framework.Input.ModifierKeys.Alt)) modifiers.Add(VirtualKeyShort.LMENU);
-                if (binding.ModifierKeys.HasFlag(Microsoft.Xna.Framework.Input.ModifierKeys.Shift)) modifiers.Add(VirtualKeyShort.LSHIFT);
-                ChatInput.EnsureSafe(chatOpen: false);
-                try
-                {
-                    foreach (var key in modifiers) Keyboard.Press(key, true);
-                    if (modifiers.Count > 0) await Task.Delay(delay); // GW2 must see the modifier held for a frame
-                    ChatInput.EnsureSafe(chatOpen: false);
-                    Keyboard.Stroke((VirtualKeyShort)binding.PrimaryKey, true);
-                    if (modifiers.Count > 0) await Task.Delay(delay);
-                }
-                finally
-                {
-                    // Never leave a simulated modifier held down system-wide.
-                    foreach (var key in modifiers) Keyboard.Release(key, true);
-                }
+                await ChatInput.PressBindingAsync(_gameMapKey.Value, delay, "Set Game's Map Key in Tyria Search's settings.");
                 if (_zoomOutMap.Value) await ZoomMapOutAsync();
             }
             catch (AbortException ex)
@@ -1278,9 +1262,6 @@ namespace Bytex.TyriaSearch
         private const int AnswerTimeoutMs = 200;
         // Once the map takes the wheel, the rest are sent about a game frame apart, like a quick flick of the wheel.
         private const int FastStepMs = 20;
-        // Blish HUD's Mouse.RotateWheel takes the distance modulo a notch (120), so a whole notch would send nothing:
-        // this is the most it can send.
-        private const int WheelStep = 119;
 
         /// <summary>
         /// Zooms the just-opened map all the way out, so the marker is on screen wherever it is. Sends a notch at a
@@ -1302,7 +1283,7 @@ namespace Bytex.TyriaSearch
                 // wheel from the game. Forget it; the next mouse move works it out again.
                 GameService.Input.Mouse.UnsetActiveControl();
                 // Negative, towards the player: zoom out. Sent as real input; the game ignores wheel messages posted to it.
-                Mouse.RotateWheel(-WheelStep, false, -1, -1, true);
+                Mouse.RotateWheel(-ChatInput.WheelNotch, false, -1, -1, true);
 
                 if (answered || step > MaxUnansweredSteps) await Task.Delay(FastStepMs);
                 else answered = await ChatInput.WaitAsync(() => ui.MapScale > startScale * 1.01, AnswerTimeoutMs);

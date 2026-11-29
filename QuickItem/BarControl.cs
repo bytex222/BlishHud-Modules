@@ -94,14 +94,32 @@ namespace Bytex.QuickItem
         private int Rows => (SlotCount + Columns - 1) / Columns;
         private int HeaderTop => Editing ? HeaderHeight : 0;
 
-        /// <summary>Puts the control where the bar is saved, sized to its items. Call after any change to the bar.</summary>
+        /// <summary>
+        /// Puts the control where the bar is saved, sized to its items. Call after any change to the bar, and when the
+        /// screen's size (in UI units) changes.
+        /// </summary>
         public void Layout()
         {
             int pitch = Bar.IconSize + Spacing;
             int width = Math.Max(Columns * pitch - Spacing, Editing ? 150 : 0);
-            Location = new Point(Bar.X, Bar.Y - HeaderTop);
-            Size = new Point(width, HeaderTop + Math.Max(0, Rows * pitch - Spacing));
+            int itemsHeight = Math.Max(0, Rows * pitch - Spacing);
+            var screen = GameService.Graphics.SpriteScreen.Size;
+            var at = Bar.TopLeftOn(screen);
+            if (screen.X > 0 && screen.Y > 0)
+            {
+                // Kept on screen without changing where it's saved, so it goes back there if the screen grows again.
+                at.X = Math.Max(0, Math.Min(screen.X - width, at.X));
+                at.Y = Math.Max(HeaderTop, Math.Min(screen.Y - itemsHeight, at.Y));
+            }
+            Location = new Point(at.X, at.Y - HeaderTop);
+            Size = new Point(width, HeaderTop + itemsHeight);
         }
+
+        /// <summary>Where the items start on screen: the control's top left, below the header while editing.</summary>
+        public Point ItemsTopLeft => new Point(Location.X, Location.Y + HeaderTop);
+
+        /// <summary>The size of the items' part of the bar, without the header.</summary>
+        public Point ItemsSize => new Point(Width, Height - HeaderTop);
 
         private Rectangle SlotBounds(int slot)
         {
@@ -155,7 +173,7 @@ namespace Bytex.QuickItem
             if (!Editing) return;
             var at = RelativeMousePosition;
             _pressAt = GameService.Input.Mouse.Position;
-            _barAtPress = new Point(Bar.X, Bar.Y);
+            _barAtPress = ItemsTopLeft;
             _pressedSlot = ItemAt(SlotAt(at)) != null ? SlotAt(at) : -1;
             _pressedHeader = _pressedSlot < 0 && SlotAt(at) < 0;
             _dragging = false;
@@ -174,8 +192,11 @@ namespace Bytex.QuickItem
             if (_pressedHeader)
             {
                 var screen = GameService.Graphics.SpriteScreen.Size;
-                Bar.X = Math.Max(0, Math.Min(screen.X - Width, _barAtPress.X + moved.X));
-                Bar.Y = Math.Max(HeaderTop, Math.Min(screen.Y - Height + HeaderTop, _barAtPress.Y + moved.Y));
+                var to = new Point(
+                    Math.Max(0, Math.Min(screen.X - Width, _barAtPress.X + moved.X)),
+                    Math.Max(HeaderTop, Math.Min(screen.Y - Height + HeaderTop, _barAtPress.Y + moved.Y)));
+                // Counted from the edge (or middle) it's nearest, so it stays put relative to the game's UI.
+                Bar.PlaceAt(to, ItemsSize, screen);
                 Layout();
             }
         }

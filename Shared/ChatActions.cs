@@ -1,8 +1,6 @@
-using System.Linq;
 using System.Threading.Tasks;
 using Blish_HUD;
 using Blish_HUD.Controls.Extern;
-using Microsoft.Xna.Framework.Input;
 using static Bytex.ModuleShared.ChatInput;
 using Keyboard = Blish_HUD.Controls.Intern.Keyboard;
 
@@ -15,9 +13,6 @@ namespace Bytex.ModuleShared
     internal static class ChatActions
     {
         private static readonly Logger Log = Logger.GetLogger(typeof(ChatActions));
-
-        private static readonly Keys[] Modifiers =
-            { Keys.LeftShift, Keys.RightShift, Keys.LeftControl, Keys.RightControl, Keys.LeftAlt, Keys.RightAlt };
 
         // Put on the clipboard before copying the chat box; still there afterwards means the box was empty.
         private const string DraftCheckMarker = "Bytex.ModuleShared:empty-chat-check";
@@ -178,12 +173,8 @@ namespace Bytex.ModuleShared
             typed != null && !typed.Contains("/w") && !typed.Contains("/s") && !typed.Contains(name);
 
         /// <summary>A held hotkey modifier would turn Enter or V into other shortcuts.</summary>
-        private static async Task ReleaseModifiersAsync()
-        {
-            foreach (var key in Modifiers) Keyboard.Release((VirtualKeyShort)key, true);
-            if (!await WaitAsync(() => !GameService.Input.Keyboard.KeysDown.Any(Modifiers.Contains), 2000))
-                throw new AbortException("Let go of Shift, Ctrl and Alt, then try again.");
-        }
+        private static Task ReleaseModifiersAsync() =>
+            WaitForModifiersReleasedAsync("Let go of Shift, Ctrl and Alt, then try again.", sendRelease: true);
 
         /// <summary>
         /// Selects everything in the open chat box and copies it (copy, not cut, so nothing is lost).

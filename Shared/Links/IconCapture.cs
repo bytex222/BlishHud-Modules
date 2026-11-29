@@ -1,7 +1,5 @@
 using System;
 using System.Drawing;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Blish_HUD;
 using Microsoft.Xna.Framework.Graphics;
@@ -9,13 +7,12 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Bytex.ModuleShared
 {
     /// <summary>
-    /// A picture of the inventory icon that was clicked, copied off the screen and cut to the icon itself rather than
-    /// centred on the cursor: the slot's frame is found, and the picture is what's inside it.
+    /// A picture of the inventory icon that was clicked, copied off the screen (<see cref="WindowCapture"/>, which the
+    /// modules using this also compile) and cut to the icon itself rather than centred on the cursor: the slot's frame
+    /// is found, and the picture is what's inside it.
     /// </summary>
     internal static class IconCapture
     {
-        [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
-
         // An inventory icon's size in pixels at each interface size (Small, Normal, Large, Larger), as Quick Item
         // measured them, before the game's DPI scaling.
         private static readonly int[] IconSizes = { 45, 50, 56, 62 };
@@ -30,38 +27,12 @@ namespace Bytex.ModuleShared
         // is just centred on the cursor. Frames score 35–55; a frame partly covered or a stray square, under 20.
         private const float MinEdge = 12;
 
-        /// <summary>The icon's expected size in screen pixels.</summary>
-        public static int ExpectedSize(IntPtr window)
+        /// <summary>The icon's expected size in screen pixels, with the game's DPI scaling.</summary>
+        public static int ExpectedSize()
         {
             int index = Math.Max(0, Math.Min(IconSizes.Length - 1, (int)GameService.Gw2Mumble.UI.UISize));
-            float scale = 1;
-            try
-            {
-                // With the game's DPI Scaling option on, its interface is drawn bigger by the monitor's scale.
-                if (GameService.GameIntegration.GfxSettings.DpiScaling == true && window != IntPtr.Zero)
-                {
-                    uint dpi = GetDpiForWindow(window);
-                    if (dpi > 0) scale = dpi / 96f;
-                }
-            }
-            catch (Exception) { } // GetDpiForWindow needs Windows 10 1607 or later
-            return (int)Math.Round(IconSizes[index] * scale);
+            return (int)Math.Round(IconSizes[index] * Gw2Window.GameDpiScale());
         }
-
-        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
-        [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
-
-        [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
-
-        // Also renders DirectX content (Windows 8.1 and later), which a plain PrintWindow leaves black.
-        private const uint PwRenderFullContent = 2;
-
-        private static readonly Logger Log = Logger.GetLogger(typeof(IconCapture));
-
-        // After this many blank or failed window pictures in a row, the screen is copied instead for the rest of the
-        // session, as Quick Item does.
-        private const int MaxWindowCaptureFailures = 3;
-        private static int _windowCaptureFailures;
 
         /// <summary>
         /// The icon under the cursor (screen pixels), as BGRA pixels with its width; null if it couldn't be copied.
@@ -75,24 +46,17 @@ namespace Bytex.ModuleShared
             // Room for a frame of the largest size tried, wherever in it the cursor is.
             int big = iconSize + FrameInset * 2 + SizeSlack;
             int half = big + 4;
-            int w = half * 2, h = half * 2;
-            int x = cursorX - half, y = cursorY - half;
+            var area = new Rectangle(cursorX - half, cursorY - half, half * 2, half * 2);
 
-            byte[] pixels = null;
-            if (_windowCaptureFailures < MaxWindowCaptureFailures)
-            {
-                pixels = CaptureWindowAround(window, x, y, w, h);
-                if (pixels != null) _windowCaptureFailures = 0;
-                else if (++_windowCaptureFailures == MaxWindowCaptureFailures)
-                    Log.Info("The game window's own picture keeps coming back blank; copying the screen instead from now on.");
-            }
+            // After a few blank window pictures in a row, only the screen is copied for the session.
+            byte[] pixels = WindowCapture.UseWindow ? WindowCapture.FromWindow(window, area) : null;
             if (pixels == null)
             {
                 hideHint(true);
                 try
                 {
                     await Task.Delay(50); // Blish HUD draws a frame or two without the hint
-                    pixels = CaptureScreen(x, y, w, h);
+                    pixels = WindowCapture.FromScreen(area);
                 }
                 finally
                 {
@@ -101,29 +65,7 @@ namespace Bytex.ModuleShared
                 if (pixels == null) return null;
             }
 
-            return FindIcon(pixels, w, h, half, iconSize);
-        }
-
-        /// <summary>A copy of the screen over the area: everything that's drawn there, Blish HUD included.</summary>
-        private static byte[] CaptureScreen(int x, int y, int w, int h)
-        {
-            try
-            {
-                using (var bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb))
-                {
-                    using (var graphics = Graphics.FromImage(bitmap))
-                        graphics.CopyFromScreen(x, y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
-                    var data = bitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                    var pixels = new byte[w * h * 4];
-                    for (int row = 0; row < h; row++) Marshal.Copy(data.Scan0 + row * data.Stride, pixels, row * w * 4, w * 4);
-                    bitmap.UnlockBits(data);
-                    return pixels;
-                }
-            }
-            catch (Exception)
-            {
-                return null; // e.g. the screen is locked
-            }
+            return FindIcon(pixels, area.Width, area.Height, half, iconSize);
         }
 
         /// <summary>The icon inside the slot frame around the middle of the copied area, where the cursor is.</summary>
@@ -178,77 +120,6 @@ namespace Bytex.ModuleShared
             for (int y = 0; y < bestSize; y++)
                 Buffer.BlockCopy(pixels, ((bestY + y) * w + bestX) * 4, icon, y * bestSize * 4, bestSize * 4);
             return (icon, bestSize);
-        }
-
-        /// <summary>
-        /// The area (screen pixels) of the game window's own picture, as QuickItem's ScreenGrab takes it: only the game,
-        /// without Blish HUD's overlay (the hint by the cursor) or anything else on top, so nothing needs hiding first.
-        /// Parts outside the window are black. Null if Windows couldn't give the picture, or gave a blank (all one
-        /// colour) one, as it can for some DirectX windows.
-        /// </summary>
-        private static byte[] CaptureWindowAround(IntPtr window, int x, int y, int w, int h)
-        {
-            if (window == IntPtr.Zero || !GetWindowRect(window, out var rect)) return null;
-            int width = rect.Right - rect.Left, height = rect.Bottom - rect.Top;
-            if (width <= 0 || height <= 0) return null;
-            try
-            {
-                using (var whole = new Bitmap(width, height, PixelFormat.Format32bppArgb))
-                {
-                    using (var graphics = Graphics.FromImage(whole))
-                    {
-                        IntPtr hdc = graphics.GetHdc();
-                        try
-                        {
-                            if (!PrintWindow(window, hdc, PwRenderFullContent)) return null;
-                        }
-                        finally
-                        {
-                            graphics.ReleaseHdc(hdc);
-                        }
-                    }
-
-                    var data = whole.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                    try
-                    {
-                        if (IsBlank(data, width, height)) return null;
-
-                        // The area in the window's picture, and the part of it that's inside the window.
-                        var area = new Rectangle(x - rect.Left, y - rect.Top, w, h);
-                        var inside = Rectangle.Intersect(area, new Rectangle(0, 0, width, height));
-                        var pixels = new byte[w * h * 4];
-                        for (int row = inside.Top; row < inside.Bottom; row++)
-                            Marshal.Copy(data.Scan0 + row * data.Stride + inside.Left * 4, pixels,
-                                ((row - area.Top) * w + inside.Left - area.Left) * 4, inside.Width * 4);
-                        // A window picture's alpha isn't meaningful.
-                        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-                        return pixels;
-                    }
-                    finally
-                    {
-                        whole.UnlockBits(data);
-                    }
-                }
-            }
-            catch (Exception)
-            {
-                return null; // e.g. the window closed
-            }
-        }
-
-        /// <summary>All (nearly) one colour, as a failed window capture is. A game frame never is.</summary>
-        private static bool IsBlank(BitmapData data, int width, int height)
-        {
-            int min = 255 * 3, max = 0;
-            // Every 97th pixel: a prime step, so it doesn't line up with rows.
-            for (long i = 0; i < (long)width * height; i += 97)
-            {
-                IntPtr pixel = data.Scan0 + (int)(i / width) * data.Stride + (int)(i % width) * 4;
-                int brightness = Marshal.ReadByte(pixel) + Marshal.ReadByte(pixel, 1) + Marshal.ReadByte(pixel, 2);
-                if (brightness < min) min = brightness;
-                if (brightness > max) max = brightness;
-            }
-            return max - min < 24;
         }
 
         /// <summary>

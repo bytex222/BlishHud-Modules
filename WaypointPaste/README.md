@@ -18,20 +18,31 @@ Chat stays on the whisper channel afterwards, so a message you type next also go
 
 ## Settings
 
-Left-click the Waypoint Paste icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
+Left-click the Waypoint Paste icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. The settings are in tabs down the window's left side, ending with **Information and Help** (the version, how to use the module and troubleshooting) and **Updates** (what's new in each version). Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
 
-- **Register Corner Icon** (on) – show the Waypoint Paste icon at the top left. Its tooltip shows the Paste Waypoint Hotkey in square brackets after its name while one is set.
-- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Paste and Click Waypoint) – Open Settings, Paste Waypoint, Paste and Click Waypoint (clicks the link only while Auto-Click Chat Link is on) or Nothing.
+### General
+
 - **Paste Waypoint Hotkey** (unset) – whispers the waypoint. Works in game with chat closed.
 - **Waypoint Chat Code** (`[&BCAJAAA=]`) – the waypoint to whisper. Shift-click a waypoint on the map to get its code.
 - **Use Copied Waypoint First** (on) – if you've copied a waypoint, point of interest or vista code, whisper that instead.
-- **Overwrite Unsent Chat Text** (off) – if chat holds text you typed but didn't send, delete it and send the whisper. That text can't be recovered. Off: stop and leave your text in chat.
-- **Switch to /s After Whisper** (off) – switch chat back to /s afterwards, so your next message isn't whispered to yourself.
+
+Corner Icon:
+
+- **Register Corner Icon** (on) – show the Waypoint Paste icon at the top left. Its tooltip shows the Paste Waypoint Hotkey in square brackets after its name while one is set.
+- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Paste and Click Waypoint) – Open Settings, Paste Waypoint, Paste and Click Waypoint (clicks the link only while Auto-Click Chat Link is on) or Nothing.
+
+### Auto-Click
+
 - **Auto-Click Chat Link** (off) – click the link in chat once the whisper is sent, then put the cursor back.
 - **Set Click Position Hotkey** (unset) – hover over the whisper's link in chat and press this to save where to click.
 - **Click Position X / Y** (0, 0: not set) – where the link is clicked; type to fine-tune.
 - **Show Click Position** (off) – always mark the click position with a crosshair, to check it's over the link.
 - **Wait Before Clicking Link (ms)** (500, 20–3000) – raise it if the click happens before the whisper shows up in chat.
+
+### Chat
+
+- **Overwrite Unsent Chat Text** (off) – if chat holds text you typed but didn't send, delete it and send the whisper. That text can't be recovered. Off: stop and leave your text in chat.
+- **Switch to /s After Whisper** (off) – switch chat back to /s afterwards, so your next message isn't whispered to yourself.
 - **Key Press Delay (ms)** (60, 20–250) – raise it if the whisper is sometimes typed wrong.
 
 ## Install

@@ -107,7 +107,8 @@ namespace Bytex.QuickItem
         private AsyncTexture2D _depositIcon;
         private RegisteredCornerIcon _cornerIcon;
         private ContextMenuStrip _layoutMenu;
-        private StandardWindow _settingsWindow;
+        private SettingsWindow _settingsWindow;
+        private Tab _layoutsTab; // opened by the layout menu's Manage Layouts
         private SettingsUsedWhen _barsShownSettings;
         private SettingsUsedWhen _scrollSettings;
 
@@ -193,25 +194,27 @@ namespace Bytex.QuickItem
         // Blish HUD's settings page only opens the module's own settings window.
         public override IView GetSettingsView() => new OpenSettingsView(OpenSettingsWindow);
 
-        /// <summary>The settings, in sections, for the settings window.</summary>
-        private IView SettingsView() => new SettingsWithValuesView(
-            new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick }),
-            new SettingsSection("Bars", new SettingEntry[] { _showBars, _showBarsKey, _editBars, _showInCombat, _showWhileMapOpen, _useWith, _showHotkeys },
-                ("New Bar", "Add an empty bar to this layout, in the middle of the screen, and start editing.", NewBar)),
-            new SettingsSection("Layouts", new SettingEntry[] { _nextLayoutKey },
-                ("New Layout", "Add an empty layout, switch to it, and start editing its first bar.", NewLayout))
-            {
-                BuildExtra = panel => LayoutsList.Build(panel, this),
-            },
-            new SettingsSection("Using Items", new SettingEntry[] { _depositKey, _inventoryKey, _closeInventory, _waitForInventoryMs, _scrollInventory, _scrollNotches, _matchTolerance, _keyDelayMs, _saveScreenshots },
-                ("Open Screenshot Folder", "Open the folder Save Search Screenshots saves to.", OpenScreenshotFolder)));
-
-        private void OpenSettingsWindow()
+        /// <summary>The settings window's tabs. A new setting must be added to one, or it won't appear.</summary>
+        private void AddSettingsTabs()
         {
-            if (_settingsWindow == null) return; // not loaded yet
-            if (!_settingsWindow.Visible) _settingsWindow.Show(SettingsView());
-            _settingsWindow.BringWindowToFront();
+            _settingsWindow.AddTab("Bars", SettingsWindow.Icons.Grid, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _showBars, _showBarsKey, _editBars, _showInCombat, _showWhileMapOpen, _useWith, _showHotkeys },
+                    ("New Bar", "Add an empty bar to this layout, in the middle of the screen, and start editing.", NewBar)),
+                new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
+            _layoutsTab = _settingsWindow.AddTab("Layouts", SettingsWindow.Icons.Layouts, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _nextLayoutKey },
+                    ("New Layout", "Add an empty layout, switch to it, and start editing its first bar.", NewLayout))
+                {
+                    BuildExtra = panel => LayoutsList.Build(panel, this),
+                }));
+            _settingsWindow.AddTab("Using Items", SettingsWindow.Icons.Bag, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _depositKey, _inventoryKey, _closeInventory, _waitForInventoryMs, _scrollInventory, _scrollNotches, _matchTolerance, _keyDelayMs, _saveScreenshots },
+                    ("Open Screenshot Folder", "Open the folder Save Search Screenshots saves to.", OpenScreenshotFolder))));
+            _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
+            _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
+
+        private void OpenSettingsWindow() => _settingsWindow?.Open(); // null until loaded
 
         /// <summary>A picture from the module's ref folder as pixels, to find on screen.</summary>
         private BgraImage LoadImage(string path)
@@ -269,15 +272,8 @@ namespace Bytex.QuickItem
                 rightClickOnRelease: false, _iconLeftClick, _iconRightClick);
             _cornerIcon.ShowKeybind(_showBarsKey);
             // The same window as the other modules' settings, so they look alike.
-            _settingsWindow = new StandardWindow(AsyncTexture2D.FromAssetId(155997), new Rectangle(25, 26, 560, 640), new Rectangle(40, 50, 540, 590))
-            {
-                Parent = GameService.Graphics.SpriteScreen,
-                Title = "Quick Item",
-                Subtitle = "Settings",
-                Emblem = _icon,
-                Id = "bytex.quickitem.settings",
-                SavesPosition = true,
-            };
+            _settingsWindow = new SettingsWindow("Quick Item", _icon, "bytex.quickitem.settings");
+            AddSettingsTabs();
             _barsShownSettings = new SettingsUsedWhen(() => _showBars.Value, _showInCombat, _showWhileMapOpen).On(_showBars);
             _scrollSettings = new SettingsUsedWhen(() => _scrollInventory.Value, _scrollNotches).On(_scrollInventory);
 
@@ -314,8 +310,7 @@ namespace Bytex.QuickItem
             if (action == IconAction.Nothing) return;
             if (action == IconAction.OpenSettings)
             {
-                if (_settingsWindow.Visible) _settingsWindow.Hide();
-                else OpenSettingsWindow();
+                _settingsWindow.Toggle();
                 return;
             }
             if (_inPvp)
@@ -352,6 +347,8 @@ namespace Bytex.QuickItem
         {
             var gw2 = GameService.GameIntegration.Gw2Instance;
             var mumble = GameService.Gw2Mumble;
+
+            if (_store.NeedsAnchors) AnchorOldBars();
 
             // Which bars and hotkeys are in use depends on the character, the layout, and PvP.
             bool changed = false;
@@ -508,7 +505,31 @@ namespace Bytex.QuickItem
 
         private void SpriteScreen_Resized(object sender, ResizedEventArgs e)
         {
+            // Each bar counts from its anchor, so it follows the edge or middle it's nearest.
             foreach (var control in _barControls.Values) control.Layout();
+        }
+
+        /// <summary>
+        /// Gives the bars of a file from before anchors (placed from the screen's top left) the anchor nearest where they
+        /// are now, once, at the screen size they're seen at, so from then on they follow the screen.
+        /// </summary>
+        private void AnchorOldBars()
+        {
+            var screen = GameService.Graphics.SpriteScreen.Size;
+            if (screen.X <= 0 || screen.Y <= 0) return; // try again next frame
+            _store.NeedsAnchors = false;
+            foreach (var bar in _store.Bars)
+            {
+                // Where it's shown, kept on screen, which is where the player last saw it.
+                if (_barControls.TryGetValue(bar.Id, out var control))
+                {
+                    control.Layout();
+                    bar.PlaceAt(control.ItemsTopLeft, control.ItemsSize, screen);
+                }
+                else bar.PlaceAt(new Point(bar.X, bar.Y), new Point(bar.IconSize, bar.IconSize), screen);
+            }
+            Logger.Info("Anchored the bars to the nearest screen edge or middle.");
+            _store.Save();
         }
 
         // On the next frame: a bar's own menu can delete it, and the control mustn't be disposed mid-click.
@@ -598,7 +619,9 @@ namespace Bytex.QuickItem
             var screen = GameService.Graphics.SpriteScreen.Size;
             // Each new bar a little lower than the last, so they don't stack exactly.
             int offset = _store.Bars.Count(b => BarStore.InLayout(b, layout)) * 30 % 300;
-            _store.Bars.Add(new Bar { Layout = layout?.Id, X = Math.Max(0, screen.X / 2 - 100), Y = Math.Max(30, screen.Y / 2 + offset) });
+            var bar = new Bar { Layout = layout?.Id };
+            bar.PlaceAt(new Point(Math.Max(0, screen.X / 2 - 100), Math.Max(30, screen.Y / 2 + offset)), new Point(200, bar.IconSize), screen);
+            _store.Bars.Add(bar);
             _store.Save();
         }
 
@@ -649,7 +672,7 @@ namespace Bytex.QuickItem
                 yield return entry;
             }
             var manage = new ContextMenuStripItem("Manage Layouts") { BasicTooltipText = "Open the settings to add, rename and set up layouts." };
-            manage.Click += (_, __) => OpenSettingsWindow();
+            manage.Click += (_, __) => _settingsWindow?.Open(_layoutsTab);
             yield return manage;
         }
 

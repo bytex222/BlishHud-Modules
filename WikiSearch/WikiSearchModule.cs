@@ -15,13 +15,19 @@ using Blish_HUD.Settings;
 using Gw2Sharp.WebApi;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Microsoft.Xna.Framework.Input;
 using Bytex.ModuleShared;
 using static Bytex.ModuleShared.ChatInput;
 
 namespace Bytex.WikiSearch
 {
-    public enum WikiLanguage { GameLanguage, English, German, French, Spanish }
+    public enum WikiLanguage
+    {
+        [Description("Game Language")] GameLanguage,
+        [Description("English")] English,
+        [Description("German")] German,
+        [Description("French")] French,
+        [Description("Spanish")] Spanish,
+    }
 
     /// <summary>What clicking the corner icon does.</summary>
     public enum IconAction
@@ -62,7 +68,7 @@ namespace Bytex.WikiSearch
         private Texture2D _iconDisabled32;
         private Texture2D _iconDisabledHover32;
         private RegisteredCornerIcon _cornerIcon;
-        private StandardWindow _settingsWindow;
+        private SettingsWindow _settingsWindow;
         private bool _busy;
 
         [ImportingConstructor]
@@ -119,13 +125,18 @@ namespace Bytex.WikiSearch
         // Blish HUD's settings page only opens the module's own settings window.
         public override IView GetSettingsView() => new OpenSettingsView(OpenSettingsWindow);
 
-        private IView SettingsView() => new SettingsWithValuesView(ModuleParameters.SettingsManager.ModuleSettings);
+        private void OpenSettingsWindow() => _settingsWindow?.Open(); // null until loaded
 
-        private void OpenSettingsWindow()
+        private void AddSettingsTabs()
         {
-            if (_settingsWindow == null) return; // not loaded yet
-            if (!_settingsWindow.Visible) _settingsWindow.Show(SettingsView());
-            _settingsWindow.BringWindowToFront();
+            _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _enabled, _toggleKey, _language, _workWithMapOpen, _turnOffOnRightClick, _returnFocusToGame }),
+                new SettingsSection("Hint", new SettingEntry[] { _showHint, _hideHintOverWindows }),
+                new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
+            _settingsWindow.AddTab("Chat", SettingsWindow.Icons.Chat, () => new SettingsWithValuesView(
+                new SettingsSection(null, new SettingEntry[] { _overwriteUnsentText, _waitForShiftRelease, _keyDelayMs })));
+            _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
+            _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
 
         // Loads the icon's texture, so it's done here rather than in Initialize, as Blish HUD's module guide asks.
@@ -158,15 +169,8 @@ namespace Bytex.WikiSearch
             _cornerIcon.ShowKeybind(_toggleKey);
             _enabled.SettingChanged += Enabled_SettingChanged;
             // The same window as the other modules' settings, so they look alike.
-            _settingsWindow = new StandardWindow(AsyncTexture2D.FromAssetId(155997), new Rectangle(25, 26, 560, 640), new Rectangle(40, 50, 540, 590))
-            {
-                Parent = GameService.Graphics.SpriteScreen,
-                Title = "Wiki Search",
-                Subtitle = "Settings",
-                Emblem = _icon,
-                Id = "bytex.wikisearch.settings",
-                SavesPosition = true,
-            };
+            _settingsWindow = new SettingsWindow("Wiki Search", _icon, "bytex.wikisearch.settings");
+            AddSettingsTabs();
             return Task.CompletedTask;
         }
 
@@ -224,8 +228,7 @@ namespace Bytex.WikiSearch
             switch (action)
             {
                 case IconAction.OpenSettings:
-                    if (_settingsWindow.Visible) _settingsWindow.Hide();
-                    else OpenSettingsWindow();
+                    _settingsWindow.Toggle();
                     break;
                 case IconAction.ToggleWikiSearch:
                     ToggleEnabled();
@@ -327,7 +330,7 @@ namespace Bytex.WikiSearch
         private async Task RunWikiSearchAsync(bool chatWasOpen)
         {
             // The /wiki command is typed through the clipboard, so it's always put back afterwards.
-            string previousClipboard = null;
+            SavedClipboard saved = null;
             try
             {
                 int delay = _keyDelayMs.Value;
@@ -338,7 +341,7 @@ namespace Bytex.WikiSearch
                 if (_waitForShiftRelease.Value && !await WaitAsync(() => !IsShiftDown(), 5000)) return;
                 await Task.Delay(delay);
 
-                previousClipboard = await ClipboardUtil.WindowsClipboardService.GetTextAsync() ?? "";
+                saved = await SavedClipboard.SaveAsync();
 
                 if (chatWasOpen)
                 {
@@ -360,8 +363,7 @@ namespace Bytex.WikiSearch
 
                 // Give GW2 time to read the command and open the browser before the clipboard changes back.
                 await Task.Delay(300);
-                await RestoreClipboardAsync(previousClipboard);
-                previousClipboard = null;
+                await saved.RestoreAsync();
 
                 if (_returnFocusToGame.Value)
                 {
@@ -380,28 +382,11 @@ namespace Bytex.WikiSearch
             }
             finally
             {
-                if (previousClipboard != null) await RestoreClipboardAsync(previousClipboard);
+                if (saved != null) await saved.RestoreAsync(); // does nothing if it was already put back
                 _busy = false;
             }
         }
 
-        private static async Task RestoreClipboardAsync(string text)
-        {
-            try
-            {
-                await ClipboardUtil.WindowsClipboardService.SetTextAsync(text);
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn(ex, "Couldn't restore the clipboard.");
-            }
-        }
-
-        private static bool IsShiftDown()
-        {
-            var keys = GameService.Input.Keyboard.KeysDown;
-            return keys.Contains(Keys.LeftShift) || keys.Contains(Keys.RightShift);
-        }
 
         private string GetWikiCommand() => _language.Value switch
         {
