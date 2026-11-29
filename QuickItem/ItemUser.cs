@@ -63,10 +63,11 @@ namespace Bytex.QuickItem
         /// <summary>The emblem's size for slots of about this size.</summary>
         public static int EmblemSizeFor(int slot) => (int)Math.Round(slot * EmblemPerSlot);
 
-        // The Deposit All Materials button (the picture is its middle, cropped from inside) is this share of a slot,
-        // and its centre is this many slots below the emblem's, in the row of icons at the window's top right. How far
-        // right depends on the window's width.
-        private const double DepositPerSlot = 20 / 67.0;
+        // The Deposit All Materials button (the picture is the game's own, asset 2338897, transparent around its
+        // hexagon) is this share of a slot (24.6 px at 1080p and Normal interface size), and its centre is this many
+        // slots below the emblem's, in the row of icons at the window's top right. How far right depends on the
+        // window's width.
+        private const double DepositPerSlot = 0.459;
         private const double DepositDown = 0.93;
 
         /// <summary>The Deposit All Materials button's size as drawn.</summary>
@@ -119,11 +120,12 @@ namespace Bytex.QuickItem
         private const double EmblemDrawn = 0.03;
         // A match this close is certainly the item, so the search stops there (real matches score 0.00–0.02).
         private const double GoodEnough = 0.03;
-        // The Deposit All Materials button scores 0.00 with the inventory open; the icons beside it 0.9, and nothing
-        // else in its row below 0.4.
+        // The Deposit All Materials button scores near 0 with the inventory open (only its picture's opaque pixels
+        // count, so the background doesn't); the icons beside it 0.9, and nothing else in its row below 0.4.
         private const double DepositTolerance = 0.15;
-        // The finder needs pictures of at least this size; a smaller button is looked for in a doubled copy.
-        private const int MinFindSize = 16;
+        // The button is looked for down to this size; a smaller one (a low resolution) is looked for in a doubled
+        // copy. Pixel doubling blurs the match, so it's only for buttons too small otherwise.
+        private const int MinDepositFindSize = 10;
         // The inventory is drawn about 0.45 s after the key; if it isn't at its last place by this time, it's elsewhere.
         private const int LastPlaceGraceMs = 600;
         // Between looks at the game while waiting for something to be drawn: a couple of game frames.
@@ -316,11 +318,12 @@ namespace Bytex.QuickItem
             if (strip.Width < size || strip.Height < size) return null;
             // A button drawn smaller than the finder can look for (a small interface at a low resolution) is looked for
             // in a copy of the strip at twice the size.
-            int scale = size < MinFindSize ? 2 : 1;
+            int scale = size < MinDepositFindSize + 2 ? 2 : 1;
             var image = Crop(shot.Screen, strip, scale);
 
             var watch = Stopwatch.StartNew();
-            var match = IconFinder.Find(image, _options.DepositButton, size * scale, slotMask: false, sizeSpread: 0.1, goodEnough: GoodEnough);
+            var match = IconFinder.Find(image, _options.DepositButton, size * scale, slotMask: false, sizeSpread: 0.1,
+                goodEnough: GoodEnough, minSize: MinDepositFindSize);
             bool found = match != null && match.Value.Score <= DepositTolerance;
             Step($"looked for Deposit All Materials in {watch.ElapsedMilliseconds} ms: best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X / scale + strip.X},{match.Value.Y / scale + strip.Y}")} (expected {size} px), {(found ? "found" : "not found")}");
 

@@ -66,10 +66,12 @@ namespace Bytex.QuickItem
         /// <param name="sizeSpread">How far off the expected size the picture may be, as a share of it.</param>
         /// <param name="goodEnough">A match scoring this or better is taken without checking the other candidates.
         /// The most likely candidate is checked first, so this rarely changes the answer and saves most of the time.</param>
+        /// <param name="minSize">The smallest size tried. Item icons need 16 px to be told apart; a simple picture
+        /// (a button) can be found smaller.</param>
         public static IconMatch? Find(BgraImage screen, BgraImage icon, int expectedSize, bool slotMask = true, double sizeSpread = 0.05,
-            double goodEnough = -1)
+            double goodEnough = -1, int minSize = 16)
         {
-            if (expectedSize < 16 || screen.Width < expectedSize || screen.Height < expectedSize) return null;
+            if (expectedSize < minSize || screen.Width < expectedSize || screen.Height < expectedSize) return null;
 
             // Coarse: both shrunk by the same factor.
             double factor = Math.Min(1.0, (double)CoarseIconSize / expectedSize);
@@ -85,7 +87,7 @@ namespace Bytex.QuickItem
             // The expected size can be a pixel or two off (rounding, DPI scaling), more so for big icons.
             int spread = Math.Max(2, (int)Math.Round(expectedSize * sizeSpread));
             var templates = Enumerable.Range(expectedSize - spread, spread * 2 + 1)
-                .Where(s => s >= 16).Select(s => TemplateFor(icon, s, slotMask)).ToArray();
+                .Where(s => s >= minSize).Select(s => TemplateFor(icon, s, slotMask)).ToArray();
             var expected = TemplateFor(icon, expectedSize, slotMask);
             var offsets = templates.Select(t => t.ScreenOffsets(screen.Width)).ToArray();
             var expectedOffsets = expected.ScreenOffsets(screen.Width);
