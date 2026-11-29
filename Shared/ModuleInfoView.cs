@@ -51,7 +51,7 @@ namespace Bytex.ModuleShared
     /// <summary>
     /// A scrolling page of wrapped text built from the bits of Markdown the profile files use: "##" and "###"
     /// headings, paragraphs and "- " and "1. " lists (with indented continuation lines). All text is plain (** marks
-    /// are dropped), in Blish HUD's labels and font. Tables and lines with links are left out.
+    /// are dropped), in Blish HUD's labels and font. Tables and lines with links are left out, and so is a heading with nothing left under it.
     /// </summary>
     internal sealed class MarkdownPage
     {
@@ -81,10 +81,18 @@ namespace Bytex.ModuleShared
             bool skipping = false;
             var paragraph = new StringBuilder();
             string marker = null; // the list item being gathered: "•" or "1."
+            string pendingHeading = null; // a "##" heading, shown only once something follows it
+
+            void ShowHeading()
+            {
+                if (pendingHeading == null) return;
+                AddHeading(pendingHeading, GameService.Content.DefaultFont18, underlineHeadings);
+                pendingHeading = null;
+            }
 
             void Flush()
             {
-                if (paragraph.Length > 0) AddText(paragraph.ToString(), marker);
+                if (paragraph.Length > 0) { ShowHeading(); AddText(paragraph.ToString(), marker); }
                 paragraph.Clear();
                 marker = null;
             }
@@ -99,11 +107,12 @@ namespace Bytex.ModuleShared
                     Flush();
                     string title = trimmed.Substring(3).Trim();
                     skipping = skip.Contains(title);
-                    if (!skipping) AddHeading(heading?.Invoke(title) ?? title, GameService.Content.DefaultFont18, underlineHeadings);
+                    // A section with nothing left to show (e.g. Credits holding only a line with a link) has no heading.
+                    pendingHeading = skipping ? null : heading?.Invoke(title) ?? title;
                     continue;
                 }
                 if (skipping) continue;
-                if (trimmed.StartsWith("### ")) { Flush(); AddHeading(trimmed.Substring(4).Trim(), GameService.Content.DefaultFont16, false); continue; }
+                if (trimmed.StartsWith("### ")) { Flush(); ShowHeading(); AddHeading(trimmed.Substring(4).Trim(), GameService.Content.DefaultFont16, false); continue; }
                 if (trimmed.Length == 0 || trimmed.StartsWith("|") || trimmed.Contains("](")) { Flush(); continue; }
 
                 if (trimmed.StartsWith("- ") || trimmed.StartsWith("* "))
@@ -144,7 +153,37 @@ namespace Bytex.ModuleShared
             var holder = Fit(new Panel { Parent = _flow, HeightSizingMode = SizingMode.AutoSize });
             if (marker != null)
                 _ = new Label { Parent = holder, Text = marker, Font = font, Location = new Point(2, 0), AutoSizeWidth = true, AutoSizeHeight = true };
-            Fit(new Label { Parent = holder, Text = text, Font = font, Location = new Point(indent, 0), WrapText = true, AutoSizeHeight = true }, indent);
+            var label = Fit(new Label { Parent = holder, Font = font, Location = new Point(indent, 0), AutoSizeHeight = true }, indent);
+
+            // Wrapped here, not by the label's WrapText: Blish HUD's wrapping measures word by word and lets lines run
+            // past the label's right edge, where they're cut off. Each whole line is measured as it will be drawn.
+            int wrappedAt = -1;
+            void Wrap()
+            {
+                if (label.Width == wrappedAt) return;
+                wrappedAt = label.Width;
+                label.Text = WrapLines(text, font, label.Width);
+            }
+            Wrap();
+            label.Resized += (_, __) => Wrap();
+        }
+
+        /// <summary>Breaks <paramref name="text"/> into lines no wider than <paramref name="width"/> in <paramref name="font"/>, at spaces.</summary>
+        private static string WrapLines(string text, BitmapFont font, int width)
+        {
+            var result = new StringBuilder();
+            var line = new StringBuilder();
+            foreach (string word in text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.Length > 0 && font.MeasureString(line + " " + word).Width > width)
+                {
+                    result.Append(line).Append('\n');
+                    line.Clear();
+                }
+                if (line.Length > 0) line.Append(' ');
+                line.Append(word);
+            }
+            return result.Append(line).ToString();
         }
 
         /// <summary>A profile file embedded in the module's DLL, or null if it isn't there.</summary>
