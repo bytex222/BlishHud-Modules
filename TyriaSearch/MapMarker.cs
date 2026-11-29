@@ -52,6 +52,23 @@ namespace Bytex.TyriaSearch
         /// <summary>Write each marker's distance from the player under it, on the world map and on the minimap.</summary>
         public bool ShowDistanceOnMap, ShowDistanceOnMinimap;
 
+        /// <summary>How markers are drawn on one of the maps.</summary>
+        public readonly struct MarkerLook
+        {
+            /// <summary>The icon grows and shrinks.</summary>
+            public readonly bool PulseIcon;
+            /// <summary>The text under it fades in and out: the name on the world map, the distance on the minimap.</summary>
+            public readonly bool FlashText;
+            /// <summary>Of the black square behind the icon, 0–1.</summary>
+            public readonly float BackingOpacity;
+
+            public MarkerLook(bool pulseIcon, bool flashText, float backingOpacity) =>
+                (PulseIcon, FlashText, BackingOpacity) = (pulseIcon, flashText, backingOpacity);
+        }
+
+        public MarkerLook MapLook = new MarkerLook(true, true, 0.5f);
+        public MarkerLook MinimapLook = new MarkerLook(true, false, 0.5f);
+
         // Continent coordinates are 24 game units (inches, what skill ranges are measured in) apiece.
         private const double UnitsPerContinentUnit = 24;
         private static readonly Color DistanceColor = new Color(235, 235, 235);
@@ -283,10 +300,13 @@ namespace Bytex.TyriaSearch
                 MathHelper.Clamp(position.Y, bounds.Top + view.EdgeMargin, bounds.Bottom - view.EdgeMargin));
             bool offScreen = pinned != position;
 
-            // Pulse so it stands out against the map's own icons.
+            // Pulse so it stands out against the map's own icons. Steady, it's the pulse's middle size and full brightness.
+            var look = view.Minimap ? MinimapLook : MapLook;
             double seconds = GameService.Overlay.CurrentGameTime?.TotalGameTime.TotalSeconds ?? 0;
             float pulse = 0.65f + 0.35f * (float)Math.Sin(seconds * 4);
-            int size = (int)(IconSize * view.IconScale * (offScreen ? 0.8f : 1f + 0.15f * pulse));
+            float growth = look.PulseIcon ? pulse : 0.65f;
+            float textAlpha = look.FlashText ? pulse : 1f;
+            int size = (int)(IconSize * view.IconScale * (offScreen ? 0.8f : 1f + 0.15f * growth));
 
             // Kept, not asked for each frame: Blish HUD holds render service icons weakly, so a collected one comes back as a
             // fresh transparent texture until it reloads, and the marker would flash. Asked again if its download failed.
@@ -298,23 +318,24 @@ namespace Bytex.TyriaSearch
             var backing = Inflate(iconRect, view.Minimap ? 2 : 4);
             // A little bigger than the marker, which pulses, so a right-click near its edge still counts.
             _drawn.Add((Inflate(backing, HitMargin), target));
-            spriteBatch.DrawOnCtrl(this, ContentService.Textures.Pixel, backing, Color.Black * 0.5f);
+            if (look.BackingOpacity > 0) spriteBatch.DrawOnCtrl(this, ContentService.Textures.Pixel, backing, Color.Black * look.BackingOpacity);
             if (icon.HasTexture) spriteBatch.DrawOnCtrl(this, icon, iconRect, Color.White * (offScreen ? 0.8f : 1f));
 
-            // Steady, unlike the name: a number that pulses is hard to read.
+            // On the world map steady, unlike the name: a number that pulses is hard to read. On the minimap it's the only
+            // text, so it flashes if the player asks.
             string distance = (view.Minimap ? ShowDistanceOnMinimap : ShowDistanceOnMap) ? Distance(entry) : null;
             if (view.Minimap) // no room for names on the minimap
             {
                 if (distance != null)
                     spriteBatch.DrawStringOnCtrl(this, distance, GameService.Content.DefaultFont12,
-                        new Rectangle((int)pinned.X - 60, backing.Bottom + 1, 120, 14), DistanceColor,
+                        new Rectangle((int)pinned.X - 60, backing.Bottom + 1, 120, 14), DistanceColor * textAlpha,
                         false, true, 1, HorizontalAlignment.Center, VerticalAlignment.Top);
                 return;
             }
 
             string label = entry.Name + (entry.Approximate ? " (approximate)" : "") + (offScreen ? " (off screen)" : "");
             spriteBatch.DrawStringOnCtrl(this, label, GameService.Content.DefaultFont16,
-                new Rectangle((int)pinned.X - 150, iconRect.Bottom + 4, 300, 20), new Color(255, 230, 120) * pulse,
+                new Rectangle((int)pinned.X - 150, iconRect.Bottom + 4, 300, 20), new Color(255, 230, 120) * textAlpha,
                 false, true, 1, HorizontalAlignment.Center, VerticalAlignment.Top);
             if (distance != null)
                 spriteBatch.DrawStringOnCtrl(this, distance, GameService.Content.DefaultFont14,

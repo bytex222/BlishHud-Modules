@@ -41,12 +41,20 @@ What clicking and right-clicking do can be changed in the settings.
 
 ## Settings
 
-Left-click the Tyria Search icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. The settings are in tabs down the window's left side: General, Search, Search Data, World Map, Portals and Chat, then **Information and Help** (the version, how to use the module and troubleshooting) and **Updates** (what's new in each version). Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
+Left-click the Tyria Search icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. The settings are in tabs down the window's left side: General, Search, Search Data, World Map and Portals, then **Information and Help** (the version, how to use the module and troubleshooting) and **Updates** (what's new in each version). Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
 
 ### General
 
+Search Window:
+
 - **Open Search Hotkey** (unset) – shows or hides the search window.
 - **Left-Click a Result** (Copy Chat Link) and **Right-Click a Result** (Show Menu) – also Paste into Chat, Whisper to Yourself, Show on Map, Open Wiki Page, Copy Wiki Command or Toggle Favourite. A result with no chat link or map position opens its wiki page instead.
+
+Chat:
+
+- **Overwrite Unsent Chat Text** (off) – for Whisper to Yourself: if chat holds text you typed but didn't send, delete it and send the whisper. That text can't be recovered. Off: stop and leave your text in chat.
+- **Switch to /s After Whisper** (off) – switch chat back to /s after Whisper to Yourself, so your next message isn't whispered to yourself.
+- **Key Press Delay (ms)** (60, 20–250) – raise it if pasted or whispered text is sometimes typed wrong.
 
 Corner Icon:
 
@@ -55,28 +63,58 @@ Corner Icon:
 
 ### Search
 
-- **Search Waypoints**, **Search Points of Interest**, **Search Vistas**, **Search Portals**, **Search Renown Hearts**, **Search Hero Challenges**, **Search Mastery Points**, **Search Adventures** (all on) – which kinds of result to include. Turning one off (these or the ones below) also removes its category from the dropdown.
-- **Search NPCs**, **Search Events**, **Search Effects**, **Search Items**, **Search Skills**, **Search Traits** (all on).
+Turning a kind off also removes its category from the dropdown.
+
+Places:
+
+- **Search Waypoints**, **Search Points of Interest**, **Search Vistas**, **Search Portals**, **Search Renown Hearts**, **Search Hero Challenges**, **Search Mastery Points**, **Search Adventures** (all on) – which kinds of place to include.
+
+Game Data:
+
+- **Search Items**, **Search Skills**, **Search Traits** (all on).
+
+From the Wiki:
+
+- **Search NPCs**, **Search Events**, **Search Effects** (all on).
 - **Search the Wiki** (on) – list the Wiki category, and in Everything also list wiki pages below the results.
 - **List Wiki Pages Below Results** (on) – list wiki pages below the results in every category, not just Everything.
 
 ### Search Data
 
+Language:
+
 - **Second Search Language** (None) – names are shown in Blish HUD's language; searches also match names in this one.
+
+Downloads:
+
 - **Full Download Every (Days)** (30, Every Update, 7–365 or Never) – how often all search data is downloaded again, to pick up renamed items and map changes. New content from game updates is always added. Every Update downloads everything again after each game update; Never only adds what updates bring.
 - **Update Data** button – downloads all search data again now. Use it if something new or renamed is missing.
 - **Clear Cache** button – deletes the downloaded search data and icons and downloads them again. Use it if Update Data doesn't fix missing or wrong results. Learned portals are kept.
 
 ### World Map
 
-- **Clear Map Markers Hotkey** (unset) – removes all map markers.
+World Map:
+
 - **Open Map After Show on Map** (on) – opens the world map after Show on Map.
 - **Keep Search Open on the Map** (on) – leave the search window open when the map opens. Off: hide it so it doesn't cover the map.
 - **Zoom Out Map After Opening** (on) – zoom the map all the way out so the marker is on screen. Keep the cursor over the game.
-- **Game's Map Key** (M) – your World Map key from the game's Control Options.
-- **Show on the Minimap** (on) – also show markers and portals on the minimap.
+- **World Map Key** (M) – your World Map key from the game's Control Options.
+- **Clear Map Markers Hotkey** (unset) – removes all map markers.
+
+Markers on the World Map:
+
 - **Show Distance on the World Map** (on) – write how far each marker is from you under its name, in game units (the ones skill ranges use). "~" marks an approximate position.
+- **Pulse Icon on the World Map** (on) – the marker's icon grows and shrinks. Off: it stays one size.
+- **Flash Name on the World Map** (on) – the name under the marker fades in and out. Off: it stays steady. The distance never flashes.
+- **World Map Background Opacity (%)** (50, 0–100) – how dark the square behind the marker's icon is. 0: no background.
+
+Markers on the Minimap:
+
+- **Show on the Minimap** (on) – also show markers and portals on the minimap. The settings below only apply with it on.
 - **Show Distance on the Minimap** (off) – the same under each marker on the minimap.
+- **Pulse Icon on the Minimap** (on) – the marker's icon grows and shrinks.
+- **Flash Distance on the Minimap** (off) – the distance under the marker fades in and out (the minimap has no names). Needs Show Distance on the Minimap.
+- **Minimap Background Opacity (%)** (50, 0–100) – how dark the square behind the marker's icon is.
 
 ### Portals
 
@@ -86,12 +124,6 @@ Corner Icon:
 - **Forget Learned Portals** button – removes every portal you've added.
 - **Forget Ignored Locations** button – asks again about portals you chose Do Not Ask Again for This Location for.
 - **Forget Ignored Destinations** button – asks again about portals to maps you chose Do Not Ask Again for This Destination for.
-
-### Chat
-
-- **Overwrite Unsent Chat Text** (off) – for Whisper to Yourself: if chat holds text you typed but didn't send, delete it and send the whisper. That text can't be recovered. Off: stop and leave your text in chat.
-- **Switch to /s After Whisper** (off) – switch chat back to /s after Whisper to Yourself, so your next message isn't whispered to yourself.
-- **Key Press Delay (ms)** (60, 20–250) – raise it if pasted or whispered text is sometimes typed wrong.
 
 ## Install
 

@@ -12,11 +12,9 @@ To have the link clicked for you, turn on **Auto-Click Chat Link**, send a whisp
 
 ## Features
 
-- **One key to your favourite waypoint:** save its chat code once and whisper it whenever you need it.
-- **Use what you copied:** if you've copied a waypoint, point of interest or vista code, that one is whispered instead.
-- **Auto-click the link:** optionally click the link in chat for you, then put your cursor back. A crosshair shows where it will click.
-- **Back to /s:** optionally switch chat back to /s afterwards, so your next message isn't whispered to yourself.
-- **Stops safely:** if you alt-tab, close chat or hit a loading screen partway through, it stops and tells you why.
+Save your favourite waypoint's chat code once and whisper it with one key whenever you need it. If you've copied a waypoint, point of interest or vista code, that one is whispered instead.
+
+It can also click the link in chat for you and put your cursor back, with a crosshair showing where it will click, and switch chat back to /s afterwards so your next message isn't whispered to yourself. If you alt-tab, close chat or hit a loading screen partway through, it stops and tells you why.
 
 ## Settings
 
@@ -27,16 +25,16 @@ Left-click the Waypoint Paste icon to open the settings, or press **Settings** o
 | General | Paste Waypoint Hotkey | Unset | Whispers the waypoint. Works in game with chat closed. |
 | General | Waypoint Chat Code | `[&BCAJAAA=]` | The waypoint to whisper. |
 | General | Use Copied Waypoint First | On | Whisper a waypoint, point of interest or vista code you've copied instead. |
+| General | Overwrite Unsent Chat Text | Off | Delete text you typed but didn't send. Off: stop and leave it. |
+| General | Switch to /s After Whisper | Off | Switch chat back to /s afterwards. |
+| General | Key Press Delay (ms) | 60 | Raise it if the whisper is sometimes typed wrong. |
 | General | Register Corner Icon | On | Shows the Waypoint Paste icon at the top left. |
 | General | Corner Icon Left / Right Click Action | Open Settings / Paste and Click Waypoint | Open Settings, Paste Waypoint, Paste and Click Waypoint (clicks only with Auto-Click Chat Link on) or Nothing. |
 | Auto-Click | Auto-Click Chat Link | Off | Click the link in chat after the whisper is sent. |
+| Auto-Click | Wait Before Clicking Link (ms) | 500 | Raise it if the click happens before the whisper shows up. |
 | Auto-Click | Set Click Position Hotkey | Unset | Saves the spot under the cursor as the link's position. |
 | Auto-Click | Click Position X / Y | 0, 0 (not set) | Where the link is clicked; type to fine-tune. |
 | Auto-Click | Show Click Position | Off | Always mark the click position with a crosshair. |
-| Auto-Click | Wait Before Clicking Link (ms) | 500 | Raise it if the click happens before the whisper shows up. |
-| Chat | Overwrite Unsent Chat Text | Off | Delete text you typed but didn't send. Off: stop and leave it. |
-| Chat | Switch to /s After Whisper | Off | Switch chat back to /s afterwards. |
-| Chat | Key Press Delay (ms) | 60 | Raise it if the whisper is sometimes typed wrong. |
 
 ## Credits
 

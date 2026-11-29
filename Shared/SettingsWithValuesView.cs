@@ -16,8 +16,8 @@ using MonoGame.Extended.BitmapFonts;
 namespace Bytex.ModuleShared
 {
     /// <summary>
-    /// A titled, collapsible group of settings, with optional buttons below them.
-    /// With a null title the settings are laid out in the page itself, with no box (a tab's main settings).
+    /// A titled group of settings, with optional buttons below them. Every section has a title, the first on a page
+    /// too; a null title (no heading, just indented) is only for a view built from a whole setting collection.
     /// </summary>
     internal sealed class SettingsSection
     {
@@ -26,6 +26,21 @@ namespace Bytex.ModuleShared
         public (string text, string tooltip, Action click)[] Buttons { get; }
         /// <summary>Optional: adds controls of the module's own after the settings, before the buttons.</summary>
         public Action<FlowPanel> BuildExtra { get; set; }
+        /// <summary>
+        /// Draws the section in Blish HUD's bordered box (its panels' tint and gold corner accents), for pages that hold
+        /// several groups of the same kind (Minimap Clocks' lines, Tyria Search's two sets of markers).
+        /// </summary>
+        public bool Boxed { get; set; }
+        /// <summary>
+        /// Boxed sections only: a plain dark box (Blish HUD's panel tint, as Quick Item's layouts list) instead of the
+        /// bordered one.
+        /// </summary>
+        public bool Tinted { get; set; }
+        /// <summary>
+        /// Optional, boxed sections only: adds controls (buttons) at the right end of the heading's line. They're laid out
+        /// from their own positions; the strip is as big as they are.
+        /// </summary>
+        public Action<Container> BuildHeader { get; set; }
 
         public SettingsSection(string title, IEnumerable<SettingEntry> entries, params (string text, string tooltip, Action click)[] buttons)
         {
@@ -57,6 +72,7 @@ namespace Bytex.ModuleShared
         private const int SectionGap = 10;         // 9 px more between sections
         private const int ValueBoxWidth = 60;
         private const int DefaultButtonWidth = 72;
+        private const int BoxPadding = 6;          // inside a boxed section's border, round its heading and rows
 
         private readonly SettingCollection _settings;
         private readonly (string text, string tooltip, Action click)[] _buttons;
@@ -96,12 +112,71 @@ namespace Bytex.ModuleShared
 
             foreach (var section in sections)
             {
-                var group = new SectionPanel { Parent = flow, Heading = section.Title };
-                KeepWidth(flow, group, 30); // the outer padding each side, clear of the scrollbar
+                SectionPanel group;
+                if (section.Boxed)
+                {
+                    group = BuildBox(flow, section);
+                }
+                else
+                {
+                    group = new SectionPanel { Parent = flow, Heading = section.Title, FirstRowInset = FirstRowInset(section) };
+                    KeepWidth(flow, group, 30); // the outer padding each side, clear of the scrollbar
+                }
                 BuildEntries(group, section.Entries);
                 section.BuildExtra?.Invoke(group);
                 BuildButtons(group, section.Buttons);
             }
+        }
+
+        /// <summary>
+        /// A boxed section: Blish HUD's bordered panel (as its own settings use) holding the section, with the optional
+        /// header controls at the right of the heading's line. The header is the box's child, not the section's, as a flow
+        /// panel lays out every child it has. Returns the section, which is filled as an unboxed one is.
+        /// </summary>
+        private static SectionPanel BuildBox(FlowPanel flow, SettingsSection section)
+        {
+            var box = new Panel
+            {
+                Parent = flow,
+                ShowBorder = !section.Tinted,
+                ShowTint = section.Tinted,
+                HeightSizingMode = SizingMode.AutoSize,
+                AutoSizePadding = new Point(0, BoxPadding),
+            };
+            KeepWidth(flow, box, 30); // the outer padding each side, clear of the scrollbar
+            var group = new SectionPanel
+            {
+                Parent = box,
+                Heading = section.Title,
+                FirstRowInset = FirstRowInset(section),
+                Location = new Point(BoxPadding, BoxPadding),
+            };
+
+            Panel header = null;
+            if (section.BuildHeader != null)
+            {
+                header = new Panel { Parent = box, ZIndex = group.ZIndex + 1 };
+                section.BuildHeader(header);
+                int width = 0, height = 0;
+                foreach (var child in header.Children)
+                {
+                    width = Math.Max(width, child.Right);
+                    height = Math.Max(height, child.Bottom);
+                }
+                header.Size = new Point(width, height);
+            }
+
+            void Fit()
+            {
+                group.Width = Math.Max(0, box.ContentRegion.Width - 2 * BoxPadding);
+                if (header != null)
+                    header.Location = new Point(group.Right - header.Width,
+                        Math.Max(0, group.Top + (SectionPanel.HeadingLine - header.Height) / 2));
+            }
+
+            Fit();
+            box.ContentResized += (_, __) => Fit();
+            return group;
         }
 
         /// <summary>
@@ -153,6 +228,21 @@ namespace Bytex.ModuleShared
                 list.Width = width;
                 relayout();
             };
+        }
+
+        /// <summary>
+        /// How far below a section's first row's top its checkbox or control starts, so the gap under the heading is the
+        /// same to what's seen whether that row is a checkbox (16 px box in an 18 px row) or a box, dropdown or slider
+        /// row (23 px control in a 27 px row). The module's own controls and buttons start at their top.
+        /// </summary>
+        private static int FirstRowInset(SettingsSection section)
+        {
+            var first = Shown(section.Entries).FirstOrDefault();
+            if (first == null) return 0;
+            if (first is SettingEntry<bool>) return (CheckRowHeight - 16) / 2;
+            if (first is SettingEntry<int> || first is SettingEntry<KeyBinding> || first is SettingEntry<string> || first.SettingType.IsEnum)
+                return (RowHeight - ControlHeight) / 2;
+            return 0; // Blish HUD's own view
         }
 
         /// <summary>The settings that get a row: hidden sub-collections hold values the module saves itself.</summary>
@@ -381,7 +471,9 @@ namespace Bytex.ModuleShared
             if (buttons == null) return;
             foreach (var (text, tooltip, click) in buttons)
             {
-                var button = new StandardButton { Parent = group, Text = text, BasicTooltipText = tooltip, Width = 160 };
+                // At least 160 wide, wider if its text needs it (Blish HUD's button text is its 14 px font, centred).
+                int width = Math.Max(160, (int)Math.Ceiling(GameService.Content.DefaultFont14.MeasureString(text).Width) + 30);
+                var button = new StandardButton { Parent = group, Text = text, BasicTooltipText = tooltip, Width = width };
                 button.Click += (_, __) => click();
             }
         }

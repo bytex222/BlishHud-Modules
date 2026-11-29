@@ -198,17 +198,20 @@ namespace Bytex.QuickItem
         private void AddSettingsTabs()
         {
             _settingsWindow.AddTab("Bars", SettingsWindow.Icons.Grid, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _showBars, _showBarsKey, _editBars, _showInCombat, _showWhileMapOpen, _useWith, _showHotkeys },
+                new SettingsSection("Showing Bars", new SettingEntry[] { _showBars, _showBarsKey, _showInCombat, _showWhileMapOpen, _showHotkeys }),
+                new SettingsSection("Editing and Using", new SettingEntry[] { _editBars, _useWith },
                     ("New Bar", "Add an empty bar to this layout, in the middle of the screen, and start editing.", NewBar)),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _layoutsTab = _settingsWindow.AddTab("Layouts", SettingsWindow.Icons.Layouts, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _nextLayoutKey },
+                new SettingsSection("Layouts", new SettingEntry[] { _nextLayoutKey },
                     ("New Layout", "Add an empty layout, switch to it, and start editing its first bar.", NewLayout))
                 {
                     BuildExtra = panel => LayoutsList.Build(panel, this),
                 }));
             _settingsWindow.AddTab("Using Items", SettingsWindow.Icons.Bag, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _depositKey, _inventoryKey, _closeInventory, _waitForInventoryMs, _scrollInventory, _scrollNotches, _matchTolerance, _keyDelayMs, _saveScreenshots },
+                new SettingsSection("Deposit All Materials", new SettingEntry[] { _depositKey }),
+                new SettingsSection("Inventory", new SettingEntry[] { _inventoryKey, _closeInventory, _waitForInventoryMs, _scrollInventory, _scrollNotches }),
+                new SettingsSection("Troubleshooting", new SettingEntry[] { _matchTolerance, _keyDelayMs, _saveScreenshots },
                     ("Open Screenshot Folder", "Open the folder Save Search Screenshots saves to.", OpenScreenshotFolder))));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());

@@ -5,7 +5,7 @@
 - **NPCs by what's beside them:** "cooking station", "crafting station", "vault", "TP", "repair anvil", "forge".
 - **Healing and barrier** in tooltips, with their Healing Power coefficient.
 - **Learn New Portals** is off by default, can ignore a destination, and skips fractals, guild halls, homesteads, PvP and WvW.
-- **Map markers show distance** (minimap optional).
-- **Settings in tabs,** with Default buttons for sliders; the icon's tooltip shows your hotkey.
-- **New icons,** lit on hover, keeping their place in Bag of Holding.
-- **Fixes:** flickering icons, failed icon downloads, a stuck tooltip.
+- **Map markers:** distance shown; pulse, flash, backing optional.
+- **Settings** in tabs and groups with Default buttons; World Map Key (was Game's Map Key).
+- **New icons,** lit on hover, hotkey in tooltip, kept in Bag of Holding.
+- **Fixes:** flickering icons, failed downloads, a stuck tooltip.

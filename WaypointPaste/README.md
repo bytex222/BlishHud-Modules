@@ -22,9 +22,17 @@ Left-click the Waypoint Paste icon at the top left to open the settings, or pres
 
 ### General
 
+Pasting:
+
 - **Paste Waypoint Hotkey** (unset) – whispers the waypoint. Works in game with chat closed.
 - **Waypoint Chat Code** (`[&BCAJAAA=]`) – the waypoint to whisper. Shift-click a waypoint on the map to get its code.
 - **Use Copied Waypoint First** (on) – if you've copied a waypoint, point of interest or vista code, whisper that instead.
+
+Chat:
+
+- **Overwrite Unsent Chat Text** (off) – if chat holds text you typed but didn't send, delete it and send the whisper. That text can't be recovered. Off: stop and leave your text in chat.
+- **Switch to /s After Whisper** (off) – switch chat back to /s afterwards, so your next message isn't whispered to yourself.
+- **Key Press Delay (ms)** (60, 20–250) – raise it if the whisper is sometimes typed wrong.
 
 Corner Icon:
 
@@ -33,17 +41,16 @@ Corner Icon:
 
 ### Auto-Click
 
+Auto-Click:
+
 - **Auto-Click Chat Link** (off) – click the link in chat once the whisper is sent, then put the cursor back.
+- **Wait Before Clicking Link (ms)** (500, 20–3000) – raise it if the click happens before the whisper shows up in chat.
+
+Click Position:
+
 - **Set Click Position Hotkey** (unset) – hover over the whisper's link in chat and press this to save where to click.
 - **Click Position X / Y** (0, 0: not set) – where the link is clicked; type to fine-tune.
 - **Show Click Position** (off) – always mark the click position with a crosshair, to check it's over the link.
-- **Wait Before Clicking Link (ms)** (500, 20–3000) – raise it if the click happens before the whisper shows up in chat.
-
-### Chat
-
-- **Overwrite Unsent Chat Text** (off) – if chat holds text you typed but didn't send, delete it and send the whisper. That text can't be recovered. Off: stop and leave your text in chat.
-- **Switch to /s After Whisper** (off) – switch chat back to /s afterwards, so your next message isn't whispered to yourself.
-- **Key Press Delay (ms)** (60, 20–250) – raise it if the whisper is sometimes typed wrong.
 
 ## Install
 

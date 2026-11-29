@@ -133,12 +133,12 @@ namespace Bytex.WaypointPaste
         private void AddSettingsTabs()
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _pasteKey, _waypoint, _useClipboardFirst }),
+                new SettingsSection("Pasting", new SettingEntry[] { _pasteKey, _waypoint, _useClipboardFirst }),
+                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _settingsWindow.AddTab("Auto-Click", SettingsWindow.Icons.Mouse, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _autoClickLink, _setClickPositionKey, _clickX, _clickY, _showClickPosition, _clickWaitMs })));
-            _settingsWindow.AddTab("Chat", SettingsWindow.Icons.Chat, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs })));
+                new SettingsSection("Auto-Click", new SettingEntry[] { _autoClickLink, _clickWaitMs }),
+                new SettingsSection("Click Position", new SettingEntry[] { _setClickPositionKey, _clickX, _clickY, _showClickPosition })));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }

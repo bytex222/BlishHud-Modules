@@ -102,7 +102,7 @@ namespace Bytex.WikiSearch
                 () => "Overwrite Unsent Chat Text",
                 () => "Also search when chat was already open before the click: if chat still holds text you typed but didn't send, delete it and search the item. The deleted text can't be recovered. Off: with chat already open, shift-click links items into your message as usual.");
             _workWithMapOpen = settings.DefineSetting("WorkWithMapOpen", true,
-                () => "Work When the Map Is Open",
+                () => "Work While the Map Is Open",
                 () => "Also search when shift-clicking on the world map (for example waypoints). Off: shift-click links map points as usual.");
             _returnFocusToGame = settings.DefineSetting("ReturnFocusToGame", false,
                 () => "Return to the Game After Searching",
@@ -130,11 +130,11 @@ namespace Bytex.WikiSearch
         private void AddSettingsTabs()
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _enabled, _toggleKey, _language, _workWithMapOpen, _turnOffOnRightClick, _returnFocusToGame }),
+                new SettingsSection("Turning On and Off", new SettingEntry[] { _enabled, _toggleKey, _turnOffOnRightClick }),
+                new SettingsSection("Searching", new SettingEntry[] { _language, _workWithMapOpen, _returnFocusToGame }),
                 new SettingsSection("Hint", new SettingEntry[] { _showHint, _hideHintOverWindows }),
+                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _waitForShiftRelease, _keyDelayMs }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
-            _settingsWindow.AddTab("Chat", SettingsWindow.Icons.Chat, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _overwriteUnsentText, _waitForShiftRelease, _keyDelayMs })));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }

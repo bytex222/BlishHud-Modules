@@ -15,14 +15,13 @@ The item must be in this character's bags, and chat must be closed. If it isn't 
 
 ## Features
 
-- **Any number of bars,** each with its own size and columns, and optionally shown on one character only.
-- **Layouts:** keep sets of bars for different jobs and switch with a hotkey or a menu, or let them switch by themselves for each character or profession. Each layout has its own item hotkeys, and a bar can be in every layout.
-- **Deposit All Materials:** press the inventory's button from a bar or a hotkey, without opening the inventory yourself.
-- **Hotkeys:** give any item its own key; it works even with the bars hidden.
-- **Large bags:** items out of view are found by scrolling the inventory.
-- **Finds the right one:** icons are matched in colour, so items that share a picture in different colours aren't mixed up.
-- **Stays out of the way:** hide the bars in combat or with the map open, or toggle them with a hotkey.
-- **Stops safely:** if you alt-tab, open chat or hit a loading screen partway through, it stops and tells you why.
+Make as many bars as you like, each with its own size and columns, and show one on a single character if you want. Keep sets of bars as layouts for different jobs and switch with a hotkey or a menu, or let them switch by themselves for each character or profession. Each layout has its own item hotkeys, and a bar can be in every layout.
+
+Give any item its own hotkey, which works even with the bars hidden. A bar or a hotkey can also press the inventory's Deposit All Materials button, without you opening the inventory.
+
+In large bags, items out of view are found by scrolling the inventory. Icons are matched in colour, so items that share a picture in different colours aren't mixed up.
+
+Hide the bars in combat or with the map open, or toggle them with a hotkey. If you alt-tab, open chat or hit a loading screen partway through a use, Quick Item stops and tells you why.
 
 ## Settings
 

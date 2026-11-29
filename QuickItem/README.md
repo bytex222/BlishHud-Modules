@@ -46,13 +46,18 @@ Left-click the Quick Item icon at the top left to open the settings, or press **
 
 ### Bars
 
+Showing Bars:
+
 - **Show Bars** (on) – show the bars on screen. Item hotkeys work either way.
 - **Show or Hide Bars Hotkey** (unset) – turns Show Bars on or off.
-- **Edit Bars** (off) – move, arrange and add items. Clicking an item doesn't use it while editing. Turned off again when Blish HUD starts.
 - **Show in Combat** (on) – keep the bars on screen in combat.
 - **Show While the Map Is Open** (off) – keep the bars on screen while the world map is open.
-- **Use Items With** (Double-Click) – Click or Double-Click.
 - **Show Hotkeys on Icons** (on) – write each item's hotkey in the corner of its icon.
+
+Editing and Using:
+
+- **Edit Bars** (off) – move, arrange and add items. Clicking an item doesn't use it while editing. Turned off again when Blish HUD starts.
+- **Use Items With** (Double-Click) – Click or Double-Click.
 - **New Bar** – add an empty bar to the layout in use, in the middle of the screen, and start editing.
 
 Corner Icon:
@@ -68,12 +73,20 @@ Corner Icon:
 
 ### Using Items
 
+Deposit All Materials:
+
 - **Deposit All Materials Hotkey** (unset) – opens the inventory, presses its Deposit All Materials button, and closes it again.
+
+Inventory:
+
 - **Inventory Key** (I) – your game's Inventory key (Options, Control Options).
 - **Close Inventory Afterwards** (on) – close the inventory again if Quick Item opened it.
 - **Wait for Inventory (ms)** (1000, 200–3000) – the longest to wait for the inventory to open. Quick Item carries on as soon as the inventory is fully drawn; raise this if it sometimes takes longer to appear.
 - **Scroll the Inventory** (on) – scroll the inventory to find items that aren't in view.
 - **Scroll Step (Notches)** (2, 1–10) – mouse wheel notches per scroll step. Lower it if items further down are skipped; raise it to get through large bags faster.
+
+Troubleshooting:
+
 - **Match Tolerance** (7, 1–30) – how different from its icon the item on screen may look. Raise it if items aren't found; lower it if the wrong item is used.
 - **Key Press Delay (ms)** (60, 20–250) – time between simulated key presses and clicks. Raise it if the inventory doesn't open or the item isn't used.
 - **Save Search Screenshots** (off) – save each search's screenshot with the best match boxed and scored; the last 10 are kept. Each use's steps and timings also go in the Blish HUD log. **Open Screenshot Folder** opens them.

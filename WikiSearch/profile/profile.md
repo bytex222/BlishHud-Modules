@@ -11,9 +11,7 @@ To shift-click items into chat as usual, turn Wiki Search off with a hotkey or b
 
 ## Features
 
-- **One click:** no typing, no copying names.
-- **Your language:** search the English, German, French or Spanish wiki, or follow your game client's language.
-- **Safe with chat:** if you're typing a message, shift-click links the item into it as usual (unless you choose otherwise).
+One click is all it takes: no typing, no copying names. Search the English, German, French or Spanish wiki, or follow your game client's language. If you're typing a message, shift-clicking links the item into it as usual, unless you choose otherwise.
 
 ## Settings
 
@@ -23,17 +21,17 @@ Left-click the Wiki Search icon at the top left to open its settings, or press *
 | --- | --- | --- | --- |
 | General | Enabled | On | Turn off to shift-click items into chat normally. |
 | General | Toggle Hotkey | Unset | Turns Wiki Search on or off. |
-| General | Wiki Language | Game Language | Game Language, English, German, French or Spanish. |
-| General | Work When the Map Is Open | On | Off: shift-clicking map points links them as usual. |
 | General | Turn Off on Right-Click | Off | Right-click anywhere in the game to turn Wiki Search off. |
+| General | Wiki Language | Game Language | Game Language, English, German, French or Spanish. |
+| General | Work While the Map Is Open | On | Off: shift-clicking map points links them as usual. |
 | General | Return to the Game After Searching | Off | Switch back to Guild Wars 2 once the browser opens. |
 | General | Show Hint While Holding Shift | On | Shows the hint next to the cursor. |
 | General | Hide Hint Over Blish HUD Windows | On | Hides the hint over Blish HUD windows, menus and other modules' panels. It always hides over corner icons. |
+| General | Overwrite Unsent Chat Text | Off | Also search when chat is already open, replacing any unsent text. That text can't be recovered. |
+| General | Wait for Shift Release Before Sending | Off | Turn on if the command goes missing or the link gets replaced. |
+| General | Key Press Delay (ms) | 60 | Raise it if the command is sometimes typed wrong. |
 | General | Register Corner Icon | On | Shows the Wiki Search icon at the top left. |
 | General | Corner Icon Left / Right Click Action | Open Settings / Toggle Wiki Search | Open Settings, Toggle Wiki Search, Open Wiki (the main page) or Nothing. |
-| Chat | Overwrite Unsent Chat Text | Off | Also search when chat is already open, replacing any unsent text. That text can't be recovered. |
-| Chat | Wait for Shift Release Before Sending | Off | Turn on if the command goes missing or the link gets replaced. |
-| Chat | Key Press Delay (ms) | 60 | Raise it if the command is sometimes typed wrong. |
 
 ## Troubleshooting
 

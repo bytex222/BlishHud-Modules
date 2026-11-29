@@ -19,11 +19,16 @@ Left-click the Wiki Search icon at the top left to open the settings, or press *
 
 ### General
 
+Turning On and Off:
+
 - **Enabled** (on) – turn it off to shift-click items into chat normally. It stays as you left it when Blish HUD restarts.
 - **Toggle Hotkey** (unset) – turns Wiki Search on or off.
-- **Wiki Language** (Game Language) – Game Language, English, German, French or Spanish.
-- **Work When the Map Is Open** (on) – off: shift-clicking map points links them as usual.
 - **Turn Off on Right-Click** (off) – right-click anywhere in the game to turn Wiki Search off. Turn it back on with the Toggle Hotkey or the corner icon.
+
+Searching:
+
+- **Wiki Language** (Game Language) – Game Language, English, German, French or Spanish.
+- **Work While the Map Is Open** (on) – off: shift-clicking map points links them as usual.
 - **Return to the Game After Searching** (off) – switch back to Guild Wars 2 once the browser opens.
 
 Hint:
@@ -31,16 +36,16 @@ Hint:
 - **Show Hint While Holding Shift** (on) – show the hint next to the cursor.
 - **Hide Hint Over Blish HUD Windows** (on) – hide the hint while the cursor is over a Blish HUD window, menu or another module's panel. Always hidden over corner icons (Blish HUD's own or Blish Icon Manager's). Greyed out while Show Hint While Holding Shift is off.
 
-Corner Icon:
-
-- **Register Corner Icon** (on) – show the Wiki Search icon at the top left. Its tooltip shows the Toggle Hotkey in square brackets after its name while one is set.
-- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Toggle Wiki Search) – Open Settings, Toggle Wiki Search, Open Wiki (the wiki's main page) or Nothing.
-
-### Chat
+Chat:
 
 - **Overwrite Unsent Chat Text** (off) – also search when chat is already open, deleting any text you typed but didn't send. That text can't be recovered. Off: with chat open, shift-click links items into your message as usual.
 - **Wait for Shift Release Before Sending** (off) – turn it on if the command goes missing or the link gets replaced.
 - **Key Press Delay (ms)** (60, 20–250) – raise it if the command is sometimes typed wrong.
+
+Corner Icon:
+
+- **Register Corner Icon** (on) – show the Wiki Search icon at the top left. Its tooltip shows the Toggle Hotkey in square brackets after its name while one is set.
+- **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Toggle Wiki Search) – Open Settings, Toggle Wiki Search, Open Wiki (the wiki's main page) or Nothing.
 
 ## Troubleshooting
 

@@ -25,19 +25,15 @@ namespace Bytex.ModuleShared
             public const int Updates = 156764;   // box with an arrow up
             public const int Chat = 1234950;     // speech bubble
             public const int Mouse = 156734;
-            public const int Search = 156609;    // crosshair
-            public const int Data = 156753;      // stack of discs
-            public const int Map = 156740;       // mountains
-            public const int Portals = 156760;   // two arrows
-            public const int Grid = 440021;      // bars, icons
-            public const int Layouts = 156720;
+            public const int Grid = 440021;      // a grid of dots: bars, icons
+            public const int Layouts = 156720;   // stacked plates
             public const int Bag = 156670;
+            public const int Clock = 496252;
             public const int Hourglass = 156599;
             public const int List = 156909;
             public const int Eye = 605021;
-            public const int Repeat = 156749;
+            public const int Key = 155048;
             public const int Wrench = 156736;
-            public const int Hint = 759447;      // question mark
             public const int Chest = 1078535;
         }
 
@@ -64,10 +60,17 @@ namespace Bytex.ModuleShared
         }
 
         /// <summary>Adds a tab below those added before it. <paramref name="view"/> builds a new view each time it's shown.</summary>
-        public Tab AddTab(string name, int iconAssetId, Func<IView> view)
+        public Tab AddTab(string name, int iconAssetId, Func<IView> view) =>
+            AddTab(name, AsyncTexture2D.FromAssetId(iconAssetId), view);
+
+        /// <summary>
+        /// Adds a tab with an icon of the module's own (a 32 px texture from its ref folder, e.g. a game icon recoloured to
+        /// the menu icons' parchment), which the module disposes on unload.
+        /// </summary>
+        public Tab AddTab(string name, AsyncTexture2D icon, Func<IView> view)
         {
             // TabCollection sorts by OrderPriority from the lowest, and turns 0 into the tab count, so each gets its own.
-            var tab = new Tab(AsyncTexture2D.FromAssetId(iconAssetId), view, name, _nextPriority++);
+            var tab = new Tab(icon, view, name, _nextPriority++);
             Tabs.Add(tab);
             return tab;
         }

@@ -33,10 +33,10 @@ What clicking and right-clicking do can be changed in the settings.
 
 ## Settings
 
-Left-click the Tyria Search icon to open the settings, or press **Settings** on the module's page in Blish HUD. Each slider has a box to type its value in and a **Default** button. They're in tabs: General, Search (which kinds of result to include), Search Data (second language, how often to download), World Map, Portals and Chat, then Information and Help, and Updates with what's new in each version. The [full settings list](https://github.com/mfdavies7/BlishHud-Modules/blob/main/TyriaSearch/README.md#settings) describes each one.
+Left-click the Tyria Search icon to open the settings, or press **Settings** on the module's page in Blish HUD. Each slider has a box to type its value in and a **Default** button. They're in tabs: General (the search window, chat and the corner icon), Search (which kinds of result to include), Search Data (second language, how often to download), World Map and Portals, then Information and Help, and Updates with what's new in each version. The [full settings list](https://github.com/mfdavies7/BlishHud-Modules/blob/main/TyriaSearch/README.md#settings) describes each one.
 
 ## Credits
 
-Combines ideas from Universal Search, Tyria's GPS, V.E.L.O.C.I.T.Y. and NPC Finder. Portal positions are from Tekkit's All-In-One marker pack. NPCs, events, effects and wiki results come from the [Guild Wars 2 Wiki](https://wiki.guildwars2.com).
+Combines ideas from Universal Search, Tyria's GPS, V.E.L.O.C.I.T.Y. and NPC Finder. Portal positions are from Tekkit's All-In-One marker pack. NPCs, events, effects and wiki results come from the Guild Wars 2 Wiki.
 
 Found a bug or have an idea? [Open an issue on GitHub](https://github.com/mfdavies7/BlishHud-Modules/issues).

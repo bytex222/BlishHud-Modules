@@ -70,6 +70,8 @@ namespace Bytex.TyriaSearch
         private SettingEntry<bool> _showPortals;
         private SettingEntry<bool> _showOnMinimap;
         private SettingEntry<bool> _showDistanceOnMap, _showDistanceOnMinimap;
+        private SettingEntry<bool> _pulseIconOnMap, _pulseIconOnMinimap, _flashTextOnMap, _flashTextOnMinimap;
+        private SettingEntry<int> _backingOpacityOnMap, _backingOpacityOnMinimap; // percent
         private SettingEntry<bool> _learnPortals;
         private SettingEntry<KeyBinding> _gameMapKey;
         private SettingEntry<SearchLanguage> _secondLanguage;
@@ -96,11 +98,18 @@ namespace Bytex.TyriaSearch
         private Texture2D _icon;
         private Texture2D _icon32; // the corner icon's, drawn at 32 px
         private Texture2D _iconHover32;
+        // Settings tab icons of the module's own, sized to look as big as the General tab's cog: its magnifier, the game's
+        // compass, and game icons recoloured to the parchment of the game's menu icons.
+        private Texture2D _searchTabIcon;
+        private Texture2D _mapTabIcon;
+        private Texture2D _portalsTabIcon;
+        private Texture2D _searchDataTabIcon;
         // Shown for results without an icon of their own, by name (npc, item, skill, location, page).
         private readonly Dictionary<string, Texture2D> _fallbackIcons = new Dictionary<string, Texture2D>();
         private RegisteredCornerIcon _cornerIcon;
         private SettingsUsedWhen _mapOpenSettings; // Keep Search Open / Zoom Out only matter when Show on Map opens the map
-        private SettingsUsedWhen _minimapSettings; // Show Distance on the Minimap only matters with Show on the Minimap
+        private SettingsUsedWhen _minimapSettings; // the minimap's marker settings only matter with Show on the Minimap
+        private SettingsUsedWhen _minimapFlashSettings; // Flash Distance on the Minimap also needs Show Distance on the Minimap
         private SettingsWindow _settingsWindow;
         private SearchWindow _window;
         private MapMarker _mapMarker;
@@ -175,7 +184,7 @@ namespace Bytex.TyriaSearch
                 () => "Removes all Show on Map markers from the world map. Works with the map open.");
             _openMapOnShow = settings.DefineSetting("OpenMapOnShow", true,
                 () => "Open Map After Show on Map",
-                () => "After Show on Map, open the world map if it isn't already open, by pressing Game's Map Key below. Chat must be closed.");
+                () => "After Show on Map, open the world map if it isn't already open, by pressing World Map Key below. Chat must be closed.");
             _keepSearchOpenOnMap = settings.DefineSetting("KeepSearchOpenOnMap", true,
                 () => "Keep Search Open on the Map",
                 () => "When Open Map After Show on Map opens the world map, leave the search window open. Off: hide it so it doesn't cover the map.");
@@ -194,6 +203,26 @@ namespace Bytex.TyriaSearch
             _showDistanceOnMinimap = settings.DefineSetting("ShowDistanceOnMinimap", false,
                 () => "Show Distance on the Minimap",
                 () => "Write how far each Show on Map marker is from you under it on the minimap, in game units (the ones skill ranges use).");
+            _pulseIconOnMap = settings.DefineSetting("PulseIconOnMap", true,
+                () => "Pulse Icon on the World Map",
+                () => "Make each Show on Map marker's icon grow and shrink on the world map, so it stands out among the map's own icons. Off: it stays one size.");
+            _flashTextOnMap = settings.DefineSetting("FlashTextOnMap", true,
+                () => "Flash Name on the World Map",
+                () => "Make the name under each Show on Map marker on the world map fade in and out. Off: it stays steady. The distance never flashes.");
+            _backingOpacityOnMap = settings.DefineSlider("BackingOpacityOnMap", 50,
+                () => "World Map Background Opacity (%)",
+                () => "How dark the square behind each Show on Map marker's icon is on the world map. 0: no background.",
+                0, 100);
+            _pulseIconOnMinimap = settings.DefineSetting("PulseIconOnMinimap", true,
+                () => "Pulse Icon on the Minimap",
+                () => "Make each Show on Map marker's icon grow and shrink on the minimap. Off: it stays one size.");
+            _flashTextOnMinimap = settings.DefineSetting("FlashTextOnMinimap", false,
+                () => "Flash Distance on the Minimap",
+                () => "Make the distance under each Show on Map marker on the minimap fade in and out, as the name does on the world map. Only shown with Show Distance on the Minimap on.");
+            _backingOpacityOnMinimap = settings.DefineSlider("BackingOpacityOnMinimap", 50,
+                () => "Minimap Background Opacity (%)",
+                () => "How dark the square behind each Show on Map marker's icon is on the minimap. 0: no background.",
+                0, 100);
             // Saved under its old key, so the choice made with Show Corner Icon carries over.
             _registerCornerIcon = settings.DefineSetting("ShowCornerIcon", true,
                 () => "Register Corner Icon",
@@ -209,7 +238,7 @@ namespace Bytex.TyriaSearch
                 () => "When you take a portal Tyria Search doesn't know, ask at the top of the screen whether to add it to the map and the search, named after where it took you, then ask you to go back through it for the return portal. Added portals are saved to learned-portals.json in the tyriasearch folder; Forget Learned Portals below removes them. Spots you choose Do Not Ask Again for This Location for are saved to ignored-portals.json; Forget Ignored Locations clears them. Maps you choose Do Not Ask Again for This Destination for are saved to ignored-destinations.json; Forget Ignored Destinations clears them. Portals to and from fractals, guild halls, homesteads, the Mistlock Sanctuary, PvP and WvW are never asked about, since the game takes you there from anywhere and their exits lead back to where you came from.");
             // Never enabled: it's the key to press in the game, not a Blish HUD hotkey.
             _gameMapKey = settings.DefineSetting("GameMapKey", new KeyBinding(Microsoft.Xna.Framework.Input.Keys.M),
-                () => "Game's Map Key",
+                () => "World Map Key",
                 () => "Set this to the World Map key in the game's options (Control Options, User Interface). M by default.");
             _secondLanguage = settings.DefineSetting("SecondLanguage", SearchLanguage.None,
                 () => "Second Search Language",
@@ -282,31 +311,35 @@ namespace Bytex.TyriaSearch
         private void AddSettingsTabs()
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _openKey, _leftClick, _rightClick }),
+                new SettingsSection("Search Window", new SettingEntry[] { _openKey, _leftClick, _rightClick }),
+                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
-            _settingsWindow.AddTab("Search", SettingsWindow.Icons.Search, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[]
+            _settingsWindow.AddTab("Search", _searchTabIcon, () => new SettingsWithValuesView(
+                new SettingsSection("Places", new SettingEntry[]
                 {
                     _searchWaypoints, _searchPointsOfInterest, _searchVistas, _searchPortals, _searchHearts, _searchHeroChallenges,
-                    _searchMasteryPoints, _searchAdventures, _searchNpcs, _searchEvents, _searchEffects, _searchItems, _searchSkills, _searchTraits, _searchWiki, _wikiBelowResults,
-                })));
-            _settingsWindow.AddTab("Search Data", SettingsWindow.Icons.Data, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _secondLanguage, _fullDownloadDays },
+                    _searchMasteryPoints, _searchAdventures,
+                }),
+                new SettingsSection("Game Data", new SettingEntry[] { _searchItems, _searchSkills, _searchTraits }),
+                new SettingsSection("From the Wiki", new SettingEntry[] { _searchNpcs, _searchEvents, _searchEffects, _searchWiki, _wikiBelowResults })));
+            _settingsWindow.AddTab("Search Data", _searchDataTabIcon, () => new SettingsWithValuesView(
+                new SettingsSection("Language", new SettingEntry[] { _secondLanguage }),
+                new SettingsSection("Downloads", new SettingEntry[] { _fullDownloadDays },
                     ("Update Data", "Download all search data again now: places, plus skills, traits, NPCs, events, effects and items when they're on. A few minutes with items. Game updates are handled automatically.", UpdateData),
                     ("Clear Cache", "Delete all saved search data and wiki icons, then download them again. Use it if Update Data doesn't fix missing or wrong results or icons. Searches keep working with the old data until the new data arrives. Learned portals are kept.", ClearCache)))
             {
                 NamedValues = { [_fullDownloadDays] = new Dictionary<int, string> { [EveryUpdate] = "Every Update", [Never] = "Never" } },
             });
-            _settingsWindow.AddTab("World Map", SettingsWindow.Icons.Map, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _clearMarkerKey, _openMapOnShow, _keepSearchOpenOnMap, _zoomOutMap, _gameMapKey, _showOnMinimap, _showDistanceOnMap, _showDistanceOnMinimap })));
-            _settingsWindow.AddTab("Portals", SettingsWindow.Icons.Portals, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _showPortals, _learnPortals },
+            _settingsWindow.AddTab("World Map", _mapTabIcon, () => new SettingsWithValuesView(
+                new SettingsSection("World Map", new SettingEntry[] { _openMapOnShow, _keepSearchOpenOnMap, _zoomOutMap, _gameMapKey, _clearMarkerKey }),
+                new SettingsSection("Markers on the World Map", new SettingEntry[] { _showDistanceOnMap, _pulseIconOnMap, _flashTextOnMap, _backingOpacityOnMap }) { Boxed = true },
+                new SettingsSection("Markers on the Minimap", new SettingEntry[] { _showOnMinimap, _showDistanceOnMinimap, _pulseIconOnMinimap, _flashTextOnMinimap, _backingOpacityOnMinimap }) { Boxed = true }));
+            _settingsWindow.AddTab("Portals", _portalsTabIcon, () => new SettingsWithValuesView(
+                new SettingsSection("Portals", new SettingEntry[] { _showPortals, _learnPortals },
                     ("Forget Learned Portals", "Remove every portal that Learn New Portals added. The bundled portals stay.", ForgetLearnedPortals),
                     ("Forget Ignored Locations", "Ask again about portals at every spot you chose Do Not Ask Again for This Location for.", ForgetIgnoredLocations),
                     ("Forget Ignored Destinations", "Ask again about portals to every map you chose Do Not Ask Again for This Destination for. Portals to and from fractals, guild halls, homesteads, the Mistlock Sanctuary, PvP and WvW are never asked about.", ForgetIgnoredDestinations))
                 { BuildExtra = panel => LearnedPortalsList.Build(panel, _portalLearner) }));
-            _settingsWindow.AddTab("Chat", SettingsWindow.Icons.Chat, () => new SettingsWithValuesView(
-                new SettingsSection(null, new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs })));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
@@ -326,6 +359,10 @@ namespace Bytex.TyriaSearch
             _icon = ModuleParameters.ContentsManager.GetTexture(@"textures\TyriaSearch.png");
             _icon32 = ModuleParameters.ContentsManager.GetTexture(@"textures\TyriaSearch-32.png");
             _iconHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\TyriaSearchHover-32.png");
+            _searchTabIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\TabSearch.png");
+            _mapTabIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\TabMap.png");
+            _portalsTabIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\TabPortals.png");
+            _searchDataTabIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\TabSearchData.png");
             foreach (string name in KindIconNames.Concat(Gw2Data.BundledIconNames).Distinct())
                 _fallbackIcons[name] = ModuleParameters.ContentsManager.GetTexture($@"textures\icon-{name}.png");
             _window = new SearchWindow(this, _icon);
@@ -341,7 +378,10 @@ namespace Bytex.TyriaSearch
                 point => (_portalPanelX.Value, _portalPanelY.Value) = (point.X, point.Y));
             SetPortals();
             _mapOpenSettings = new SettingsUsedWhen(() => _openMapOnShow.Value, _keepSearchOpenOnMap, _zoomOutMap).On(_openMapOnShow);
-            _minimapSettings = new SettingsUsedWhen(() => _showOnMinimap.Value, _showDistanceOnMinimap).On(_showOnMinimap);
+            _minimapSettings = new SettingsUsedWhen(() => _showOnMinimap.Value,
+                _showDistanceOnMinimap, _pulseIconOnMinimap, _backingOpacityOnMinimap).On(_showOnMinimap);
+            _minimapFlashSettings = new SettingsUsedWhen(() => _showOnMinimap.Value && _showDistanceOnMinimap.Value,
+                _flashTextOnMinimap).On(_showOnMinimap).On(_showDistanceOnMinimap);
             _cornerIcon = new RegisteredCornerIcon(ModuleParameters.Manifest, _registerCornerIcon, _icon32, _iconHover32,
                 () => RunIconAction(_iconLeftClick.Value), () => RunIconAction(_iconRightClick.Value),
                 rightClickOnRelease: false, _iconLeftClick, _iconRightClick);
@@ -365,6 +405,9 @@ namespace Bytex.TyriaSearch
             _showOnMinimap.SettingChanged += MapDrawing_SettingChanged;
             _showDistanceOnMap.SettingChanged += MapDrawing_SettingChanged;
             _showDistanceOnMinimap.SettingChanged += MapDrawing_SettingChanged;
+            foreach (var setting in MarkerLookSwitches) setting.SettingChanged += MapDrawing_SettingChanged;
+            _backingOpacityOnMap.SettingChanged += MapOpacity_SettingChanged;
+            _backingOpacityOnMinimap.SettingChanged += MapOpacity_SettingChanged;
             GameService.Overlay.UserLocaleChanged += Overlay_UserLocaleChanged;
             GameService.Gw2Mumble.Info.BuildIdChanged += Info_BuildIdChanged;
             return Task.CompletedTask;
@@ -383,7 +426,11 @@ namespace Bytex.TyriaSearch
             _mapMarker.ShowOnMinimap = _showOnMinimap.Value;
             _mapMarker.ShowDistanceOnMap = _showDistanceOnMap.Value;
             _mapMarker.ShowDistanceOnMinimap = _showDistanceOnMinimap.Value;
+            _mapMarker.MapLook = new MapMarker.MarkerLook(_pulseIconOnMap.Value, _flashTextOnMap.Value, _backingOpacityOnMap.Value / 100f);
+            _mapMarker.MinimapLook = new MapMarker.MarkerLook(_pulseIconOnMinimap.Value, _flashTextOnMinimap.Value, _backingOpacityOnMinimap.Value / 100f);
         }
+
+        private IEnumerable<SettingEntry<bool>> MarkerLookSwitches => new[] { _pulseIconOnMap, _flashTextOnMap, _pulseIconOnMinimap, _flashTextOnMinimap };
 
         private void SetPortals() => _mapMarker.Portals = _portals = _bundledPortals.Concat(_portalLearner.Learned).ToList();
 
@@ -511,18 +558,26 @@ namespace Bytex.TyriaSearch
             _showOnMinimap.SettingChanged -= MapDrawing_SettingChanged;
             _showDistanceOnMap.SettingChanged -= MapDrawing_SettingChanged;
             _showDistanceOnMinimap.SettingChanged -= MapDrawing_SettingChanged;
+            foreach (var setting in MarkerLookSwitches) setting.SettingChanged -= MapDrawing_SettingChanged;
+            _backingOpacityOnMap.SettingChanged -= MapOpacity_SettingChanged;
+            _backingOpacityOnMinimap.SettingChanged -= MapOpacity_SettingChanged;
             GameService.Overlay.UserLocaleChanged -= Overlay_UserLocaleChanged;
             GameService.Gw2Mumble.Info.BuildIdChanged -= Info_BuildIdChanged;
             _settingsWindow?.Dispose();
             _cornerIcon?.Dispose();
             _mapOpenSettings?.Dispose();
             _minimapSettings?.Dispose();
+            _minimapFlashSettings?.Dispose();
             _mapMarker?.Dispose();
             _portalReview?.Dispose();
             _window?.Dispose();
             _icon?.Dispose();
             _icon32?.Dispose();
             _iconHover32?.Dispose();
+            _searchTabIcon?.Dispose();
+            _mapTabIcon?.Dispose();
+            _portalsTabIcon?.Dispose();
+            _searchDataTabIcon?.Dispose();
             foreach (var texture in _fallbackIcons.Values) texture.Dispose();
             // Only the module's own: one that hasn't loaded still holds Blish HUD's shared transparent pixel.
             foreach (var texture in _wikiIcons.Values.Concat(_discardedWikiIcons))
@@ -568,6 +623,7 @@ namespace Bytex.TyriaSearch
         private void OpenKey_Activated(object sender, EventArgs e) => _window.Toggle();
         private void ClearMarkerKey_Activated(object sender, EventArgs e) => ClearMapMarker();
         private void MapDrawing_SettingChanged(object sender, ValueChangedEventArgs<bool> e) => ApplyMapDrawing();
+        private void MapOpacity_SettingChanged(object sender, ValueChangedEventArgs<int> e) => ApplyMapDrawing();
         private void SecondLanguage_SettingChanged(object sender, ValueChangedEventArgs<SearchLanguage> e) => RequestRefresh(force: false, restart: true);
         private void DataSetting_SettingChanged(object sender, ValueChangedEventArgs<bool> e)
         {
@@ -1240,7 +1296,7 @@ namespace Bytex.TyriaSearch
                 int delay = _keyDelayMs.Value;
                 await Task.Delay(delay);
 
-                await ChatInput.PressBindingAsync(_gameMapKey.Value, delay, "Set Game's Map Key in Tyria Search's settings.");
+                await ChatInput.PressBindingAsync(_gameMapKey.Value, delay, "Set World Map Key in Tyria Search's settings.");
                 if (_zoomOutMap.Value) await ZoomMapOutAsync();
             }
             catch (AbortException ex)
