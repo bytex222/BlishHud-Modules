@@ -24,8 +24,8 @@ namespace Bytex.TyriaSearch
     public sealed class Gw2Data : IDisposable
     {
         private static readonly Logger Logger = Logger.GetLogger<Gw2Data>();
-        private const string Api = "https://api.guildwars2.com/v2/";
-        private const string WikiApi = "https://wiki.guildwars2.com/api.php";
+        private const string Api = RateLimitedHttp.Api;
+        private const string WikiApi = RateLimitedHttp.WikiApi;
         private const int CacheVersion = 3;
         // The places file has its own version, so adding to it doesn't download items and NPCs again too.
         // 4: renown hearts, hero challenges, mastery points and adventures.
@@ -42,7 +42,6 @@ namespace Bytex.TyriaSearch
         // NPCs have their own version too. 4: wiki icons.
         private const int NpcCacheVersion = 4;
         private const int WikiAskLimit = 5000; // the ask API stops paging around offset 5,500
-        private const int MaxAttempts = 5;
         private const int ItemPageSize = 200; // the API's maximum
 
         /// <summary>Name given to vistas, which the API almost never names.</summary>
@@ -119,29 +118,14 @@ namespace Bytex.TyriaSearch
         };
 
         private readonly string _cacheDirectory;
-        private readonly HttpClient _http;
-        private readonly SemaphoreSlim _apiSlots = new SemaphoreSlim(4);
-        // The API's limit is a token bucket per IP: bursts of 300, refilled at 5 per second. Blish HUD and other
-        // modules share it, so stay well inside it instead of relying on 429 retries.
-        private const double ApiBurst = 100;
-        private const double ApiRequestsPerSecond = 4;
-        private readonly object _apiBucketLock = new object();
-        private double _apiTokens = ApiBurst;
-        private DateTime _apiRefilled = DateTime.UtcNow;
-        // Fewer at once for the wiki, which is run by volunteers.
-        private readonly SemaphoreSlim _wikiSlots = new SemaphoreSlim(2);
+        // Requests to the API and the wiki, a few at a time and within the API's rate limit.
+        private readonly RateLimitedHttp _web;
 
         /// <param name="version">The module's version, for the User-Agent.</param>
         public Gw2Data(string cacheDirectory, string version)
         {
             _cacheDirectory = cacheDirectory;
-            // Floors are up to 8 MB of JSON each, about a tenth of that gzipped.
-            _http = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate })
-            {
-                Timeout = TimeSpan.FromSeconds(60),
-            };
-            // The wiki refuses requests without one, and asks for a way to contact whoever runs the client.
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd($"TyriaSearch/{version} (Blish HUD module; +https://github.com/bytex222/BlishHud-Modules)");
+            _web = new RateLimitedHttp($"TyriaSearch/{version}");
         }
 
         /// <summary>A named area (sector) or a whole map, used to place NPCs and events, whose wiki pages often only name where they are.</summary>
@@ -442,7 +426,7 @@ namespace Bytex.TyriaSearch
         /// </summary>
         public async Task<string> MainFingerprintAsync(CancellationToken ct)
         {
-            var lists = await Task.WhenAll(new[] { "maps", "skills", "traits" }.Select(e => GetAsync<List<int>>($"{Api}{e}", _apiSlots, ct)));
+            var lists = await Task.WhenAll(new[] { "maps", "skills", "traits" }.Select(e => _web.GetApiAsync<List<int>>($"{Api}{e}", ct)));
             string text = string.Join("|", lists.Select(ids => string.Join(",", ids.OrderBy(id => id))));
             using (var sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(text)));
         }
@@ -544,14 +528,14 @@ namespace Bytex.TyriaSearch
             var floors = new List<(int continent, int floor)>();
             foreach (int continent in new[] { 1, 2 })
             {
-                var ids = await GetAsync<List<int>>($"{Api}continents/{continent}/floors", _apiSlots, ct);
+                var ids = await _web.GetApiAsync<List<int>>($"{Api}continents/{continent}/floors", ct);
                 floors.AddRange(ids.Select(id => (continent, id)));
             }
 
             int done = 0;
             var results = await Task.WhenAll(floors.Select(async f =>
             {
-                var floor = await GetAsync<FloorDto>($"{Api}continents/{f.continent}/floors/{f.floor}?lang={language}", _apiSlots, ct);
+                var floor = await _web.GetApiAsync<FloorDto>($"{Api}continents/{f.continent}/floors/{f.floor}?lang={language}", ct);
                 progress.Report($"map data, {Interlocked.Increment(ref done)} of {floors.Count} floors…");
                 return (f.continent, floor);
             }));
@@ -830,34 +814,19 @@ namespace Bytex.TyriaSearch
         }
 
         /// <summary>Downloads a file, e.g. a wiki icon.</summary>
-        public async Task<byte[]> GetBytesAsync(string url, CancellationToken ct)
-        {
-            await _wikiSlots.WaitAsync(ct);
-            try
-            {
-                using (var response = await _http.GetAsync(url, ct))
-                {
-                    response.EnsureSuccessStatusCode();
-                    return await response.Content.ReadAsByteArrayAsync();
-                }
-            }
-            finally
-            {
-                _wikiSlots.Release();
-            }
-        }
+        public Task<byte[]> GetBytesAsync(string url, CancellationToken ct) => _web.GetBytesAsync(url, ct);
 
         private async Task<List<SearchEntry>> DownloadSkillsAndTraitsAsync(string language, bool withSkills, bool withTraits,
             IProgress<string> progress, CancellationToken ct)
         {
             // Left out: no request, just nothing to add.
-            var skillsTask = withSkills ? GetAsync<List<SkillDto>>($"{Api}skills?ids=all&lang={language}", _apiSlots, ct)
+            var skillsTask = withSkills ? _web.GetApiAsync<List<SkillDto>>($"{Api}skills?ids=all&lang={language}", ct)
                 : Task.FromResult(new List<SkillDto>());
-            var traitsTask = withTraits ? GetAsync<List<TraitDto>>($"{Api}traits?ids=all&lang={language}", _apiSlots, ct)
+            var traitsTask = withTraits ? _web.GetApiAsync<List<TraitDto>>($"{Api}traits?ids=all&lang={language}", ct)
                 : Task.FromResult(new List<TraitDto>());
-            var specsTask = withTraits ? GetAsync<List<SpecializationDto>>($"{Api}specializations?ids=all&lang={language}", _apiSlots, ct)
+            var specsTask = withTraits ? _web.GetApiAsync<List<SpecializationDto>>($"{Api}specializations?ids=all&lang={language}", ct)
                 : Task.FromResult(new List<SpecializationDto>());
-            var professionsTask = GetAsync<List<ProfessionDto>>($"{Api}professions?ids=all&lang={language}", _apiSlots, ct);
+            var professionsTask = _web.GetApiAsync<List<ProfessionDto>>($"{Api}professions?ids=all&lang={language}", ct);
             await Task.WhenAll(skillsTask, traitsTask, specsTask, professionsTask);
 
             // Skills and specializations name professions by English id; show the translated name.
@@ -914,13 +883,13 @@ namespace Bytex.TyriaSearch
         /// <summary>About 75,000 items in pages of 200; takes a few minutes.</summary>
         public async Task<CacheFile> DownloadItemsAsync(string language, int gameBuild, IProgress<string> progress, CancellationToken ct)
         {
-            var ids = await GetAsync<List<int>>($"{Api}items", _apiSlots, ct);
+            var ids = await _web.GetApiAsync<List<int>>($"{Api}items", ct);
             int pages = (ids.Count + ItemPageSize - 1) / ItemPageSize;
 
             int done = 0;
             var results = await Task.WhenAll(Enumerable.Range(0, pages).Select(async page =>
             {
-                var items = await GetAsync<List<ItemDto>>($"{Api}items?page={page}&page_size={ItemPageSize}&lang={language}", _apiSlots, ct);
+                var items = await _web.GetApiAsync<List<ItemDto>>($"{Api}items?page={page}&page_size={ItemPageSize}&lang={language}", ct);
                 progress.Report($"items, {Interlocked.Increment(ref done)} of {pages} pages…");
                 return items;
             }));
@@ -948,12 +917,12 @@ namespace Bytex.TyriaSearch
         {
             if (cache.ItemIds == null) return await DownloadItemsAsync(cache.Language, gameBuild, progress, ct);
 
-            var ids = await GetAsync<List<int>>($"{Api}items", _apiSlots, ct);
+            var ids = await _web.GetApiAsync<List<int>>($"{Api}items", ct);
             var known = new HashSet<int>(cache.ItemIds);
             var added = ids.Where(id => !known.Contains(id)).ToList();
             progress.Report($"items, {added.Count} new…");
             var pages = await Task.WhenAll(Enumerable.Range(0, (added.Count + ItemPageSize - 1) / ItemPageSize).Select(page =>
-                GetAsync<List<ItemDto>>($"{Api}items?ids={string.Join(",", added.Skip(page * ItemPageSize).Take(ItemPageSize))}&lang={cache.Language}", _apiSlots, ct)));
+                _web.GetApiAsync<List<ItemDto>>($"{Api}items?ids={string.Join(",", added.Skip(page * ItemPageSize).Take(ItemPageSize))}&lang={cache.Language}", ct)));
 
             // A new file rather than changing the one the current index was built from.
             var updated = new CacheFile
@@ -1035,7 +1004,7 @@ namespace Bytex.TyriaSearch
         /// <summary>About 20,000 NPCs and 11,000 coordinates in roughly 150 wiki requests; takes a few minutes.</summary>
         public async Task<NpcCacheFile> DownloadNpcsAsync(int gameBuild, IProgress<string> progress, CancellationToken ct)
         {
-            var iconsTask = GetAsync<List<FileDto>>($"{Api}files?ids=all", _apiSlots, ct);
+            var iconsTask = _web.GetApiAsync<List<FileDto>>($"{Api}files?ids=all", ct);
 
             var starts = await AllTitleStartsAsync(ct);
             int done = 0, total = starts.Count + 1;
@@ -1145,8 +1114,8 @@ namespace Bytex.TyriaSearch
             {
                 for (string next = ""; next != null;)
                 {
-                    var response = await GetAsync<JObject>(
-                        $"{WikiApi}?action=query&list=allpages&format=json&apnamespace=0&apfilterredir=nonredirects&aplimit=max&{range}{next}", _wikiSlots, ct);
+                    var response = await _web.GetWikiAsync<JObject>(
+                        $"{WikiApi}?action=query&list=allpages&format=json&apnamespace=0&apfilterredir=nonredirects&aplimit=max&{range}{next}", ct);
                     var pages = response["query"]?["allpages"] as JArray ?? throw new HttpRequestException("The wiki's answer had no page list.");
                     foreach (string title in pages.Select(p => p["title"]?.Value<string>()).Where(t => !string.IsNullOrEmpty(t)))
                         starts.Add(title.Substring(0, char.IsHighSurrogate(title[0]) && title.Length > 1 ? 2 : 1));
@@ -1222,8 +1191,7 @@ namespace Bytex.TyriaSearch
             }
         }
 
-        private Task<JObject> AskAsync(string query, CancellationToken ct) =>
-            GetAsync<JObject>($"{WikiApi}?action=ask&format=json&query={Uri.EscapeDataString(query)}", _wikiSlots, ct);
+        private Task<JObject> AskAsync(string query, CancellationToken ct) => _web.AskWikiAsync(query, ct);
 
         private static IEnumerable<JProperty> AskResults(JObject response)
         {
@@ -1251,8 +1219,8 @@ namespace Bytex.TyriaSearch
         /// </summary>
         public async Task<List<WikiPage>> SearchWikiAsync(string text, int max, CancellationToken ct)
         {
-            var search = await GetAsync<JObject>(
-                $"{WikiApi}?action=query&list=search&format=json&srnamespace=0&srlimit={max}&srsearch={Uri.EscapeDataString(text)}", _wikiSlots, ct);
+            var search = await _web.GetWikiAsync<JObject>(
+                $"{WikiApi}?action=query&list=search&format=json&srnamespace=0&srlimit={max}&srsearch={Uri.EscapeDataString(text)}", ct);
             var titles = (search["query"]?["search"] as JArray)?.Select(h => h["title"]?.Value<string>()).Where(t => t != null).ToList()
                          ?? new List<string>();
             if (titles.Count == 0) return new List<WikiPage>();
@@ -1292,7 +1260,7 @@ namespace Bytex.TyriaSearch
         /// shows. <paramref name="endpoint"/> is "skills", "traits" or "items".
         /// </summary>
         public Task<List<T>> GetByIdsAsync<T>(string endpoint, IEnumerable<int> ids, string language, CancellationToken ct) =>
-            GetAsync<List<T>>($"{Api}{endpoint}?ids={string.Join(",", ids)}&lang={language}", _apiSlots, ct);
+            _web.GetApiAsync<List<T>>($"{Api}{endpoint}?ids={string.Join(",", ids)}&lang={language}", ct);
 
         /// <summary>
         /// A skill's activation (cast) time in seconds, from the wiki: the API doesn't give it. Null if the wiki has
@@ -1334,69 +1302,7 @@ namespace Bytex.TyriaSearch
             bool IsNumber(JToken value) => value?.Type == JTokenType.Integer || value?.Type == JTokenType.Float;
         }
 
-        // ---- HTTP ----
-
-        /// <summary>Retries rate limits (429), server errors (the API often returns 504) and timeouts.</summary>
-        private async Task<T> GetAsync<T>(string url, SemaphoreSlim slots, CancellationToken ct)
-        {
-            for (int attempt = 1; ; attempt++)
-            {
-                string failure;
-                await slots.WaitAsync(ct);
-                try
-                {
-                    if (slots == _apiSlots) await TakeApiTokenAsync(ct);
-                    using (var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct))
-                    {
-                        int status = (int)response.StatusCode;
-                        if (response.IsSuccessStatusCode)
-                        {
-                            using (var stream = await response.Content.ReadAsStreamAsync())
-                            using (var reader = new JsonTextReader(new StreamReader(stream)))
-                                return Serializer.Deserialize<T>(reader);
-                        }
-                        failure = $"HTTP {status}";
-                        if (status != 429 && status < 500) attempt = MaxAttempts; // won't get better by retrying
-                    }
-                }
-                catch (Exception ex) when ((ex is HttpRequestException || ex is TaskCanceledException || ex is IOException) && !ct.IsCancellationRequested)
-                {
-                    Blocked.Check(ex);
-                    failure = ex.Message;
-                }
-                finally
-                {
-                    slots.Release();
-                }
-
-                if (attempt >= MaxAttempts) throw new HttpRequestException($"Request {url} failed: {failure}");
-                await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct);
-            }
-        }
-
-        /// <summary>Waits until the API rate limit allows another request.</summary>
-        private async Task TakeApiTokenAsync(CancellationToken ct)
-        {
-            while (true)
-            {
-                TimeSpan wait;
-                lock (_apiBucketLock)
-                {
-                    var now = DateTime.UtcNow;
-                    _apiTokens = Math.Min(ApiBurst, _apiTokens + (now - _apiRefilled).TotalSeconds * ApiRequestsPerSecond);
-                    _apiRefilled = now;
-                    if (_apiTokens >= 1)
-                    {
-                        _apiTokens--;
-                        return;
-                    }
-                    wait = TimeSpan.FromSeconds((1 - _apiTokens) / ApiRequestsPerSecond);
-                }
-                await Task.Delay(wait, ct);
-            }
-        }
-
-        public void Dispose() => _http.Dispose();
+        public void Dispose() => _web.Dispose();
 
         // Only the fields the search needs; Json.NET skips the rest.
         private sealed class FloorDto { [JsonProperty("regions")] public Dictionary<string, RegionDto> Regions { get; set; } }

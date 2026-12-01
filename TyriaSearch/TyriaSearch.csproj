@@ -26,6 +26,8 @@
   <ItemGroup>
     <!-- Code shared by every module in this repo -->
     <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+    <!-- Requests to the GW2 API and the wiki -->
+    <Compile Include="..\Shared\Web\*.cs" Link="Shared\Web\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
