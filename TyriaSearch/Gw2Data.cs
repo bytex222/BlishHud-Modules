@@ -141,7 +141,7 @@ namespace Bytex.TyriaSearch
                 Timeout = TimeSpan.FromSeconds(60),
             };
             // The wiki refuses requests without one, and asks for a way to contact whoever runs the client.
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd($"TyriaSearch/{version} (Blish HUD module; +https://github.com/mfdavies7/BlishHud-Modules)");
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd($"TyriaSearch/{version} (Blish HUD module; +https://github.com/bytex222/BlishHud-Modules)");
         }
 
         /// <summary>A named area (sector) or a whole map, used to place NPCs and events, whose wiki pages often only name where they are.</summary>

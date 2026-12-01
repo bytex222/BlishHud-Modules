@@ -75,7 +75,7 @@ namespace Bytex.ModuleShared
         /// User-Agent of the connections it makes itself.</param>
         public LinkLookup(string product)
         {
-            _userAgent = $"{product} (Blish HUD module; +https://github.com/mfdavies7/BlishHud-Modules)";
+            _userAgent = $"{product} (Blish HUD module; +https://github.com/bytex222/BlishHud-Modules)";
         }
 
         /// <summary>The API's language; Blish HUD Language follows Blish HUD's language setting.</summary>

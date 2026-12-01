@@ -4,7 +4,7 @@
   "namespace": "bytex.quickitem",
   "package": "bytex.quickitem.dll",
   "version": "1.0.0",
-  "url": "https://github.com/mfdavies7/BlishHud-Modules",
+  "url": "https://github.com/bytex222/BlishHud-Modules",
   "description": "Put bars of inventory items anywhere on screen, in layouts for each character; click one, or press its hotkey, to use it. Off in PvP and WvW.",
   "contributors": [
     { "name": "Bytex" }
