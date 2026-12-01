@@ -1,0 +1,223 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Blish_HUD;
+using Blish_HUD.Content;
+using Blish_HUD.Controls;
+using Blish_HUD.Input;
+using Bytex.InventoryCleanup.Advice;
+using Bytex.InventoryCleanup.Data;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+
+namespace Bytex.InventoryCleanup.UI
+{
+    /// <summary>What a slot grid needs from the window.</summary>
+    internal interface IGridHost
+    {
+        CleanupResult Result { get; }
+        AsyncTexture2D IconOf(int itemId);
+        /// <summary>Whether a slot's advice is among those shown (the others are dimmed).</summary>
+        bool Shown(Slot slot);
+        /// <summary>The right-click menu's entries for a slot.</summary>
+        IEnumerable<ContextMenuStripItem> MenuFor(Slot slot);
+    }
+
+    /// <summary>
+    /// Slots in sections, as the game's inventory shows them: each bag (or bank tab, or material category) under its
+    /// heading, its slots in rows as wide as the control. Each item has its rarity frame, its count and its advice: a
+    /// border and a corner mark in the advice's colour. Drawn as one control, which sizes its height to fit.
+    /// </summary>
+    internal sealed class SlotGrid : Control
+    {
+        public const int SlotSize = 42;
+        private const int Gap = 4;
+        private const int HeaderHeight = 26;
+        private const int SectionGap = 10;
+
+        private readonly IGridHost _host;
+        private readonly List<Section> _sections;
+        private readonly ContextMenuStrip _menu;
+        private readonly List<(Rectangle bounds, Slot slot)> _slots = new List<(Rectangle, Slot)>();
+        private readonly List<(Rectangle bounds, Section section)> _headers = new List<(Rectangle, Section)>();
+        private int _laidOutWidth = -1;
+        private Slot _hovered;
+        private Slot _menuSlot;
+
+        /// <summary>A slot to draw a bright frame around (picked in the walkthrough); null for none.</summary>
+        public Slot Highlight { get; set; }
+
+        /// <summary>Show how full each section is at the right of its heading (off for the walkthrough's groups).</summary>
+        public bool ShowSectionCounts { get; set; } = true;
+
+        /// <summary>Raised when a slot with an item is clicked.</summary>
+        public event Action<Slot> SlotClicked;
+
+        public SlotGrid(IGridHost host, IEnumerable<Section> sections)
+        {
+            _host = host;
+            _sections = sections.ToList();
+            _menu = new ContextMenuStrip(() => _menuSlot == null ? Enumerable.Empty<ContextMenuStripItem>() : _host.MenuFor(_menuSlot));
+        }
+
+        /// <summary>Where a slot is drawn, in the control; empty if it isn't in it.</summary>
+        public Rectangle BoundsOf(Slot slot)
+        {
+            Layout();
+            foreach (var (bounds, s) in _slots)
+                if (s == slot) return bounds;
+            return Rectangle.Empty;
+        }
+
+        protected override void OnResized(ResizedEventArgs e)
+        {
+            base.OnResized(e);
+            Layout();
+        }
+
+        private void Layout()
+        {
+            if (_laidOutWidth == Width) return;
+            _laidOutWidth = Width;
+            _slots.Clear();
+            _headers.Clear();
+            int columns = Math.Max(1, (Width + Gap) / (SlotSize + Gap));
+            int y = 0;
+            foreach (var section in _sections)
+            {
+                _headers.Add((new Rectangle(0, y, Width, HeaderHeight), section));
+                y += HeaderHeight;
+                for (int i = 0; i < section.Slots.Count; i++)
+                {
+                    int column = i % columns, row = i / columns;
+                    _slots.Add((new Rectangle(column * (SlotSize + Gap), y + row * (SlotSize + Gap), SlotSize, SlotSize), section.Slots[i]));
+                }
+                int rows = (section.Slots.Count + columns - 1) / columns;
+                y += rows * (SlotSize + Gap) + SectionGap;
+            }
+            Height = Math.Max(1, y);
+        }
+
+        private Slot SlotAt(Point point)
+        {
+            foreach (var (bounds, slot) in _slots)
+                if (bounds.Contains(point)) return slot;
+            return null;
+        }
+
+        protected override void OnMouseMoved(MouseEventArgs e)
+        {
+            base.OnMouseMoved(e);
+            var slot = SlotAt(RelativeMousePosition);
+            if (slot?.IsEmpty == true) slot = null;
+            if (slot == _hovered) return;
+            _hovered = slot;
+            var old = Tooltip;
+            Tooltip = slot == null || _host.Result == null ? null : ItemTooltip.Create(slot, _host.Result, _host.IconOf);
+            old?.Dispose();
+        }
+
+        protected override void OnMouseLeft(MouseEventArgs e)
+        {
+            base.OnMouseLeft(e);
+            _hovered = null;
+            var old = Tooltip;
+            Tooltip = null;
+            old?.Dispose();
+        }
+
+        protected override void OnClick(MouseEventArgs e)
+        {
+            base.OnClick(e);
+            var slot = SlotAt(RelativeMousePosition);
+            if (slot != null && !slot.IsEmpty) SlotClicked?.Invoke(slot);
+        }
+
+        protected override void OnRightMouseButtonReleased(MouseEventArgs e)
+        {
+            base.OnRightMouseButtonReleased(e);
+            var slot = SlotAt(RelativeMousePosition);
+            if (slot == null || slot.IsEmpty) return;
+            _menuSlot = slot;
+            _menu.Show(GameService.Input.Mouse.Position);
+        }
+
+        protected override void DisposeControl()
+        {
+            Tooltip?.Dispose();
+            Tooltip = null;
+            _menu.Dispose();
+            base.DisposeControl();
+        }
+
+        protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
+        {
+            Layout();
+            var content = GameService.Content;
+            var pixel = ContentService.Textures.Pixel;
+
+            foreach (var (rect, section) in _headers)
+            {
+                int left = 0;
+                if (section.IconItemId > 0)
+                {
+                    spriteBatch.DrawOnCtrl(this, _host.IconOf(section.IconItemId), new Rectangle(0, rect.Y + 2, 20, 20));
+                    left = 26;
+                }
+                string title = section.Title;
+                var item = section.IconItemId > 0 ? _host.Result?.Item(section.IconItemId) : null;
+                if (item != null) title += $": {item.Name}";
+                int used = section.Slots.Count(s => !s.IsEmpty);
+                string count = section.Place.Kind == PlaceKind.Materials
+                    ? $"{section.Slots.Count(s => s.Count > 0)} of {section.Slots.Count} stored"
+                    : $"{used} of {section.Slots.Count} slots used";
+                spriteBatch.DrawStringOnCtrl(this, title, content.DefaultFont16, new Rectangle(left, rect.Y, rect.Width - left, rect.Height - 4),
+                    ContentService.Colors.ColonialWhite, false, HorizontalAlignment.Left, VerticalAlignment.Middle);
+                if (ShowSectionCounts) spriteBatch.DrawStringOnCtrl(this, count, content.DefaultFont12, new Rectangle(0, rect.Y, rect.Width - 4, rect.Height - 4),
+                    Color.LightGray, false, HorizontalAlignment.Right, VerticalAlignment.Middle);
+            }
+
+            foreach (var (rect, slot) in _slots)
+            {
+                spriteBatch.DrawOnCtrl(this, pixel, rect, Color.Black * 0.55f);
+                if (slot.IsEmpty)
+                {
+                    DrawFrame(spriteBatch, rect, Color.White * 0.12f, 1);
+                    continue;
+                }
+                bool none = slot.Count == 0; // a material with nothing stored
+                spriteBatch.DrawOnCtrl(this, _host.IconOf(slot.ItemId), rect, none ? Color.White * 0.25f : Color.White);
+                var item = _host.Result?.Item(slot.ItemId);
+                DrawFrame(spriteBatch, rect, Rarity.ColorOf(item?.Rarity) * 0.8f, 1);
+
+                if (slot.Count > 1)
+                    spriteBatch.DrawStringOnCtrl(this, slot.Count.ToString(), content.DefaultFont14,
+                        new Rectangle(rect.X, rect.Y + 1, rect.Width - 3, rect.Height), Color.White, false, true, 1,
+                        HorizontalAlignment.Right, VerticalAlignment.Top);
+
+                var verdict = slot.Verdict;
+                if (verdict != null && Advices.IsAction(verdict.Advice))
+                {
+                    var color = Advices.ColorOf(verdict.Advice);
+                    DrawFrame(spriteBatch, rect, color, 2);
+                    var mark = new Rectangle(rect.X, rect.Bottom - 15, 18, 15);
+                    spriteBatch.DrawOnCtrl(this, pixel, mark, color);
+                    spriteBatch.DrawStringOnCtrl(this, Advices.Glyph(verdict.Advice), content.DefaultFont12, mark, Color.Black,
+                        false, HorizontalAlignment.Center, VerticalAlignment.Middle);
+                }
+                if (!none && !_host.Shown(slot)) spriteBatch.DrawOnCtrl(this, pixel, rect, Color.Black * 0.7f);
+                if (slot == _hovered) spriteBatch.DrawOnCtrl(this, pixel, rect, Color.White * 0.15f);
+                if (slot == Highlight) DrawFrame(spriteBatch, new Rectangle(rect.X - 3, rect.Y - 3, rect.Width + 6, rect.Height + 6), Color.White, 2);
+            }
+        }
+
+        private void DrawFrame(SpriteBatch spriteBatch, Rectangle rect, Color color, int thickness)
+        {
+            var pixel = ContentService.Textures.Pixel;
+            spriteBatch.DrawOnCtrl(this, pixel, new Rectangle(rect.X, rect.Y, rect.Width, thickness), color);
+            spriteBatch.DrawOnCtrl(this, pixel, new Rectangle(rect.X, rect.Bottom - thickness, rect.Width, thickness), color);
+            spriteBatch.DrawOnCtrl(this, pixel, new Rectangle(rect.X, rect.Y, thickness, rect.Height), color);
+            spriteBatch.DrawOnCtrl(this, pixel, new Rectangle(rect.Right - thickness, rect.Y, thickness, rect.Height), color);
+        }
+    }
+}

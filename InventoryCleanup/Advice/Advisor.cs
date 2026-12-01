@@ -1,0 +1,550 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Bytex.InventoryCleanup.Data;
+
+namespace Bytex.InventoryCleanup.Advice
+{
+    /// <summary>The settings the advice follows.</summary>
+    internal sealed class AdviceOptions
+    {
+        /// <summary>Price items at the highest buy order (sold at once) rather than the lowest sell listing.</summary>
+        public bool InstantSell;
+        /// <summary>Below this (copper, after fees), the Trading Post isn't worth the trouble.</summary>
+        public int SellThreshold = 500;
+        /// <summary>Upgrades worth this much (copper, after fees) or more are worth taking out first.</summary>
+        public int ExtractAbove = 5000;
+        /// <summary>Materials a salvage of fine or masterwork gear gives on average.</summary>
+        public double SalvageYield = 2;
+        /// <summary>How many of each material the storage holds; 0 works it out from what's stored.</summary>
+        public int MaterialStorageSize;
+        /// <summary>Refine a material once there are this many.</summary>
+        public int RefineAbove = 250;
+        /// <summary>The language the items' names and descriptions are in (en, de, fr, es, zh).</summary>
+        public string Language = "en";
+    }
+
+    /// <summary>Everything the advice is made from.</summary>
+    internal sealed class AdviceInput
+    {
+        public AccountSnapshot Account;
+        public Dictionary<int, ItemInfo> Items;
+        public Dictionary<int, Price> Prices;
+        public StaticData Static;
+        public Dictionary<int, List<RecipeUse>> Recipes;
+        public Dictionary<int, WikiItem> Wiki;
+        public Func<string, int> WikiPageId;
+        public Overrides Overrides;
+        public AdviceOptions Options;
+    }
+
+    /// <summary>
+    /// Decides what to do with every item the account has, from the data alone: the API's item details and flags,
+    /// Trading Post prices, the account's unlocks and collections, material storage, recipes, and the wiki's salvage,
+    /// festival and recipe data. Sets each slot's <see cref="Slot.Verdict"/>. The first rule that applies decides.
+    /// </summary>
+    internal sealed class Advisor
+    {
+        // The Trading Post keeps 15 %: a 5 % listing fee and a 10 % exchange fee, also when selling to a buy order.
+        private const double AfterFees = 0.85;
+        private const int Ectoplasm = 19721;
+        // Rare and exotic gear of level 68 and up gives a Glob of Ectoplasm this often (gw2stacks' figure).
+        private const double EctoPerSalvage = 0.875;
+        private const int MinEctoLevel = 68;
+        // What one use of a salvage kit costs, in copper, about (a Master's Salvage Kit is 25 uses for 1s 53c).
+        private const int SalvageKitCost = 6;
+        // The game's own words for an item kept only for a collection (gw2stacks' Delete rule); English only.
+        private const string CollectionOnlyText = "This item only has value as part of a collection.";
+
+        private static readonly Regex Markup = new Regex("<[^>]+>", RegexOptions.Compiled);
+
+        private readonly AdviceInput _in;
+        private readonly AdviceOptions _options;
+        private readonly HashSet<int> _materials;
+        private readonly Dictionary<int, int> _stored = new Dictionary<int, int>();
+        private readonly Dictionary<int, int> _totals = new Dictionary<int, int>();
+        private readonly int _storageSize;
+
+        private Advisor(AdviceInput input)
+        {
+            _in = input;
+            _options = input.Options;
+            _materials = new HashSet<int>(input.Static.Materials.SelectMany(c => c.Items ?? new List<int>()));
+
+            foreach (var slot in input.Account.MaterialStorage?.Slots ?? Enumerable.Empty<Slot>())
+                if (slot.Count > 0) _stored[slot.ItemId] = slot.Count;
+            foreach (var slot in input.Account.AllSlots.Where(s => !s.IsEmpty))
+                _totals[slot.ItemId] = (_totals.TryGetValue(slot.ItemId, out int t) ? t : 0) + slot.Count;
+
+            // The API doesn't say how many storage upgrades the account has, so the largest stack stored, rounded up to
+            // a whole 250, stands in for the size (gw2stacks' rule).
+            int largest = _stored.Count == 0 ? 0 : _stored.Values.Max();
+            _storageSize = _options.MaterialStorageSize > 0 ? _options.MaterialStorageSize
+                : Math.Max(250, (int)Math.Ceiling(largest / 250.0) * 250);
+        }
+
+        /// <summary>Sets every slot's verdict.</summary>
+        public static void Advise(AdviceInput input)
+        {
+            var advisor = new Advisor(input);
+            foreach (var slot in input.Account.AllSlots)
+            {
+                if (slot.IsEmpty || !input.Items.TryGetValue(slot.ItemId, out var item))
+                {
+                    slot.Verdict = null;
+                    continue;
+                }
+                slot.Verdict = advisor.Decide(item, slot);
+                advisor.AddValues(slot.Verdict, item, slot);
+                advisor.AddNotes(slot.Verdict, item, slot);
+            }
+            advisor.AdviseStacks();
+        }
+
+        // ---- The rules ----
+
+        private Verdict Decide(ItemInfo item, Slot slot)
+        {
+            if (_in.Overrides.TryGet(item.Id, out var chosen))
+                return new Verdict(chosen, chosen == AdviceKind.Keep ? "You chose to always keep it." : "You chose this advice for it.") { Chosen = true };
+
+            // What's in material storage stays there, unless it's better refined.
+            if (slot.Place.Kind == PlaceKind.Materials)
+                return slot.Count == 0 ? new Verdict(AdviceKind.NoAdvice, "None stored.")
+                    : Refine(item) ?? new Verdict(AdviceKind.NoAdvice, "Stored in material storage.");
+
+            return Armory(item, slot)
+                ?? Unlock(item, slot)
+                ?? Collection(item, slot)
+                ?? Deposit(item)
+                ?? KeepByKind(item)
+                ?? OpenOrUse(item)
+                ?? Seasonal(item, slot)
+                ?? Junk(item)
+                ?? Extract(item, slot)
+                ?? Gear(item, slot)
+                ?? Refine(item)
+                ?? TradingPostSale(item, slot)
+                ?? VendorOnly(item, slot)
+                ?? CollectionOnly(item)
+                ?? PlayToUse(item, slot)
+                ?? Leftover(item);
+        }
+
+        private Verdict Armory(ItemInfo item, Slot slot)
+        {
+            if (!_in.Static.ArmoryMax.TryGetValue(item.Id, out int max)) return null;
+            if (!_in.Account.HasUnlocks || _in.Account.Unlocks.Failed.Contains("Legendary Armory"))
+                return new Verdict(AdviceKind.Keep, "A Legendary Armory item. Allow the unlocks permission to check whether it's in your armory.");
+            _in.Account.Unlocks.Armory.TryGetValue(item.Id, out int have);
+            if (have < max)
+                return new Verdict(AdviceKind.UseToUnlock, $"Add it to your Legendary Armory, which has {have} of the {max} it can hold.");
+            return TradingPostSale(item, slot, $"Your Legendary Armory already has all {max} it can hold.")
+                   ?? new Verdict(AdviceKind.Keep, $"Your Legendary Armory already has all {max} it can hold.");
+        }
+
+        private Verdict Unlock(ItemInfo item, Slot slot)
+        {
+            var unlocks = _in.Account.Unlocks;
+            bool? unlocked = null; // null: it unlocks something, but whether it's unlocked isn't known
+            string what = "something";
+            var details = item.Details;
+
+            if (item.Type == "Consumable" && details?.Type == "Unlock")
+            {
+                switch (details.UnlockType)
+                {
+                    case "CraftingRecipe":
+                        what = "a crafting recipe";
+                        var recipes = new[] { details.RecipeId ?? 0 }.Concat(details.ExtraRecipeIds ?? new List<int>()).Where(r => r > 0).ToList();
+                        if (Known("recipes") && recipes.Count > 0) unlocked = recipes.All(unlocks.Recipes.Contains);
+                        break;
+                    case "Dye":
+                        what = "a dye";
+                        if (Known("dyes") && details.ColorId is int color) unlocked = unlocks.Dyes.Contains(color);
+                        break;
+                    default:
+                        if (details.Skins != null && details.Skins.Count > 0)
+                        {
+                            what = details.Skins.Count == 1 ? "a skin" : "skins";
+                            if (Known("skins")) unlocked = details.Skins.All(unlocks.Skins.Contains);
+                        }
+                        else
+                        {
+                            // Bag slots, bank tabs, shared slots, storage space, story content: always worth using.
+                            what = UnlockName(details.UnlockType);
+                            if (!_in.Static.Unlocks.ContainsKey(item.Id))
+                                return new Verdict(AdviceKind.UseToUnlock, $"Use it to unlock {what}.");
+                        }
+                        break;
+                }
+            }
+            else if (item.Type == "MiniPet" && details?.MinipetId is int mini)
+            {
+                what = "a miniature";
+                if (Known("miniatures")) unlocked = unlocks.Minis.Contains(mini);
+            }
+
+            if (_in.Static.Unlocks.TryGetValue(item.Id, out var unlock) && unlocked == null)
+            {
+                (what, unlocked) = unlock.Kind switch
+                {
+                    UnlockKind.Mini => ("a miniature", Known("miniatures") ? unlocks.Minis.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Novelty => ("a novelty", Known("novelties") ? unlocks.Novelties.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Glider => ("a glider", Known("gliders") ? unlocks.Gliders.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.MailCarrier => ("a mail carrier", Known("mail carriers") ? unlocks.MailCarriers.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Finisher => ("a finisher", Known("finishers") ? unlocks.Finishers.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Outfit => ("an outfit", Known("outfits") ? unlocks.Outfits.Contains(unlock.Id) : (bool?)null),
+                    _ => (what, unlocked),
+                };
+            }
+            else if (what == "something")
+            {
+                return null; // not an unlock item
+            }
+
+            if (unlocked == null)
+            {
+                string check = _in.Account.HasUnlocks ? "" : " Allow the unlocks permission to check whether you already have it.";
+                return new Verdict(AdviceKind.UseToUnlock, $"Use it to unlock {what}.{check}");
+            }
+            if (unlocked == false) return new Verdict(AdviceKind.UseToUnlock, $"Use it to unlock {what}: you haven't unlocked it yet.");
+            return Disposal(item, slot, $"You've already unlocked {(what == "skins" ? "these skins" : "this " + what.Substring(what.IndexOf(' ') + 1))}.");
+        }
+
+        private bool Known(string kind) => _in.Account.HasUnlocks && !_in.Account.Unlocks.Failed.Contains(kind);
+
+        private static string UnlockName(string unlockType) => unlockType switch
+        {
+            "BagSlot" => "a bag slot",
+            "BankTab" => "a bank tab",
+            "SharedSlot" => "a shared inventory slot",
+            "CollectibleCapacity" => "more material storage",
+            "BuildLibrarySlot" => "a build storage slot",
+            "BuildLoadoutTab" => "a build template",
+            "GearLoadoutTab" => "an equipment template",
+            "Champion" => "a Mist Champion",
+            "Content" => "content",
+            _ => "something",
+        };
+
+        private Verdict Collection(ItemInfo item, Slot slot)
+        {
+            _in.Static.Collections.TryGetValue(item.Id, out var uses);
+            _in.Wiki.TryGetValue(item.Id, out var wiki);
+            if ((uses == null || uses.Count == 0) && wiki?.Collections == null) return null;
+
+            if (uses != null && uses.Count > 0 && _in.Account.HasProgression)
+            {
+                var needed = uses.Where(u => !(_in.Account.Achievements.TryGetValue(u.AchievementId, out var progress)
+                                               && (progress.done || progress.bits.Contains(u.Bit)))).ToList();
+                if (needed.Count > 0)
+                    return new Verdict(AdviceKind.AddToCollection, $"Part of {Names(needed.Select(n => n.Name))}, which you haven't finished.");
+                return Disposal(item, slot, $"You've finished {Names(uses.Select(u => u.Name))}, which it was for.");
+            }
+
+            var names = uses != null && uses.Count > 0 ? uses.Select(u => u.Name) : wiki.Collections;
+            string check = _in.Account.HasProgression ? "" : " Allow the progression permission to check whether you still need it.";
+            return new Verdict(AdviceKind.Keep, $"Part of {Names(names)}.{check}");
+        }
+
+        private Verdict Deposit(ItemInfo item)
+        {
+            if (!_materials.Contains(item.Id)) return null;
+            _stored.TryGetValue(item.Id, out int stored);
+            if (stored >= _storageSize) return null; // full: what else to do with it is decided below
+            return new Verdict(AdviceKind.Deposit, $"Material storage holds it: {stored:N0} of {_storageSize:N0} there now.");
+        }
+
+        private static Verdict KeepByKind(ItemInfo item)
+        {
+            string details = item.Details?.Type;
+            if (item.Type == "Bag") return new Verdict(AdviceKind.Keep, "A bag. Equip it in place of a smaller one, or keep it spare.");
+            if (item.Type == "Tool" || item.Type == "Gathering")
+                return new Verdict(AdviceKind.Keep, item.Type == "Tool" ? "A salvage kit or other tool." : "A gathering tool.");
+            if (item.Type == "Consumable" && (details == "Food" || details == "Utility"))
+                return new Verdict(AdviceKind.Keep, "Food or a utility: use it in play, or keep it for when you need it.");
+            if (item.Type == "Consumable" && (details == "Transmutation" || details == "UpgradeRemoval" || details == "TeleportToFriend" || details == "AppearanceChange"))
+                return new Verdict(AdviceKind.Keep, "A convenience item worth keeping, in a shared slot if you have one free.");
+            if (item.IsEquipment && (item.Rarity == "Ascended" || item.Rarity == "Legendary"))
+                return new Verdict(AdviceKind.Keep, $"{item.Rarity} gear. Keep it, or salvage it with an Ascended Salvage Tool if you're sure.");
+            return null;
+        }
+
+        private Verdict OpenOrUse(ItemInfo item)
+        {
+            string details = item.Details?.Type;
+            if (item.Type == "Container")
+                return new Verdict(AdviceKind.OpenOrUse, "A container: open it to see what's inside.");
+            if (item.Type != "Consumable") return null;
+            if (item.HasFlag("BulkConsume") || details == "Currency" || details == "RandomUnlock" || details == "MountRandomUnlock")
+            {
+                string what = Clean(item.Description);
+                return new Verdict(AdviceKind.OpenOrUse, string.IsNullOrEmpty(what) ? "Use it: it turns into what it gives." : $"Use it. {what}");
+            }
+            return null;
+        }
+
+        private Verdict Seasonal(ItemInfo item, Slot slot)
+        {
+            if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.SeasonalEvent == null) return null;
+            if (Tradeable(item, slot)) return null; // its price decides, below
+            return new Verdict(AdviceKind.Keep, $"For {wiki.SeasonalEvent}: keep it until the festival comes back.");
+        }
+
+        private static Verdict Junk(ItemInfo item) =>
+            item.Rarity == "Junk" && !item.HasFlag("NoSell")
+                ? new Verdict(AdviceKind.SellToVendor, "Junk: sell it to any merchant.")
+                : null;
+
+        private Verdict Extract(ItemInfo item, Slot slot)
+        {
+            if (!item.IsEquipment) return null;
+            var upgrades = (slot.Upgrades ?? new List<int>()).Concat(slot.Infusions ?? new List<int>()).ToList();
+            if (upgrades.Count == 0) return null;
+            int value = 0;
+            var worth = new List<string>();
+            foreach (int id in upgrades)
+            {
+                int? net = TradingPostValue(id);
+                if (net == null) continue;
+                value += net.Value;
+                if (_in.Items.TryGetValue(id, out var upgrade)) worth.Add(upgrade.Name);
+            }
+            if (value < _options.ExtractAbove || worth.Count == 0) return null;
+            return new Verdict(AdviceKind.ExtractUpgrades,
+                $"Its {Names(worth)} sell for {Advices.Coins(value)}: take them out before salvaging or selling it.");
+        }
+
+        private Verdict Gear(ItemInfo item, Slot slot)
+        {
+            if (!item.IsEquipment) return null;
+            int? tradingPost = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
+            int? salvage = SalvageEstimate(item);
+            bool salvageable = CanSalvage(item);
+            int vendor = CanVendor(item) ? item.VendorValue : 0;
+
+            if (tradingPost is int tp && tp >= Math.Max(_options.SellThreshold, vendor) && (!salvageable || tp >= (salvage ?? 0)))
+                return new Verdict(AdviceKind.SellOnTradingPost, salvage is int s && salvageable
+                    ? $"Sells for {Advices.Coins(tp)} after fees; salvaging gives about {Advices.Coins(s)}."
+                    : $"Sells for {Advices.Coins(tp)} after fees.");
+            if (salvageable)
+                return new Verdict(AdviceKind.Salvage, salvage is int s2
+                    ? $"Salvaging gives about {Advices.Coins(s2)} in materials{(tradingPost is int tp2 ? $"; it sells for {Advices.Coins(tp2)}" : "")}."
+                    : "Salvage it for materials.");
+            if (tradingPost is int tp3 && tp3 > vendor)
+                return new Verdict(AdviceKind.SellOnTradingPost, $"Sells for {Advices.Coins(tp3)} after fees.");
+            if (vendor > 0)
+                return new Verdict(AdviceKind.SellToVendor, $"Can't be salvaged; a merchant pays {Advices.Coins(vendor)}.");
+            return new Verdict(AdviceKind.Keep, "Can't be salvaged or sold.");
+        }
+
+        private Verdict Refine(ItemInfo item)
+        {
+            if (!_totals.TryGetValue(item.Id, out int total) || total < _options.RefineAbove) return null;
+            if (!_in.Recipes.TryGetValue(item.Id, out var recipes)) return null;
+
+            Verdict best = null;
+            int bestGain = 0;
+            foreach (var recipe in recipes.Where(r => r.IsRefinement && r.OutputItemId > 0))
+            {
+                int output = (TradingPostValue(recipe.OutputItemId) ?? 0) * Math.Max(1, recipe.OutputItemCount);
+                if (output <= 0) continue;
+                int input = 0;
+                foreach (var ingredient in recipe.Ingredients ?? new List<Ingredient>())
+                    input += (TradingPostValue(ingredient.Id) ?? 0) * ingredient.Count;
+                int gain = output - input;
+                if (gain <= bestGain) continue;
+                bestGain = gain;
+                string name = _in.Items.TryGetValue(recipe.OutputItemId, out var made) ? made.Name : "something";
+                best = new Verdict(AdviceKind.Refine, $"Refine it into {name}: each craft gains about {Advices.Coins(gain)}.");
+            }
+            return best;
+        }
+
+        private Verdict TradingPostSale(ItemInfo item, Slot slot, string why = null)
+        {
+            if (!Tradeable(item, slot)) return null;
+            int? tp = TradingPostValue(item.Id);
+            int vendor = CanVendor(item) ? item.VendorValue : 0;
+            // Being an ingredient somewhere (a Mystic Forge recipe, say) doesn't stop it being worth selling; the
+            // tooltip's notes say what it's used in.
+            if (tp is int value && value >= Math.Max(_options.SellThreshold, vendor + 1))
+                return new Verdict(AdviceKind.SellOnTradingPost, $"{(why == null ? "" : why + " ")}Sells for {Advices.Coins(value)} after fees.");
+            return null;
+        }
+
+        private Verdict VendorOnly(ItemInfo item, Slot slot)
+        {
+            if (!CanVendor(item) || item.VendorValue <= 0 || Tradeable(item, slot)) return null;
+            if (UsedInCrafting(item) || _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.SeasonalEvent != null) return null;
+            if (!item.AlwaysBound && slot.Binding == null) return null; // tradeable but unpriced: leave it
+            // Account-bound items with a merchant price and no other use the data knows of.
+            if (!string.IsNullOrEmpty(Clean(item.Description)) && (item.Type == "Trophy" || item.Type == "Gizmo")) return null;
+            return new Verdict(AdviceKind.SellToVendor, $"Its only use is selling it to a merchant, for {Advices.Coins(item.VendorValue)}.");
+        }
+
+        private Verdict CollectionOnly(ItemInfo item)
+        {
+            if (_options.Language != "en" || Clean(item.Description) != CollectionOnlyText) return null;
+            return new Verdict(AdviceKind.Delete, "It was only for a collection, and no collection needs it now.");
+        }
+
+        private Verdict PlayToUse(ItemInfo item, Slot slot)
+        {
+            if (Tradeable(item, slot) || UsedInCrafting(item)) return null;
+            if (item.Type != "Trophy" && item.Type != "Gizmo" && item.Type != "Consumable") return null;
+            string description = Clean(item.Description);
+            if (string.IsNullOrEmpty(description)) return null;
+            return new Verdict(AdviceKind.PlayToUse, description);
+        }
+
+        private Verdict Leftover(ItemInfo item)
+        {
+            if (UsedInCrafting(item)) return new Verdict(AdviceKind.Keep, "Used in crafting.");
+            return new Verdict(AdviceKind.NoAdvice, "Nothing in the data says what to do with it.");
+        }
+
+        /// <summary>
+        /// For an item no longer needed: sell it on the Trading Post if it's worth it, else to a merchant, else salvage
+        /// it, else delete it.
+        /// </summary>
+        private Verdict Disposal(ItemInfo item, Slot slot, string why)
+        {
+            int? tp = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
+            int vendor = CanVendor(item) ? item.VendorValue : 0;
+            if (tp is int value && value >= Math.Max(_options.SellThreshold, vendor + 1))
+                return new Verdict(AdviceKind.SellOnTradingPost, $"{why} It sells for {Advices.Coins(value)} after fees.");
+            if (vendor > 0) return new Verdict(AdviceKind.SellToVendor, $"{why} A merchant pays {Advices.Coins(vendor)}.");
+            if (item.IsEquipment && CanSalvage(item)) return new Verdict(AdviceKind.Salvage, $"{why} Salvage it for materials.");
+            if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Historical)
+                return new Verdict(AdviceKind.Keep, $"{why} It can't be got again, though, so keep it if you like it.");
+            return new Verdict(AdviceKind.Delete, $"{why} It can't be sold or salvaged.");
+        }
+
+        // ---- Facts about an item ----
+
+        private static bool CanVendor(ItemInfo item) => !item.HasFlag("NoSell");
+
+        private bool CanSalvage(ItemInfo item) =>
+            !item.HasFlag("NoSalvage") && !(_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.SalvageType == "None");
+
+        private bool Tradeable(ItemInfo item, Slot slot) =>
+            !item.AlwaysBound && slot.Binding == null && _in.Prices.ContainsKey(item.Id);
+
+        private bool UsedInCrafting(ItemInfo item) =>
+            _in.Recipes.TryGetValue(item.Id, out var recipes) && recipes.Count > 0
+            || _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.UsedIn != null && wiki.UsedIn.Count > 0;
+
+        /// <summary>What one sells for after the Trading Post's fees, at the chosen price; null if it isn't traded.</summary>
+        private int? TradingPostValue(int id)
+        {
+            if (!_in.Prices.TryGetValue(id, out var price)) return null;
+            // Selling at once needs a buy order; listing it needs someone else's listing to undercut.
+            int unit = _options.InstantSell ? (price.Buy > 0 ? price.Buy : price.Sell) : (price.Sell > 0 ? price.Sell : price.Buy);
+            if (unit <= 0) return null;
+            return (int)Math.Floor(unit * AfterFees);
+        }
+
+        /// <summary>
+        /// What salvaging one gives, roughly: for rare and exotic gear of level 68 and up, its ectoplasm (gw2stacks'
+        /// reckoning); for others, the wiki's salvage materials at their Trading Post value times Salvage Yield.
+        /// </summary>
+        private int? SalvageEstimate(ItemInfo item)
+        {
+            if (!CanSalvage(item)) return null;
+            if ((item.Rarity == "Rare" || item.Rarity == "Exotic") && item.Level >= MinEctoLevel && TradingPostValue(Ectoplasm) is int ecto)
+                return Math.Max(0, (int)Math.Round(ecto * EctoPerSalvage) - SalvageKitCost);
+
+            if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.SalvagesInto == null) return null;
+            var values = wiki.SalvagesInto.Select(page => _in.WikiPageId(page)).Where(id => id > 0)
+                .Select(TradingPostValue).Where(v => v != null).Select(v => v.Value).ToList();
+            if (values.Count == 0) return null;
+            return Math.Max(0, (int)Math.Round(values.Average() * _options.SalvageYield) - SalvageKitCost);
+        }
+
+        private void AddValues(Verdict verdict, ItemInfo item, Slot slot)
+        {
+            verdict.Vendor = CanVendor(item) && item.VendorValue > 0 ? item.VendorValue : (int?)null;
+            verdict.TradingPost = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
+            verdict.SalvageEstimate = item.IsEquipment ? SalvageEstimate(item) : null;
+        }
+
+        private void AddNotes(Verdict verdict, ItemInfo item, Slot slot)
+        {
+            _in.Wiki.TryGetValue(item.Id, out var wiki);
+            if (wiki?.Contents != null && wiki.Contents.Count > 0)
+                verdict.Notes.Add("Contains: " + string.Join(", ", wiki.Contents.Take(8)) + (wiki.Contents.Count > 8 ? ", …" : ""));
+            if (wiki?.UsedIn != null && wiki.UsedIn.Count > 0)
+                verdict.Notes.Add("Used in: " + string.Join(", ", wiki.UsedIn.Take(4)) + (wiki.UsedIn.Count > 4 ? ", …" : ""));
+            else if (_in.Recipes.TryGetValue(item.Id, out var recipes) && recipes.Count > 0)
+                verdict.Notes.Add($"Used in {recipes.Count} crafting {(recipes.Count == 1 ? "recipe" : "recipes")}.");
+            if (wiki?.SeasonalEvent != null && verdict.Advice != AdviceKind.Keep) verdict.Notes.Add($"For {wiki.SeasonalEvent}.");
+            if (wiki?.Historical == true) verdict.Notes.Add("It can't be got any more.");
+            if (item.IsEquipment && item.DefaultSkin is int skin && _in.Account.HasUnlocks && !_in.Account.Unlocks.Skins.Contains(skin)
+                && verdict.Advice != AdviceKind.Salvage)
+                verdict.Notes.Add("Its skin isn't in your wardrobe yet: salvaging or equipping it would unlock it; selling doesn't.");
+            if (_materials.Contains(item.Id) && slot.Place.Kind != PlaceKind.Materials && verdict.Advice != AdviceKind.Deposit)
+                verdict.Notes.Add("Material storage is full of it.");
+        }
+
+        // ---- Stacks spread over several places ----
+
+        /// <summary>
+        /// Items kept in several part stacks (across characters, shared slots and the bank) are marked Stack, all but the
+        /// biggest, when putting them together would free slots.
+        /// </summary>
+        private void AdviseStacks()
+        {
+            var groups = _in.Account.AllSlots
+                .Where(s => !s.IsEmpty && s.Place.Kind != PlaceKind.Materials && s.Verdict != null && !s.Verdict.Chosen
+                            && (s.Verdict.Advice == AdviceKind.Keep || s.Verdict.Advice == AdviceKind.NoAdvice || s.Verdict.Advice == AdviceKind.PlayToUse))
+                .Where(s => _in.Items.TryGetValue(s.ItemId, out var item) && Stackable(item))
+                // Bound to a character, it can't move to another.
+                .GroupBy(s => (s.ItemId, s.Binding == "Character" ? s.BoundTo : null));
+
+            foreach (var group in groups)
+            {
+                var slots = group.ToList();
+                int total = slots.Sum(s => s.Count);
+                int needed = (int)Math.Ceiling(total / 250.0);
+                var partial = slots.Where(s => s.Count < 250).OrderByDescending(s => s.Count).ToList();
+                if (slots.Count <= needed || partial.Count < 2) continue;
+
+                var keeper = partial[0];
+                foreach (var slot in partial.Skip(1))
+                {
+                    string places = string.Join(", ", partial.Select(s => s.Place.Name).Distinct());
+                    slot.Verdict = new Verdict(AdviceKind.Stack,
+                        $"{slots.Count} stacks of it ({total:N0} in all) in {places}: put them together with the {keeper.Count} in {keeper.Place.Name} to free {slots.Count - needed} {(slots.Count - needed == 1 ? "slot" : "slots")}.")
+                    {
+                        Vendor = slot.Verdict.Vendor,
+                        TradingPost = slot.Verdict.TradingPost,
+                        Notes = slot.Verdict.Notes,
+                    };
+                }
+            }
+        }
+
+        private static bool Stackable(ItemInfo item) =>
+            !item.IsEquipment && item.Type != "Bag" && item.Type != "Tool" && item.Type != "Gathering"
+            && !item.HasFlag("Unique");
+
+        // ---- Text ----
+
+        /// <summary>A description without the game's markup (colour tags, line breaks).</summary>
+        public static string Clean(string text) =>
+            string.IsNullOrEmpty(text) ? text : Markup.Replace(text.Replace("<br>", " "), "").Replace("\n", " ").Trim();
+
+        /// <summary>"A", "A and B", "A, B and C".</summary>
+        private static string Names(IEnumerable<string> names)
+        {
+            var list = names.Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList();
+            if (list.Count == 0) return "a collection";
+            if (list.Count == 1) return list[0];
+            if (list.Count > 3) return $"{list[0]}, {list[1]} and {list.Count - 2} more";
+            return string.Join(", ", list.Take(list.Count - 1)) + " and " + list.Last();
+        }
+    }
+}

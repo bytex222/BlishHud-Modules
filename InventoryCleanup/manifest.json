@@ -1,0 +1,23 @@
+{
+  "manifest_version": 1,
+  "name": "Inventory Cleanup",
+  "namespace": "bytex.inventorycleanup",
+  "package": "bytex.inventorycleanup.dll",
+  "version": "1.0.0",
+  "url": "https://github.com/bytex222/BlishHud-Modules",
+  "description": "Tells you what to do with every item in your bags, bank and material storage: deposit, stack, use, sell, salvage, refine or keep. See it in its own window, or as colours on your inventory in game.",
+  "contributors": [
+    { "name": "Bytex" }
+  ],
+  "dependencies": {
+    "bh.blishhud": "^1.3.0"
+  },
+  "directories": [ "inventorycleanup" ],
+  "api_permissions": {
+    "account": { "optional": true, "details": "To read your bank, material storage and shared inventory slots." },
+    "characters": { "optional": true, "details": "To read each character's bags." },
+    "inventories": { "optional": true, "details": "To read your bags, bank, material storage and shared inventory slots." },
+    "unlocks": { "optional": true, "details": "To tell whether you've already unlocked a recipe, dye, skin, miniature or other unlock item." },
+    "progression": { "optional": true, "details": "To tell whether you still need an item for a collection." }
+  }
+}

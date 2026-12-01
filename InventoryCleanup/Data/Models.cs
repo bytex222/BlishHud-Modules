@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Bytex.InventoryCleanup.Advice;
+using Newtonsoft.Json;
+
+namespace Bytex.InventoryCleanup.Data
+{
+    /// <summary>Where items are kept.</summary>
+    internal enum PlaceKind { Character, SharedSlots, Bank, Materials }
+
+    /// <summary>One of the account's storage places: a character's bags, the shared slots, the bank or the material storage.</summary>
+    internal sealed class Place
+    {
+        public PlaceKind Kind;
+        /// <summary>The character's name, or "Shared Slots", "Bank", "Material Storage".</summary>
+        public string Name;
+        /// <summary>Characters only: their profession ("Necromancer"); null if unknown.</summary>
+        public string Profession;
+        public List<Section> Sections = new List<Section>();
+
+        public IEnumerable<Slot> Slots => Sections.SelectMany(s => s.Slots);
+
+        public override string ToString() => Name;
+    }
+
+    /// <summary>A group of slots shown under one heading: a bag, a bank tab or a material category.</summary>
+    internal sealed class Section
+    {
+        public Place Place;
+        public string Title;
+        /// <summary>A bag's own item id, for its icon; 0 if none.</summary>
+        public int IconItemId;
+        public List<Slot> Slots = new List<Slot>();
+    }
+
+    /// <summary>One slot, and what's in it. Empty slots have item id 0.</summary>
+    internal sealed class Slot
+    {
+        public Place Place;
+        public Section Section;
+        /// <summary>The slot's place in its section, from 0.</summary>
+        public int Index;
+        public int ItemId;
+        public int Count;
+        public int? Charges;
+        public int? Skin;
+        public List<int> Upgrades;
+        public List<int> Infusions;
+        /// <summary>"Account" or "Character" when the item in this slot is bound; null when it isn't.</summary>
+        public string Binding;
+        public string BoundTo;
+
+        /// <summary>What to do with it, set by <see cref="Advisor"/>; null for empty slots.</summary>
+        public Verdict Verdict;
+
+        public bool IsEmpty => ItemId == 0;
+
+        /// <summary>Where it is, for tooltips: "Bank, tab 2", "Aria, bag 1".</summary>
+        public string WhereText => Place.Kind == PlaceKind.Character || Place.Kind == PlaceKind.Bank
+            ? $"{Place.Name}, {Section.Title}" : Place.Name;
+    }
+
+    /// <summary>An item's details from the GW2 API's /v2/items, only the parts the advice needs.</summary>
+    internal sealed class ItemInfo
+    {
+        [JsonProperty("id")] public int Id { get; set; }
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("type")] public string Type { get; set; }
+        [JsonProperty("rarity")] public string Rarity { get; set; }
+        [JsonProperty("level")] public int Level { get; set; }
+        [JsonProperty("vendor_value")] public int VendorValue { get; set; }
+        [JsonProperty("flags")] public List<string> Flags { get; set; }
+        [JsonProperty("description")] public string Description { get; set; }
+        [JsonProperty("icon")] public string Icon { get; set; }
+        [JsonProperty("chat_link")] public string ChatLink { get; set; }
+        [JsonProperty("default_skin")] public int? DefaultSkin { get; set; }
+        [JsonProperty("details")] public ItemDetails Details { get; set; }
+
+        public bool HasFlag(string flag) => Flags != null && Flags.Contains(flag);
+
+        /// <summary>Bound to the account or character from the start, so it can't go on the Trading Post.</summary>
+        public bool AlwaysBound => HasFlag("AccountBound") || HasFlag("SoulbindOnAcquire");
+
+        public bool IsEquipment => Type == "Armor" || Type == "Weapon" || Type == "Back" || Type == "Trinket";
+
+        /// <summary>The icon's asset id: the number its render service file is named by, or 0.</summary>
+        public int AssetId => AssetIdOf(Icon);
+
+        public static int AssetIdOf(string icon)
+        {
+            if (string.IsNullOrEmpty(icon)) return 0;
+            string file = Path.GetFileNameWithoutExtension(icon);
+            return int.TryParse(file, out int id) ? id : 0;
+        }
+    }
+
+    internal sealed class ItemDetails
+    {
+        [JsonProperty("type")] public string Type { get; set; }
+        [JsonProperty("unlock_type")] public string UnlockType { get; set; }
+        [JsonProperty("recipe_id")] public int? RecipeId { get; set; }
+        [JsonProperty("extra_recipe_ids")] public List<int> ExtraRecipeIds { get; set; }
+        [JsonProperty("color_id")] public int? ColorId { get; set; }
+        [JsonProperty("skins")] public List<int> Skins { get; set; }
+        [JsonProperty("minipet_id")] public int? MinipetId { get; set; }
+        [JsonProperty("size")] public int? Size { get; set; }
+        [JsonProperty("charges")] public int? Charges { get; set; }
+    }
+
+    /// <summary>Trading Post prices of one item, in copper.</summary>
+    internal sealed class Price
+    {
+        /// <summary>The highest buy order: what selling it right now gives, before fees.</summary>
+        public int Buy;
+        /// <summary>The lowest sell listing: what listing it to sell gives, before fees.</summary>
+        public int Sell;
+    }
+
+    /// <summary>A recipe that uses an item, from /v2/recipes.</summary>
+    internal sealed class RecipeUse
+    {
+        [JsonProperty("id")] public int Id { get; set; }
+        [JsonProperty("type")] public string Type { get; set; }
+        [JsonProperty("output_item_id")] public int OutputItemId { get; set; }
+        [JsonProperty("output_item_count")] public int OutputItemCount { get; set; }
+        [JsonProperty("ingredients")] public List<Ingredient> Ingredients { get; set; }
+
+        public bool IsRefinement => Type != null && (Type.StartsWith("Refinement", StringComparison.Ordinal) || Type == "IngredientCooking");
+    }
+
+    internal sealed class Ingredient
+    {
+        [JsonProperty("type")] public string Type { get; set; }
+        [JsonProperty("id")] public int Id { get; set; }
+        [JsonProperty("count")] public int Count { get; set; }
+    }
+
+    /// <summary>A collection (an achievement with item parts) that wants an item.</summary>
+    internal sealed class CollectionUse
+    {
+        [JsonProperty("a")] public int AchievementId { get; set; }
+        [JsonProperty("n")] public string Name { get; set; }
+        /// <summary>The item's place among the achievement's parts (bits).</summary>
+        [JsonProperty("b")] public int Bit { get; set; }
+    }
+
+    /// <summary>What an unlock item unlocks on the account, for the kinds /v2/items doesn't say directly.</summary>
+    internal enum UnlockKind { Novelty, Glider, MailCarrier, Finisher, Outfit, Mini }
+
+    /// <summary>What the wiki knows about an item that the API doesn't.</summary>
+    internal sealed class WikiItem
+    {
+        /// <summary>The item's wiki page.</summary>
+        [JsonProperty("p")] public string Page { get; set; }
+        /// <summary>The materials salvaging it can give (wiki page names), if it can be salvaged.</summary>
+        [JsonProperty("s")] public List<string> SalvagesInto { get; set; }
+        /// <summary>"None" if it can't be salvaged; else the kind of salvage (Basic, Ascended, …).</summary>
+        [JsonProperty("st")] public string SalvageType { get; set; }
+        /// <summary>The collections it's part of (wiki page names).</summary>
+        [JsonProperty("c")] public List<string> Collections { get; set; }
+        /// <summary>The festival it's for ("Halloween"), or null.</summary>
+        [JsonProperty("e")] public string SeasonalEvent { get; set; }
+        /// <summary>It can't be got any more.</summary>
+        [JsonProperty("h")] public bool Historical { get; set; }
+        /// <summary>Recipes it's an ingredient of, as "type: output page" (Mystic Forge, Homestead Decoration, …).</summary>
+        [JsonProperty("u")] public List<string> UsedIn { get; set; }
+        /// <summary>Containers only: what's in it, as "quantity name (chance)".</summary>
+        [JsonProperty("k")] public List<string> Contents { get; set; }
+    }
+
+    /// <summary>A material storage category, from /v2/materials, with its materials in the game's order.</summary>
+    internal sealed class MaterialCategory
+    {
+        [JsonProperty("id")] public int Id { get; set; }
+        [JsonProperty("name")] public string Name { get; set; }
+        [JsonProperty("items")] public List<int> Items { get; set; }
+        [JsonProperty("order")] public int Order { get; set; }
+    }
+}

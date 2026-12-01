@@ -1,0 +1,147 @@
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+using Microsoft.Xna.Framework;
+
+namespace Bytex.InventoryCleanup.Advice
+{
+    /// <summary>What to do with an item, in the order the walkthrough takes them.</summary>
+    internal enum AdviceKind
+    {
+        [Description("Deposit")] Deposit,
+        [Description("Stack")] Stack,
+        [Description("Use to Unlock")] UseToUnlock,
+        [Description("Add to Collection")] AddToCollection,
+        [Description("Open or Use")] OpenOrUse,
+        [Description("Sell to Vendor")] SellToVendor,
+        [Description("Extract Upgrades")] ExtractUpgrades,
+        [Description("Salvage")] Salvage,
+        [Description("Sell on Trading Post")] SellOnTradingPost,
+        [Description("Refine")] Refine,
+        [Description("Delete")] Delete,
+        [Description("Play to Use")] PlayToUse,
+        [Description("Keep")] Keep,
+        [Description("No Advice")] NoAdvice,
+    }
+
+    /// <summary>How each advice is shown and explained.</summary>
+    internal static class Advices
+    {
+        /// <summary>Every advice that asks the player to do something, in walkthrough order.</summary>
+        public static readonly AdviceKind[] Actions =
+        {
+            AdviceKind.Deposit, AdviceKind.Stack, AdviceKind.UseToUnlock, AdviceKind.AddToCollection, AdviceKind.OpenOrUse,
+            AdviceKind.SellToVendor, AdviceKind.ExtractUpgrades, AdviceKind.Salvage, AdviceKind.SellOnTradingPost,
+            AdviceKind.Refine, AdviceKind.Delete, AdviceKind.PlayToUse,
+        };
+
+        public static bool IsAction(AdviceKind advice) => advice != AdviceKind.Keep && advice != AdviceKind.NoAdvice;
+
+        private static readonly Dictionary<AdviceKind, Color> Colors = new Dictionary<AdviceKind, Color>
+        {
+            [AdviceKind.Deposit] = new Color(0x3F, 0xA9, 0xF5),
+            [AdviceKind.Stack] = new Color(0x38, 0xD9, 0xC8),
+            [AdviceKind.UseToUnlock] = new Color(0x9D, 0x7B, 0xFF),
+            [AdviceKind.AddToCollection] = new Color(0xFF, 0x6F, 0xB5),
+            [AdviceKind.OpenOrUse] = new Color(0x63, 0xD3, 0x5A),
+            [AdviceKind.SellToVendor] = new Color(0xC4, 0xC4, 0xC4),
+            [AdviceKind.ExtractUpgrades] = new Color(0xD6, 0xF2, 0x6B),
+            [AdviceKind.Salvage] = new Color(0xFF, 0x8C, 0x32),
+            [AdviceKind.SellOnTradingPost] = new Color(0xFF, 0xD0, 0x1A),
+            [AdviceKind.Refine] = new Color(0xC9, 0x95, 0x6B),
+            [AdviceKind.Delete] = new Color(0xFF, 0x4A, 0x4A),
+            [AdviceKind.PlayToUse] = new Color(0x8A, 0xB4, 0xC8),
+            [AdviceKind.Keep] = new Color(0xFF, 0xFF, 0xFF),
+            [AdviceKind.NoAdvice] = new Color(0x80, 0x80, 0x80),
+        };
+
+        public static Color ColorOf(AdviceKind advice) => Colors[advice];
+
+        /// <summary>The advice's Title Case name ("Sell on Trading Post").</summary>
+        public static string Label(AdviceKind advice) => advice switch
+        {
+            AdviceKind.UseToUnlock => "Use to Unlock",
+            AdviceKind.AddToCollection => "Add to Collection",
+            AdviceKind.OpenOrUse => "Open or Use",
+            AdviceKind.SellToVendor => "Sell to Vendor",
+            AdviceKind.ExtractUpgrades => "Extract Upgrades",
+            AdviceKind.SellOnTradingPost => "Sell on Trading Post",
+            AdviceKind.PlayToUse => "Play to Use",
+            AdviceKind.NoAdvice => "No Advice",
+            _ => advice.ToString(),
+        };
+
+        /// <summary>A one-letter mark for the corner of a slot.</summary>
+        public static string Glyph(AdviceKind advice) => advice switch
+        {
+            AdviceKind.Deposit => "D",
+            AdviceKind.Stack => "St",
+            AdviceKind.UseToUnlock => "U",
+            AdviceKind.AddToCollection => "C",
+            AdviceKind.OpenOrUse => "O",
+            AdviceKind.SellToVendor => "V",
+            AdviceKind.ExtractUpgrades => "E",
+            AdviceKind.Salvage => "S",
+            AdviceKind.SellOnTradingPost => "TP",
+            AdviceKind.Refine => "R",
+            AdviceKind.Delete => "X",
+            AdviceKind.PlayToUse => "P",
+            _ => "",
+        };
+
+        /// <summary>What the walkthrough tells the player to do for this step.</summary>
+        public static string Instruction(AdviceKind advice) => advice switch
+        {
+            AdviceKind.Deposit => "Open each character's bags below and press Deposit All Materials (the button at the inventory's top right), or right-click an item and choose Deposit Material.",
+            AdviceKind.Stack => "Move these into one place, so each makes as few stacks as it can: the bank, the shared slots or one character.",
+            AdviceKind.UseToUnlock => "Double-click these to add them to your account. They're not unlocked yet.",
+            AdviceKind.AddToCollection => "These are parts of collections you haven't finished. Double-click them, or keep them until the collection's done.",
+            AdviceKind.OpenOrUse => "Double-click these to open them, or to turn them into what they give (luck, karma, currencies).",
+            AdviceKind.SellToVendor => "Sell these to any merchant: they're junk, or only worth their merchant price.",
+            AdviceKind.ExtractUpgrades => "Take the runes, sigils or infusions out of these first, with an Upgrade Extractor or a Black Lion Salvage Kit: they're worth more than the gear.",
+            AdviceKind.Salvage => "Salvage these with a salvage kit for materials, which are worth more than selling them.",
+            AdviceKind.SellOnTradingPost => "List these on the Trading Post (the Black Lion Trading Company): they sell for more there.",
+            AdviceKind.Refine => "Refine these at a crafting station, into what's worth more than they are.",
+            AdviceKind.Delete => "These have no use left and can't be sold or salvaged. Drag them out of your bags to destroy them.",
+            AdviceKind.PlayToUse => "These are used in play: at an event, a vendor or a place. Each one's description says where.",
+            AdviceKind.Keep => "Keep these.",
+            _ => "",
+        };
+
+        /// <summary>Copper as the game writes it: "1g 20s 33c", leaving out leading zeros.</summary>
+        public static string Coins(int copper)
+        {
+            if (copper <= 0) return "0c";
+            var parts = new List<string>();
+            if (copper >= 10000) parts.Add((copper / 10000).ToString("N0", CultureInfo.CurrentCulture) + "g");
+            if (copper >= 100 && copper / 100 % 100 > 0) parts.Add(copper / 100 % 100 + "s");
+            if (copper % 100 > 0) parts.Add(copper % 100 + "c");
+            return string.Join(" ", parts);
+        }
+    }
+
+    /// <summary>What to do with one slot's item, and why.</summary>
+    internal sealed class Verdict
+    {
+        public AdviceKind Advice;
+        /// <summary>One sentence: why.</summary>
+        public string Reason;
+        /// <summary>More to know: contents, uses, collection, festival, warnings.</summary>
+        public List<string> Notes = new List<string>();
+        /// <summary>The player chose this advice for the item (Always Keep or Set Advice).</summary>
+        public bool Chosen;
+
+        /// <summary>For one item, in copper: what a merchant pays; null if it can't be sold to one.</summary>
+        public int? Vendor;
+        /// <summary>For one item, in copper, after the Trading Post's fees; null if it can't be traded.</summary>
+        public int? TradingPost;
+        /// <summary>For one item, in copper: what salvaging it gives, roughly; null if unknown.</summary>
+        public int? SalvageEstimate;
+
+        public Verdict(AdviceKind advice, string reason)
+        {
+            Advice = advice;
+            Reason = reason;
+        }
+    }
+}

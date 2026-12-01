@@ -1,0 +1,247 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Blish_HUD;
+using Blish_HUD.Content;
+using Blish_HUD.Controls;
+using Bytex.InventoryCleanup.Advice;
+using Bytex.InventoryCleanup.Data;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using MonoGame.Extended.BitmapFonts;
+
+namespace Bytex.InventoryCleanup.UI
+{
+    /// <summary>The colours the game gives item names by rarity.</summary>
+    internal static class Rarity
+    {
+        private static readonly Dictionary<string, Color> Colors = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Junk"] = new Color(0xAA, 0xAA, 0xAA),
+            ["Basic"] = new Color(0xFF, 0xFF, 0xFF),
+            ["Fine"] = new Color(0x62, 0xA4, 0xDA),
+            ["Masterwork"] = new Color(0x1A, 0x93, 0x06),
+            ["Rare"] = new Color(0xFC, 0xD0, 0x0B),
+            ["Exotic"] = new Color(0xFF, 0xA4, 0x05),
+            ["Ascended"] = new Color(0xFB, 0x3E, 0x8D),
+            ["Legendary"] = new Color(0x97, 0x4E, 0xFF),
+        };
+
+        public static Color ColorOf(string rarity) => rarity != null && Colors.TryGetValue(rarity, out var color) ? color : Color.White;
+    }
+
+    /// <summary>Gold, silver and copper icons, for drawing prices as the game does.</summary>
+    internal static class Coins
+    {
+        // /v2/files ui_coin_gold, ui_coin_silver and ui_coin_copper. Kept: Blish HUD holds asset textures weakly.
+        private static readonly AsyncTexture2D Gold = AsyncTexture2D.FromAssetId(156904);
+        private static readonly AsyncTexture2D Silver = AsyncTexture2D.FromAssetId(156907);
+        private static readonly AsyncTexture2D Copper = AsyncTexture2D.FromAssetId(156902);
+
+        private const int IconSize = 16;
+
+        /// <summary>The coins' width when drawn.</summary>
+        public static int Measure(BitmapFont font, int copper) => Parts(copper).Sum(p => (int)font.MeasureString(p.amount).Width + 2 + IconSize + 5);
+
+        /// <summary>Draws "1 [gold] 20 [silver] 33 [copper]", leaving out zero amounts above copper, from the left of <paramref name="at"/>.</summary>
+        public static void Draw(SpriteBatch spriteBatch, Control control, BitmapFont font, int copper, Point at, int height)
+        {
+            int x = at.X;
+            foreach (var (amount, icon) in Parts(copper))
+            {
+                int width = (int)font.MeasureString(amount).Width;
+                spriteBatch.DrawStringOnCtrl(control, amount, font, new Rectangle(x, at.Y, width + 4, height), Color.White,
+                    false, HorizontalAlignment.Left, VerticalAlignment.Middle);
+                x += width + 2;
+                spriteBatch.DrawOnCtrl(control, icon, new Rectangle(x, at.Y + (height - IconSize) / 2, IconSize, IconSize));
+                x += IconSize + 5;
+            }
+        }
+
+        private static IEnumerable<(string amount, AsyncTexture2D icon)> Parts(int copper)
+        {
+            if (copper >= 10000) yield return ((copper / 10000).ToString("N0", CultureInfo.CurrentCulture), Gold);
+            if (copper >= 100) yield return ((copper / 100 % 100).ToString(CultureInfo.CurrentCulture), Silver);
+            yield return ((copper % 100).ToString(CultureInfo.CurrentCulture), Copper);
+        }
+    }
+
+    /// <summary>One line of <see cref="LinesControl"/>: wrapped text, coins with a label, or a separator.</summary>
+    internal sealed class Line
+    {
+        public string Text = "";
+        public BitmapFont Font = GameService.Content.DefaultFont14;
+        public Color Color = Color.White;
+        /// <summary>Coins after the text, in copper.</summary>
+        public int? Coins;
+        public bool Separator;
+        public int SpaceBefore;
+        /// <summary>An icon before the first line of text.</summary>
+        public AsyncTexture2D Icon;
+        public int IconSize = 40;
+    }
+
+    /// <summary>Lines of text drawn in one control, wrapped to its width, sized to fit: a tooltip's or a card's text.</summary>
+    internal sealed class LinesControl : Control
+    {
+        private const int IconGap = 8;
+
+        private sealed class Placed
+        {
+            public Line Line;
+            public int Top, Height;
+            public List<string> Rows = new List<string>();
+        }
+
+        private readonly List<Placed> _placed = new List<Placed>();
+
+        public LinesControl(IEnumerable<Line> lines, int width)
+        {
+            Width = width;
+            int y = 0;
+            foreach (var line in lines)
+            {
+                if (_placed.Count > 0) y += line.SpaceBefore;
+                var placed = new Placed { Line = line, Top = y };
+                if (line.Separator) placed.Height = 9;
+                else
+                {
+                    int left = line.Icon != null ? line.IconSize + IconGap : 0;
+                    int right = width - (line.Coins is int c ? global::Bytex.InventoryCleanup.UI.Coins.Measure(line.Font, c) + 6 : 0);
+                    placed.Rows = Wrap(line.Text, line.Font, Math.Max(40, right - left));
+                    int textHeight = placed.Rows.Count * line.Font.LineHeight;
+                    placed.Height = Math.Max(line.Icon != null ? line.IconSize : 0, textHeight);
+                }
+                _placed.Add(placed);
+                y += placed.Height;
+            }
+            Height = y;
+        }
+
+        protected override CaptureType CapturesInput() => CaptureType.None;
+
+        protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
+        {
+            foreach (var placed in _placed)
+            {
+                var line = placed.Line;
+                if (line.Separator)
+                {
+                    spriteBatch.DrawOnCtrl(this, ContentService.Textures.Pixel, new Rectangle(0, placed.Top + 4, Width, 1), Color.White * 0.2f);
+                    continue;
+                }
+                int left = 0;
+                if (line.Icon != null)
+                {
+                    spriteBatch.DrawOnCtrl(this, line.Icon, new Rectangle(0, placed.Top, line.IconSize, line.IconSize));
+                    left = line.IconSize + IconGap;
+                }
+                int textHeight = placed.Rows.Count * line.Font.LineHeight;
+                int y = placed.Top + (placed.Height - textHeight) / 2;
+                foreach (string row in placed.Rows)
+                {
+                    spriteBatch.DrawStringOnCtrl(this, row, line.Font, new Rectangle(left, y, Width - left, line.Font.LineHeight), line.Color,
+                        false, HorizontalAlignment.Left, VerticalAlignment.Top);
+                    y += line.Font.LineHeight;
+                }
+                if (line.Coins is int copper)
+                {
+                    int width = global::Bytex.InventoryCleanup.UI.Coins.Measure(line.Font, copper);
+                    global::Bytex.InventoryCleanup.UI.Coins.Draw(spriteBatch, this, line.Font, copper,
+                        new Point(Width - width, placed.Top), Math.Max(line.Font.LineHeight, 18));
+                }
+            }
+        }
+
+        /// <summary>Words packed into rows no wider than <paramref name="width"/>; a word too long for a row gets one of its own.</summary>
+        public static List<string> Wrap(string text, BitmapFont font, int width)
+        {
+            var rows = new List<string>();
+            foreach (string paragraph in (text ?? "").Split('\n'))
+            {
+                string row = "";
+                foreach (string word in paragraph.Split(' '))
+                {
+                    string longer = row.Length == 0 ? word : row + " " + word;
+                    if (row.Length > 0 && font.MeasureString(longer).Width > width)
+                    {
+                        rows.Add(row);
+                        row = word;
+                    }
+                    else row = longer;
+                }
+                rows.Add(row);
+            }
+            return rows;
+        }
+    }
+
+    /// <summary>The tooltip of an item in a slot: the item, the advice and why, its prices, and where else it is.</summary>
+    internal static class ItemTooltip
+    {
+        public const int Width = 340;
+
+        public static Tooltip Create(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf)
+        {
+            var tooltip = new Tooltip();
+            _ = new LinesControl(Lines(slot, result, iconOf), Width) { Parent = tooltip };
+            return tooltip;
+        }
+
+        public static IEnumerable<Line> Lines(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf)
+        {
+            var item = result.Item(slot.ItemId);
+            var verdict = slot.Verdict;
+            var content = GameService.Content;
+
+            yield return new Line
+            {
+                Text = item?.Name ?? $"Item {slot.ItemId}",
+                Font = content.DefaultFont18,
+                Color = Rarity.ColorOf(item?.Rarity),
+                Icon = iconOf(slot.ItemId),
+            };
+            string kind = item == null ? "" : $"{item.Rarity} {Spaced(item.Details?.Type is string d && d != "Default" && d != "None" ? d : item.Type)}";
+            yield return new Line
+            {
+                Text = (slot.Count > 1 ? $"{slot.Count:N0} × " : "") + kind + (item?.Level > 0 ? $", level {item.Level}" : ""),
+                Color = Color.LightGray,
+                SpaceBefore = 2,
+            };
+            yield return new Line { Text = slot.WhereText, Color = Color.LightGray, Font = content.DefaultFont12 };
+
+            if (verdict != null)
+            {
+                yield return new Line { Separator = true, SpaceBefore = 4 };
+                yield return new Line
+                {
+                    Text = Advices.Label(verdict.Advice) + (verdict.Chosen ? " (your choice)" : ""),
+                    Font = content.DefaultFont16,
+                    Color = verdict.Advice == AdviceKind.NoAdvice ? Color.LightGray : Advices.ColorOf(verdict.Advice),
+                };
+                if (!string.IsNullOrEmpty(verdict.Reason)) yield return new Line { Text = verdict.Reason, SpaceBefore = 2 };
+                foreach (string note in verdict.Notes) yield return new Line { Text = note, Color = new Color(0xD0, 0xC8, 0xB0), SpaceBefore = 4 };
+
+                if (verdict.Vendor != null || verdict.TradingPost != null || verdict.SalvageEstimate != null)
+                {
+                    yield return new Line { Separator = true, SpaceBefore = 4 };
+                    if (verdict.TradingPost is int tp) yield return new Line { Text = "Trading Post, after fees", Coins = tp, Color = Color.LightGray };
+                    if (verdict.Vendor is int vendor) yield return new Line { Text = "Merchant", Coins = vendor, Color = Color.LightGray };
+                    if (verdict.SalvageEstimate is int salvage) yield return new Line { Text = "Salvage, about", Coins = salvage, Color = Color.LightGray };
+                    if (slot.Count > 1 && (verdict.TradingPost ?? verdict.Vendor) is int each)
+                        yield return new Line { Text = $"All {slot.Count:N0}", Coins = each * slot.Count, Color = Color.LightGray };
+                }
+            }
+
+            var elsewhere = result.Account.AllSlots.Where(s => s.ItemId == slot.ItemId && s != slot && s.Count > 0)
+                .GroupBy(s => s.Place.Name).Select(g => $"{g.Key} ({g.Sum(s => s.Count):N0})").ToList();
+            if (elsewhere.Count > 0)
+                yield return new Line { Text = "Also in: " + string.Join(", ", elsewhere.Take(6)) + (elsewhere.Count > 6 ? ", …" : ""), Font = content.DefaultFont12, Color = Color.LightGray, SpaceBefore = 6 };
+        }
+
+        /// <summary>"CraftingMaterial" as "Crafting Material".</summary>
+        private static string Spaced(string text) =>
+            string.IsNullOrEmpty(text) ? "" : string.Concat(text.Select((c, i) => i > 0 && char.IsUpper(c) && !char.IsUpper(text[i - 1]) ? " " + c : c.ToString()));
+    }
+}

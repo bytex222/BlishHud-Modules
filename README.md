@@ -8,6 +8,7 @@ Guild Wars 2 quality-of-life modules for [Blish HUD](https://blishhud.com). Each
 | [Waypoint Paste](WaypointPaste/README.md) | Press a hotkey to whisper a waypoint chat link to yourself, ready to click or share. |
 | [Tyria Search](TyriaSearch/README.md) | Search waypoints, points of interest, vistas, hearts, NPCs, events, portals, items, skills and traits, then copy, paste or whisper their chat links, or mark them on the map. |
 | [Quick Item](QuickItem/README.md) | Put bars of inventory items anywhere on screen, in layouts for each character; click one, or press its hotkey, to use it. Off in PvP and WvW. |
+| [Inventory Cleanup](InventoryCleanup/README.md) | See what to do with every item in your bags, bank and material storage, in its own window with a step-by-step walkthrough, or as colours on your inventory in game. |
 
 Every module keeps its settings in its own window, opened from its icon at the top left or from the **Settings** button on the module's page in Blish HUD's settings.
 
@@ -20,13 +21,14 @@ dotnet build WikiSearch -c Release
 dotnet build WaypointPaste -c Release
 dotnet build TyriaSearch -c Release
 dotnet build QuickItem -c Release
+dotnet build InventoryCleanup -c Release
 ```
 
 Each module is written to `<Module>/bin/Release/bytex.<module>_<version>.bhm` (the version from its `manifest.json`). Copy it into Blish HUD's `modules` folder (`Documents/Guild Wars 2/addons/blishhud/modules`).
 
 ## Credits
 
-Wiki Search and Waypoint Paste are inspired by KenediaDev's TyrianQoL, Tyria Search combines ideas from previous search modules (Universal Search, Tyria's GPS, V.E.L.O.C.I.T.Y. and NPC Finder), and Quick Item is based on the idea of Pentose's Quick Items.
+Wiki Search and Waypoint Paste are inspired by KenediaDev's TyrianQoL, Tyria Search combines ideas from previous search modules (Universal Search, Tyria's GPS, V.E.L.O.C.I.T.Y. and NPC Finder), Quick Item is based on the idea of Pentose's Quick Items, and Inventory Cleanup follows the rules of zwei2stein's gw2stacks and MetaForge's Inventory Cleanup.
 
 ## Legal
 

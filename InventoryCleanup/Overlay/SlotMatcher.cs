@@ -1,0 +1,386 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Bytex.InventoryCleanup.Advice;
+using Bytex.InventoryCleanup.Data;
+using Bytex.ModuleShared;
+
+namespace Bytex.InventoryCleanup.Overlay
+{
+    /// <summary>A marker to draw over one slot of the game's inventory.</summary>
+    internal sealed class Mark
+    {
+        /// <summary>The slot's frame, in client area pixels.</summary>
+        public System.Drawing.Rectangle Bounds;
+        public Verdict Verdict;
+        public string Name;
+        /// <summary>Found by its icon rather than where the API says it is: it moved since the API's last update.</summary>
+        public bool Moved;
+        /// <summary>Items that look alike have different advice: the marker says to check.</summary>
+        public bool Unsure;
+    }
+
+    /// <summary>An item the account has, that a slot may hold: its icon, and a small summary of it for a quick first sort.</summary>
+    internal sealed class Candidate
+    {
+        public int ItemId;
+        public int AssetId;
+        public string Name;
+        public Verdict Verdict;
+        public BgraImage Icon;
+        public float[] Signature;
+    }
+
+    /// <summary>
+    /// Says which item is in each visible slot: first by prediction, from the API's bags in their order laid out as the
+    /// game lays them out (bags shown, each after its heading, or hidden, all slots in a run) and scrolled as far as the
+    /// rows on screen show; then each slot is checked against its predicted item's icon. A slot that doesn't match (the
+    /// API's copy is a few minutes old) is identified by its icon among the account's items.
+    /// </summary>
+    internal sealed class SlotMatcher
+    {
+        // An icon scores 0.00–0.02 against itself in a slot, at its exact place and size, and 0.1 or more against others.
+        private const double Tolerance = 0.08;
+        // A score this low is the icon: no need to try other places or sizes.
+        private const double Sure = 0.02;
+        // The size icons are drawn at differs from the expected one by a pixel or so (63 px, not 62, at 1080p Larger),
+        // and a slot's centre is off by up to a pixel as the slot pitch is fractional: both are tried around the guess.
+        private const int SizeSpread = 2;
+        private static readonly (int dx, int dy)[] Nudges =
+            { (0, 0), (-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1) };
+
+        // The icon size that last matched, tried first.
+        private int _size;
+        // Slots checked to choose the layout and scroll.
+        private const int LayoutSamples = 12;
+        // Nearest candidates by summary that are checked properly.
+        private const int Shortlist = 4;
+        private const int SignatureCells = 6;
+
+        private (bool shown, int columns, int offset)? _lastLayout;
+        // Slots identified by their look, by a summary of their pixels: the same look is the same item.
+        private readonly Dictionary<long, Candidate> _identified = new Dictionary<long, Candidate>();
+        private IReadOnlyList<Candidate> _identifiedFor;
+
+        /// <summary>How many of the last look's slots didn't match what the API says is there.</summary>
+        public int LastMismatches { get; private set; }
+
+        /// <summary>Whether the last look's layout was found: bags shown or hidden, and the first visible row in it.</summary>
+        public string LastLayoutText => _lastLayout is var (shown, columns, offset) ? $"bags {(shown ? "shown" : "hidden")}, {columns} columns, from row {offset + 1}" : "no layout";
+
+        public List<Mark> Match(BgraImage image, SlotGridOnScreen grid, int iconSize, Place character,
+            Func<int, BgraImage> iconOf, IReadOnlyList<Candidate> candidates)
+        {
+            if (!ReferenceEquals(candidates, _identifiedFor))
+            {
+                _identified.Clear();
+                _identifiedFor = candidates;
+            }
+
+            if (Math.Abs(_size - iconSize) > SizeSpread) _size = iconSize;
+            int columns = grid.Columns;
+            var layout = character == null ? null : ChooseLayout(image, grid, iconSize, character, columns, iconOf);
+            var marks = new List<Mark>();
+            int mismatches = 0;
+
+            for (int r = 0; r < grid.Rows.Count; r++)
+            {
+                var row = grid.Rows[r];
+                for (int c = 0; c < row.Count; c++)
+                {
+                    if (!row.Seen[c] || row.Empty[c]) continue;
+                    var bounds = grid.SlotBounds(r, c);
+                    int cx = bounds.X + bounds.Width / 2, cy = bounds.Y + bounds.Height / 2;
+
+                    var predicted = layout?[r]?.ElementAtOrDefault(c);
+                    if (predicted != null && !predicted.IsEmpty && iconOf(predicted.ItemId) is BgraImage icon
+                        && Score(image, icon, cx, cy, iconSize) <= Tolerance)
+                    {
+                        if (predicted.Verdict != null)
+                            marks.Add(new Mark { Bounds = bounds, Verdict = predicted.Verdict, Name = NameOf(candidates, predicted.ItemId) });
+                        continue;
+                    }
+
+                    mismatches++;
+                    var found = Identify(image, cx, cy, iconSize, candidates);
+                    if (found?.Verdict == null) continue;
+                    var alike = candidates.Where(k => k.AssetId == found.AssetId && k.ItemId != found.ItemId && k.Verdict != null
+                                                      && k.Verdict.Advice != found.Verdict.Advice).ToList();
+                    marks.Add(new Mark
+                    {
+                        Bounds = bounds,
+                        Verdict = found.Verdict,
+                        Name = alike.Count == 0 ? found.Name : string.Join(" or ", new[] { found.Name }.Concat(alike.Select(a => a.Name)).Distinct()),
+                        Moved = layout != null,
+                        Unsure = alike.Count > 0,
+                    });
+                }
+            }
+            LastMismatches = mismatches;
+            return marks;
+        }
+
+        // ---- Prediction ----
+
+        /// <summary>
+        /// The API's slots for each visible row, in the layout and scroll that fit what's on screen best; null if none
+        /// fits. Rows must match in slot count and in where the bag headings are; then the icons decide.
+        /// </summary>
+        private List<Slot>[] ChooseLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, Place character, int columns,
+            Func<int, BgraImage> iconOf)
+        {
+            List<Slot>[] best = null;
+            (bool, int, int)? bestKey = null;
+            double bestScore = double.MinValue;
+            int bestTested = 0;
+
+            foreach (bool shown in new[] { true, false })
+            {
+                var model = Model(character, columns, shown);
+                for (int offset = 0; offset + grid.Rows.Count <= model.Count; offset++)
+                {
+                    if (!Fits(grid, model, offset, shown)) continue;
+                    var rows = model.Skip(offset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
+                    var (score, tested) = ScoreLayout(image, grid, iconSize, rows, iconOf);
+                    // The last layout wins a tie: the inventory rarely changes between looks.
+                    if (_lastLayout == (shown, columns, offset)) score += 0.5;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        best = rows;
+                        bestKey = (shown, columns, offset);
+                        bestTested = tested;
+                    }
+                }
+            }
+
+            // Most of the slots checked must match; with no icons to check, only a layout that alone fits is taken.
+            if (best == null || bestTested > 0 && bestScore < Math.Max(1.5, bestTested * 0.5))
+            {
+                _lastLayout = null;
+                return null;
+            }
+            _lastLayout = bestKey;
+            return best;
+        }
+
+        private sealed class ModelRow
+        {
+            public List<Slot> Slots;
+            public bool FirstOfBag;
+        }
+
+        /// <summary>The character's slots in rows, as the game lays them out at this width.</summary>
+        private static List<ModelRow> Model(Place character, int columns, bool bagsShown)
+        {
+            var rows = new List<ModelRow>();
+            if (columns <= 0) return rows;
+            if (bagsShown)
+            {
+                foreach (var bag in character.Sections)
+                    for (int start = 0; start < bag.Slots.Count; start += columns)
+                        rows.Add(new ModelRow { Slots = bag.Slots.Skip(start).Take(columns).ToList(), FirstOfBag = start == 0 });
+            }
+            else
+            {
+                var all = character.Sections.SelectMany(s => s.Slots).ToList();
+                for (int start = 0; start < all.Count; start += columns)
+                    rows.Add(new ModelRow { Slots = all.Skip(start).Take(columns).ToList() });
+            }
+            return rows;
+        }
+
+        private static bool Fits(SlotGridOnScreen grid, List<ModelRow> model, int offset, bool shown)
+        {
+            for (int i = 0; i < grid.Rows.Count; i++)
+            {
+                var row = grid.Rows[i];
+                var predicted = model[offset + i];
+                // Only the run of slots seen from the left counts: past a slot covered by a menu or a tooltip, the
+                // menu's own box can pass for a frame or two, and the row can look shorter than it is.
+                int solid = 0;
+                while (solid < row.Count && row.Seen[solid]) solid++;
+                if (solid > predicted.Slots.Count) return false;
+                if (solid == row.Count && row.Count < predicted.Slots.Count && i + 1 < grid.Rows.Count) return false;
+                // The first visible row's heading may be scrolled out of sight, so only later rows are checked.
+                if (i > 0 && row.GapAbove != (shown && predicted.FirstOfBag)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// How well the icon matches the slot centred near (cx, cy): the best of the places a pixel around it, at the
+        /// size that last matched and then the sizes around the expected one; it stops at a sure match.
+        /// </summary>
+        private double Score(BgraImage image, BgraImage icon, int cx, int cy, int iconSize)
+        {
+            double best = double.MaxValue;
+            foreach (int size in SizesToTry(iconSize))
+                foreach (var (dx, dy) in Nudges)
+                {
+                    double score = IconFinder.ScoreAt(image, icon, cx + dx, cy + dy, size);
+                    if (double.IsNaN(score)) return score;
+                    if (score < best) best = score;
+                    if (score <= Sure)
+                    {
+                        _size = size;
+                        return score;
+                    }
+                }
+            return best;
+        }
+
+        private IEnumerable<int> SizesToTry(int iconSize)
+        {
+            yield return _size;
+            for (int d = 0; d <= SizeSpread; d++)
+            {
+                if (iconSize + d != _size) yield return iconSize + d;
+                if (d > 0 && iconSize - d != _size) yield return iconSize - d;
+            }
+        }
+
+        private (double score, int tested) ScoreLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, List<Slot>[] rows,
+            Func<int, BgraImage> iconOf)
+        {
+            // Slots spread over the visible rows.
+            var spots = new List<(int r, int c)>();
+            for (int r = 0; r < grid.Rows.Count; r++)
+                for (int c = 0; c < grid.Rows[r].Count; c++)
+                    spots.Add((r, c));
+            int step = Math.Max(1, spots.Count / (LayoutSamples * 2));
+
+            double score = 0;
+            int tested = 0;
+            for (int k = 0; k < spots.Count && tested < LayoutSamples; k += step)
+            {
+                var (r, c) = spots[k];
+                if (!grid.Rows[r].Seen[c] || c >= rows[r].Count) continue;
+                var predicted = rows[r][c];
+                bool empty = grid.Rows[r].Empty[c];
+                if (predicted.IsEmpty)
+                {
+                    score += empty ? 0.25 : -0.25;
+                    continue;
+                }
+                if (empty)
+                {
+                    score -= 0.5;
+                    continue;
+                }
+                var icon = iconOf(predicted.ItemId);
+                if (icon == null) continue;
+                var bounds = grid.SlotBounds(r, c);
+                double match = Score(image, icon, bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, iconSize);
+                score += match <= Tolerance ? 1 : -1;
+                tested++;
+            }
+            return (score, tested);
+        }
+
+        // ---- Identification ----
+
+        /// <summary>The account's item the slot's icon is, or null: the few whose summaries are nearest, checked properly.</summary>
+        private Candidate Identify(BgraImage image, int cx, int cy, int iconSize, IReadOnlyList<Candidate> candidates)
+        {
+            if (candidates.Count == 0) return null;
+            var signature = SignatureOfSlot(image, cx, cy, iconSize);
+            if (signature == null) return null;
+            long key = Hash(signature);
+            if (_identified.TryGetValue(key, out var known)) return known;
+
+            Candidate found = null;
+            double best = Tolerance;
+            foreach (var candidate in candidates.Where(k => k.Signature != null)
+                         .OrderBy(k => Distance(k.Signature, signature)).Take(Shortlist))
+            {
+                double score = Score(image, candidate.Icon, cx, cy, iconSize);
+                if (score <= best)
+                {
+                    best = score;
+                    found = candidate;
+                }
+            }
+            _identified[key] = found;
+            return found;
+        }
+
+        private static string NameOf(IReadOnlyList<Candidate> candidates, int itemId) =>
+            candidates.FirstOrDefault(k => k.ItemId == itemId)?.Name;
+
+        /// <summary>
+        /// A small summary of an icon: its colours averaged over a 6 × 6 grid, leaving out the top right where the stack
+        /// count is written, made zero-mean and unit-length so the inventory's slight darkening doesn't matter.
+        /// </summary>
+        public static float[] SignatureOfIcon(BgraImage icon) => Signature(icon, 0, 0, icon.Width, requireOpaque: true);
+
+        private static float[] SignatureOfSlot(BgraImage image, int cx, int cy, int iconSize)
+        {
+            int left = cx - iconSize / 2, top = cy - iconSize / 2;
+            if (left < 0 || top < 0 || left + iconSize > image.Width || top + iconSize > image.Height) return null;
+            return Signature(image, left, top, iconSize, requireOpaque: false);
+        }
+
+        private static float[] Signature(BgraImage image, int left, int top, int size, bool requireOpaque)
+        {
+            var sums = new double[SignatureCells * SignatureCells * 3];
+            var counts = new int[SignatureCells * SignatureCells];
+            int border = Math.Max(2, size * 7 / 100);
+            var p = image.Pixels;
+            for (int y = border; y < size - border; y++)
+                for (int x = border; x < size - border; x++)
+                {
+                    if (x >= size * 0.4 && y < size * 0.32) continue; // the stack count
+                    int i = ((top + y) * image.Width + left + x) * 4;
+                    if (requireOpaque && p[i + 3] <= 250) continue;
+                    int cell = y * SignatureCells / size * SignatureCells + x * SignatureCells / size;
+                    sums[cell * 3] += p[i];
+                    sums[cell * 3 + 1] += p[i + 1];
+                    sums[cell * 3 + 2] += p[i + 2];
+                    counts[cell]++;
+                }
+
+            var values = new float[sums.Length];
+            double mean = 0;
+            int used = 0;
+            for (int cell = 0; cell < counts.Length; cell++)
+            {
+                if (counts[cell] == 0) continue;
+                for (int ch = 0; ch < 3; ch++) mean += values[cell * 3 + ch] = (float)(sums[cell * 3 + ch] / counts[cell]);
+                used += 3;
+            }
+            if (used == 0) return null;
+            mean /= used;
+            double norm = 0;
+            for (int cell = 0; cell < counts.Length; cell++)
+                for (int ch = 0; ch < 3; ch++)
+                {
+                    float v = counts[cell] == 0 ? 0 : (float)(values[cell * 3 + ch] - mean);
+                    values[cell * 3 + ch] = v;
+                    norm += v * v;
+                }
+            if (norm <= 0) return values;
+            float scale = (float)(1 / Math.Sqrt(norm));
+            for (int i = 0; i < values.Length; i++) values[i] *= scale;
+            return values;
+        }
+
+        private static double Distance(float[] a, float[] b)
+        {
+            double dot = 0;
+            for (int i = 0; i < a.Length; i++) dot += a[i] * b[i];
+            return 1 - dot;
+        }
+
+        /// <summary>The summary, coarsely rounded: slots that look the same get the same key.</summary>
+        private static long Hash(float[] signature)
+        {
+            unchecked
+            {
+                long hash = 1469598103934665603;
+                foreach (float v in signature) hash = (hash ^ (long)Math.Round(v * 40)) * 1099511628211;
+                return hash;
+            }
+        }
+    }
+}
