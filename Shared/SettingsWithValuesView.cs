@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using Blish_HUD;
 using Humanizer;
+using Blish_HUD.Content;
 using Blish_HUD.Controls;
 using Blish_HUD.Graphics.UI;
 using Blish_HUD.Input;
@@ -19,6 +20,22 @@ namespace Bytex.ModuleShared
     /// A titled group of settings, with optional buttons below them. Every section has a title, the first on a page
     /// too; a null title (no heading, just indented) is only for a view built from a whole setting collection.
     /// </summary>
+    /// <summary>
+    /// The choices of a text setting shown as a dropdown (<see cref="SettingsWithValuesView.Choices"/>): the values and
+    /// their labels, listed when the row is built and again whenever a setting in <see cref="RefreshOn"/> changes.
+    /// </summary>
+    internal sealed class StringChoices
+    {
+        public Func<IEnumerable<(string value, string label)>> Items { get; }
+        public SettingEntry[] RefreshOn { get; }
+
+        public StringChoices(Func<IEnumerable<(string value, string label)>> items, params SettingEntry[] refreshOn)
+        {
+            Items = items;
+            RefreshOn = refreshOn ?? Array.Empty<SettingEntry>();
+        }
+    }
+
     internal sealed class SettingsSection
     {
         public string Title { get; }
@@ -41,12 +58,54 @@ namespace Bytex.ModuleShared
         /// from their own positions; the strip is as big as they are.
         /// </summary>
         public Action<Container> BuildHeader { get; set; }
+        /// <summary>
+        /// Optional: a sub-heading over a group of the section's settings, before the setting it's keyed by (Cursor
+        /// Customizations' Horizontal Line and Vertical Line in each state's lines).
+        /// </summary>
+        public Dictionary<SettingEntry, string> Subheadings { get; set; }
+        /// <summary>Optional: collapsible groups after the section's settings, before its own controls and buttons.</summary>
+        public IReadOnlyList<SettingsGroup> Groups { get; set; }
 
         public SettingsSection(string title, IEnumerable<SettingEntry> entries, params (string text, string tooltip, Action click)[] buttons)
         {
             Title = title;
             Entries = entries.ToList();
             Buttons = buttons;
+        }
+    }
+
+    /// <summary>
+    /// A collapsible group of settings in a section (Cursor Customizations' Mouse, Click Effect and lines in each state's
+    /// box): a heading with an arrow, clicked to show or hide what's under it, indented one step. Its items are settings
+    /// and groups of their own, in order. Whether it's open is remembered by <see cref="Key"/> while Blish HUD runs.
+    /// </summary>
+    internal sealed class SettingsGroup
+    {
+        public string Key { get; }
+        public string Title { get; }
+        /// <summary><see cref="SettingEntry"/>s and <see cref="SettingsGroup"/>s.</summary>
+        public IReadOnlyList<object> Items { get; }
+        /// <summary>Open the first time it's shown.</summary>
+        public bool Expanded { get; set; }
+        /// <summary>Optional: adds controls of the module's own after the group's items.</summary>
+        public Action<FlowPanel> BuildExtra { get; set; }
+
+        public SettingsGroup(string key, string title, IEnumerable<object> items)
+        {
+            Key = key;
+            Title = title;
+            Items = items.ToList();
+        }
+
+        /// <summary>Every setting in the group and the groups in it, with how many groups deep it is (1 for this one's own).</summary>
+        internal IEnumerable<(SettingEntry entry, int depth)> AllEntries(int depth = 1)
+        {
+            foreach (var item in Items)
+            {
+                if (item is SettingEntry entry) yield return (entry, depth);
+                else if (item is SettingsGroup group)
+                    foreach (var inner in group.AllEntries(depth + 1)) yield return inner;
+            }
         }
     }
 
@@ -86,6 +145,13 @@ namespace Bytex.ModuleShared
         /// </summary>
         public Dictionary<SettingEntry<int>, Dictionary<int, string>> NamedValues { get; } = new Dictionary<SettingEntry<int>, Dictionary<int, string>>();
 
+        /// <summary>
+        /// Optional: text settings shown as a dropdown of choices (value and label) rather than a text box, for lists
+        /// only known at run time (Cursor Customizations' images). Blish HUD's dropdown doesn't scroll, so keep each list
+        /// short enough to fit the screen.
+        /// </summary>
+        public Dictionary<SettingEntry<string>, StringChoices> Choices { get; } = new Dictionary<SettingEntry<string>, StringChoices>();
+
         /// <summary>Every setting in the collection, in order, then the buttons.</summary>
         public SettingsWithValuesView(SettingCollection settings, params (string text, string tooltip, Action click)[] buttons)
         {
@@ -105,9 +171,12 @@ namespace Bytex.ModuleShared
 
             // The control column moves right only if a name ("Name:") needs more room than the game's column gives.
             var sections = _sections ?? new[] { new SettingsSection(null, _settings.Entries, _buttons) };
-            int widest = sections.SelectMany(section => Shown(section.Entries))
-                .Where(entry => !(entry is SettingEntry<bool>))
-                .Select(NameWidth).DefaultIfEmpty(0).Max();
+            // A group's rows are indented a step for each group they're in, and their controls moved back the same, so
+            // every control on the page is in one column.
+            int widest = sections.SelectMany(section => section.Entries.Select(e => (entry: e, depth: 0))
+                    .Concat((section.Groups ?? Array.Empty<SettingsGroup>()).SelectMany(g => g.AllEntries())))
+                .Where(item => Shown(new[] { item.entry }).Any() && !(item.entry is SettingEntry<bool>))
+                .Select(item => NameWidth(item.entry) + item.depth * SectionPanel.Indent).DefaultIfEmpty(0).Max();
             _controlX = Math.Max(ControlColumn, widest + NameGap);
 
             foreach (var section in sections)
@@ -122,7 +191,9 @@ namespace Bytex.ModuleShared
                     group = new SectionPanel { Parent = flow, Heading = section.Title, FirstRowInset = FirstRowInset(section) };
                     KeepWidth(flow, group, 30); // the outer padding each side, clear of the scrollbar
                 }
-                BuildEntries(group, section.Entries);
+                BuildEntries(group, section.Entries, section.Subheadings);
+                if (section.Groups != null)
+                    foreach (var settingsGroup in section.Groups) BuildGroup(group, settingsGroup, 1);
                 section.BuildExtra?.Invoke(group);
                 BuildButtons(group, section.Buttons);
             }
@@ -256,10 +327,26 @@ namespace Bytex.ModuleShared
         private static int NameWidth(SettingEntry entry) =>
             (int)Math.Ceiling(GameService.Content.DefaultFont16.MeasureString(Name(entry)).Width);
 
-        private void BuildEntries(FlowPanel group, IEnumerable<SettingEntry> entries)
+        private void BuildEntries(FlowPanel group, IEnumerable<SettingEntry> entries, Dictionary<SettingEntry, string> subheadings = null,
+            int depth = 0)
         {
+            int controlX = _controlX - depth * SectionPanel.Indent;
             foreach (var entry in Shown(entries))
             {
+                if (subheadings != null && subheadings.TryGetValue(entry, out string subheading))
+                {
+                    // In the headings' colour, in the rows' font, a row's height.
+                    _ = new Label
+                    {
+                        Parent = group,
+                        Text = subheading,
+                        Font = GameService.Content.DefaultFont16,
+                        TextColor = ContentService.Colors.ColonialWhite,
+                        Size = new Point(ControlColumn, RowHeight),
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                    };
+                }
+
                 // Each row sits in its own holder so it can be rebuilt in place when the setting is disabled or enabled.
                 var holder = new Panel
                 {
@@ -268,14 +355,14 @@ namespace Bytex.ModuleShared
                     HeightSizingMode = SizingMode.AutoSize,
                 };
                 // The row's own handlers, let go of when it's rebuilt, so they don't pile up while the view is open.
-                Action unsubscribeRow = BuildRow(holder, entry, _controlX);
+                Action unsubscribeRow = BuildRow(holder, entry, controlX);
 
                 void OnDisabledChanged(SettingEntry changed)
                 {
                     if (changed != entry) return;
                     unsubscribeRow?.Invoke();
                     foreach (var child in holder.Children.ToList()) child.Dispose();
-                    unsubscribeRow = BuildRow(holder, entry, _controlX);
+                    unsubscribeRow = BuildRow(holder, entry, controlX);
                 }
 
                 SettingsUsedWhen.DisabledChanged += OnDisabledChanged;
@@ -286,6 +373,54 @@ namespace Bytex.ModuleShared
                     unsubscribeRow = null;
                 });
             }
+        }
+
+        /// <summary>Whether each group was open when last shown, by its key, while Blish HUD runs.</summary>
+        private static readonly Dictionary<string, bool> GroupsOpen = new Dictionary<string, bool>();
+
+        /// <summary>
+        /// A collapsible group: its heading, then its items in a panel indented one step, hidden (and no height, so the
+        /// page closes up) while it's shut. <paramref name="depth"/> is how many groups deep its rows are.
+        /// </summary>
+        private void BuildGroup(FlowPanel parent, SettingsGroup group, int depth)
+        {
+            var header = new GroupHeader { Parent = parent, Text = group.Title, Height = RowHeight };
+            var body = new FlowPanel
+            {
+                Parent = parent,
+                FlowDirection = ControlFlowDirection.SingleTopToBottom,
+                WidthSizingMode = SizingMode.Fill,
+                HeightSizingMode = SizingMode.AutoSize,
+                OuterControlPadding = new Vector2(SectionPanel.Indent, 0),
+            };
+            foreach (var item in group.Items)
+            {
+                if (item is SettingEntry entry) BuildEntries(body, new[] { entry }, null, depth);
+                else if (item is SettingsGroup inner) BuildGroup(body, inner, depth + 1);
+            }
+            group.BuildExtra?.Invoke(body);
+
+            void Show(bool open)
+            {
+                GroupsOpen[group.Key] = open;
+                header.Expanded = open;
+                body.Visible = open;
+                if (open)
+                {
+                    body.HeightSizingMode = SizingMode.AutoSize;
+                }
+                else
+                {
+                    // A hidden child still counts in its parent's size, so it's made nothing at the top.
+                    body.HeightSizingMode = SizingMode.Standard;
+                    body.Location = Point.Zero;
+                    body.Height = 0;
+                }
+                parent.RecalculateLayout();
+            }
+
+            Show(GroupsOpen.TryGetValue(group.Key, out bool wasOpen) ? wasOpen : group.Expanded);
+            header.Click += (_, __) => Show(!header.Expanded);
         }
 
         /// <returns>Removes the row's handlers from the setting; null if it has none.</returns>
@@ -311,7 +446,9 @@ namespace Bytex.ModuleShared
                     return null; // the binding is changed in place, so there's nothing to follow
                 case SettingEntry<string> stringEntry:
                     AddName(row, entry, enabled, controlX);
-                    return BuildStringRow(row, stringEntry, controlX, enabled);
+                    return Choices.TryGetValue(stringEntry, out var choices)
+                        ? BuildChoiceRow(row, stringEntry, choices, controlX, enabled)
+                        : BuildStringRow(row, stringEntry, controlX, enabled);
             }
 
             if (entry.SettingType.IsEnum)
@@ -427,6 +564,76 @@ namespace Bytex.ModuleShared
 
             entry.SettingChanged += OnSettingChanged;
             return () => entry.SettingChanged -= OnSettingChanged;
+        }
+
+        /// <summary>
+        /// A text setting as a dropdown of <paramref name="choices"/>, its items listed again whenever one of the
+        /// choices' <see cref="StringChoices.RefreshOn"/> settings changes. A value that isn't in the list shows as its
+        /// own label until another is picked.
+        /// </summary>
+        private static Action BuildChoiceRow(Container row, SettingEntry<string> entry, StringChoices choices, int controlX, bool enabled)
+        {
+            var dropdown = new Dropdown
+            {
+                Parent = row,
+                BasicTooltipText = entry.Description,
+                Location = new Point(controlX, (RowHeight - ControlHeight) / 2),
+                Size = new Point(ControlWidth, ControlHeight),
+                Enabled = enabled,
+            };
+            var items = new List<(string value, string label)>();
+            bool filling = false;
+
+            string LabelOf(string value)
+            {
+                foreach (var item in items)
+                    if (item.value == value) return item.label;
+                return string.IsNullOrEmpty(value) ? "" : value;
+            }
+
+            void Fill()
+            {
+                filling = true;
+                items.Clear();
+                items.AddRange(choices.Items());
+                dropdown.Items.Clear();
+                foreach (var item in items) dropdown.Items.Add(item.label);
+                string selected = LabelOf(entry.Value);
+                if (selected != "" && !dropdown.Items.Contains(selected)) dropdown.Items.Add(selected);
+                dropdown.SelectedItem = selected;
+                filling = false;
+            }
+
+            Fill();
+            dropdown.ValueChanged += (_, e) =>
+            {
+                if (filling) return;
+                foreach (var item in items)
+                    if (item.label == e.CurrentValue && item.value != entry.Value) entry.Value = item.value;
+            };
+
+            void OnSettingChanged(object sender, ValueChangedEventArgs<string> e)
+            {
+                string label = LabelOf(e.NewValue);
+                if (dropdown.SelectedItem == label) return;
+                if (!dropdown.Items.Contains(label)) Fill();
+                else
+                {
+                    filling = true;
+                    dropdown.SelectedItem = label;
+                    filling = false;
+                }
+            }
+
+            void OnRefresh(object sender, System.ComponentModel.PropertyChangedEventArgs e) => Fill();
+
+            entry.SettingChanged += OnSettingChanged;
+            foreach (var trigger in choices.RefreshOn) trigger.PropertyChanged += OnRefresh;
+            return () =>
+            {
+                entry.SettingChanged -= OnSettingChanged;
+                foreach (var trigger in choices.RefreshOn) trigger.PropertyChanged -= OnRefresh;
+            };
         }
 
         private static Action BuildEnumRow<T>(Container row, SettingEntry<T> entry, int controlX, bool enabled) where T : struct, Enum
@@ -575,6 +782,34 @@ namespace Bytex.ModuleShared
             // Settings outlive this view; don't let them keep its controls alive.
             foreach (var unsubscribe in _unsubscribe) unsubscribe();
             _unsubscribe.Clear();
+        }
+
+        /// <summary>
+        /// A collapsible group's heading: Blish HUD's accordion arrow (pointing down while open, right while shut, as its
+        /// panels turn it) and the title in the headings' colour, lighter under the mouse. Click it to open or shut.
+        /// </summary>
+        private sealed class GroupHeader : Container
+        {
+            private const int ArrowSize = 22;
+            private readonly AsyncTexture2D _arrow = AsyncTexture2D.FromAssetId(155953);
+
+            public string Text { get; set; } = "";
+            public bool Expanded { get; set; }
+
+            public GroupHeader()
+            {
+                WidthSizingMode = SizingMode.Fill;
+            }
+
+            public override void PaintBeforeChildren(SpriteBatch spriteBatch, Rectangle bounds)
+            {
+                var origin = new Vector2(_arrow.Width / 2f, _arrow.Height / 2f);
+                var arrowBounds = new Rectangle(ArrowSize / 2, Height / 2, ArrowSize, ArrowSize); // placed by its centre
+                spriteBatch.DrawOnCtrl(this, _arrow, arrowBounds, null, Color.White, Expanded ? 0 : -MathHelper.PiOver2, origin);
+                var text = new Rectangle(ArrowSize + 2, 0, Math.Max(0, Width - ArrowSize - 2), Height);
+                spriteBatch.DrawStringOnCtrl(this, Text, GameService.Content.DefaultFont16, text,
+                    MouseOver ? Color.White : ContentService.Colors.ColonialWhite, false, HorizontalAlignment.Left, VerticalAlignment.Middle);
+            }
         }
 
         /// <summary>
