@@ -30,6 +30,8 @@
     <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
     <!-- Pictures of the game window, for finding items on screen -->
     <Compile Include="..\Shared\Capture\*.cs" Link="Shared\Capture\%(Filename)%(Extension)" />
+    <!-- Finding item icons and the inventory window in those pictures -->
+    <Compile Include="..\Shared\Icons\*.cs" Link="Shared\Icons\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

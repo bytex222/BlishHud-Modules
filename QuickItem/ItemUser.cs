@@ -39,64 +39,12 @@ namespace Bytex.QuickItem
     }
 
     /// <summary>
-    /// Where the inventory window is, from its emblem, in pixels from the top left of the game's client area. Only
-    /// valid for a client area of the same size, since the game lays out its windows for that size.
-    /// </summary>
-    internal sealed class InventorySpot
-    {
-        // The emblem picture (cropped from inside the bag) is this share of a slot's size.
-        private const double EmblemPerSlot = 52 / 67.0;
-        // The first slot's centre from the emblem's centre, in slots. The window's top left is fixed to the emblem,
-        // and the first column, a row below the search box, is in its scrolling grid at any window size.
-        private const double FirstSlotRight = 1.2, FirstSlotDown = 2.91;
-
-        /// <summary>The emblem's centre and size as drawn.</summary>
-        public int EmblemX, EmblemY, EmblemSize;
-        public int ClientWidth, ClientHeight;
-
-        /// <summary>An inventory slot's size, in pixels.</summary>
-        public int Slot => (int)Math.Round(EmblemSize / EmblemPerSlot);
-        /// <summary>The first slot's centre: where the wheel scrolls the inventory.</summary>
-        public int X => EmblemX + (int)Math.Round(Slot * FirstSlotRight);
-        public int Y => EmblemY + (int)Math.Round(Slot * FirstSlotDown);
-
-        /// <summary>The emblem's size for slots of about this size.</summary>
-        public static int EmblemSizeFor(int slot) => (int)Math.Round(slot * EmblemPerSlot);
-
-        // The Deposit All Materials button (the picture is the game's own, asset 2338897, transparent around its
-        // hexagon) is this share of a slot (24.6 px at 1080p and Normal interface size), and its centre is this many
-        // slots below the emblem's, in the row of icons at the window's top right. How far right depends on the
-        // window's width.
-        private const double DepositPerSlot = 0.459;
-        private const double DepositDown = 0.93;
-
-        /// <summary>The Deposit All Materials button's size as drawn.</summary>
-        public int DepositSize => (int)Math.Round(Slot * DepositPerSlot);
-
-        /// <summary>The strip of the screen to look for the Deposit All Materials button in: right of the emblem, around its row.</summary>
-        public System.Drawing.Rectangle DepositStrip
-        {
-            get
-            {
-                int centre = EmblemY + (int)Math.Round(Slot * DepositDown);
-                int left = Math.Max(0, EmblemX + Slot);
-                int top = Math.Max(0, centre - Slot / 2);
-                int bottom = Math.Min(ClientHeight, centre + Slot / 2);
-                return new System.Drawing.Rectangle(left, top, Math.Max(0, ClientWidth - left), Math.Max(0, bottom - top));
-            }
-        }
-    }
-
-    /// <summary>
     /// Uses an item: opens the inventory if the item isn't on screen already, finds the item's icon in a screenshot,
     /// double-clicks it, puts the cursor back and closes the inventory again. One at a time.
     /// </summary>
     internal sealed class ItemUser
     {
         private static readonly Logger Logger = Logger.GetLogger<ItemUser>();
-
-        // Inventory icon size in screen pixels at each interface size, before the game's DPI scaling.
-        private static readonly int[] IconSizes = { 45, 50, 56, 62 }; // Small, Normal, Large, Larger
 
         private const int MaxScreenshots = 10;
 
@@ -109,12 +57,6 @@ namespace Bytex.QuickItem
         private const double EmblemTolerance = 0.2;
         // The emblem's drawn size may be this share off the size worked out from the interface size.
         private const double EmblemSizeSpread = 0.15;
-        // A pixel has changed if its colour moved this much (the three channels' differences added up), more than the
-        // game world showing faintly through the inventory's background does.
-        private const int PixelChange = 40;
-        // The inventory moved if this share of the pixels around the spot changed. Scrolling changes most of them;
-        // an animated slot (the glow on new items) only a few.
-        private const double MovedShare = 0.04;
 
         // A fully drawn emblem scores 0.00; while the window fades in it scores about 1 at the same place.
         private const double EmblemDrawn = 0.03;
@@ -193,7 +135,7 @@ namespace Bytex.QuickItem
                 }
                 if (item.Action != null) throw new AbortException("This Quick Item version can't do that.");
 
-                var (icon, iconSource) = await _icons.GetAsync(item, _unloading);
+                var (icon, iconSource) = await _icons.GetAsync(item.AssetId, item.Icon, _unloading);
                 Step($"icon from {iconSource}");
                 if (fromHotkey) await ReleaseModifiersAsync();
 
@@ -388,7 +330,7 @@ namespace Bytex.QuickItem
         /// <summary>Searches a screenshot for the item, filling in <see cref="Snapshot.Found"/>.</summary>
         private Snapshot Search(Snapshot shot, BarItem item, BgraImage icon)
         {
-            int size = ExpectedIconSize(GameService.GameIntegration.Gw2Instance.Gw2WindowHandle);
+            int size = InventorySpot.ExpectedIconSize();
             double tolerance = _options.Tolerance();
             var watch = Stopwatch.StartNew();
             // Anything this close is the item (real matches score 0.00–0.02, other icons 0.1 or more), so the other
@@ -476,7 +418,7 @@ namespace Bytex.QuickItem
                 return known;
             if (!search) return null;
 
-            int expected = InventorySpot.EmblemSizeFor(ExpectedIconSize(GameService.GameIntegration.Gw2Instance.Gw2WindowHandle));
+            int expected = InventorySpot.EmblemSizeFor(InventorySpot.ExpectedIconSize());
             var watch = Stopwatch.StartNew();
             var match = IconFinder.Find(shot.Screen, emblem, expected, slotMask: false, sizeSpread: EmblemSizeSpread, goodEnough: EmblemDrawn);
             Step($"looked for the inventory everywhere in {watch.ElapsedMilliseconds} ms: best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X},{match.Value.Y}, {match.Value.Size} px")} (expected {expected} px)");
@@ -561,34 +503,8 @@ namespace Bytex.QuickItem
             await Task.Delay(settleNext ? PollMs : delay);
         }
 
-        /// <summary>
-        /// Whether the inventory around the spot looks different between two screenshots. Only the spot's own column,
-        /// three slots up and down, is compared: that's inside the inventory's grid wherever the spot is, while slots to
-        /// the side could be past the window's edge, where the game world moves.
-        /// </summary>
-        private bool Moved(Snapshot before, Snapshot after, InventorySpot spot)
-        {
-            var a = before.Screen;
-            var b = after.Screen;
-            if (a.Width != b.Width || a.Height != b.Height) return true;
-            int slot = spot.Slot;
-            int left = Math.Max(0, spot.X - slot * 2 / 5), right = Math.Min(a.Width, spot.X + slot * 2 / 5);
-            int top = Math.Max(0, spot.Y - slot * 3), bottom = Math.Min(a.Height, spot.Y + slot * 3);
-            int changed = 0, count = 0;
-            for (int y = top; y < bottom; y += 2)
-            {
-                // Not the slot the wheel is turned over: its hover highlight fades in and out with the cursor.
-                if (Math.Abs(y - spot.Y) < slot * 3 / 5) continue;
-                for (int x = left; x < right; x += 2)
-                {
-                    int i = (y * a.Width + x) * 4;
-                    int difference = Math.Abs(a.Pixels[i] - b.Pixels[i]) + Math.Abs(a.Pixels[i + 1] - b.Pixels[i + 1]) + Math.Abs(a.Pixels[i + 2] - b.Pixels[i + 2]);
-                    if (difference > PixelChange) changed++;
-                    count++;
-                }
-            }
-            return count == 0 || (double)changed / count >= MovedShare;
-        }
+        /// <summary>Whether the inventory around the spot looks different between two screenshots (<see cref="InventorySpot.ColumnMoved"/>).</summary>
+        private static bool Moved(Snapshot before, Snapshot after, InventorySpot spot) => spot.ColumnMoved(before.Screen, after.Screen);
 
         /// <summary>
         /// The game window's own picture, which has nothing of Blish HUD in it. If Windows gives back blank pictures
@@ -613,12 +529,6 @@ namespace Bytex.QuickItem
             _options.HideBars(true);
             _barsHidden = true;
             await Task.Delay(50); // Blish HUD draws a frame or two without the bars
-        }
-
-        private static int ExpectedIconSize(IntPtr window)
-        {
-            int index = Math.Max(0, Math.Min(IconSizes.Length - 1, (int)GameService.Gw2Mumble.UI.UISize));
-            return (int)Math.Round(IconSizes[index] * Gw2Window.GameDpiScale());
         }
 
         /// <summary>

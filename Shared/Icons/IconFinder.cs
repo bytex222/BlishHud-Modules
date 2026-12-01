@@ -5,10 +5,10 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
-namespace Bytex.QuickItem
+namespace Bytex.ModuleShared
 {
     /// <summary>An image as 32-bit BGRA pixels, rows packed (stride = width * 4).</summary>
-    public sealed class BgraImage
+    internal sealed class BgraImage
     {
         public int Width { get; }
         public int Height { get; }
@@ -23,7 +23,7 @@ namespace Bytex.QuickItem
     }
 
     /// <summary>Where an icon was found: the centre of the slot, in the image's pixels, and how far off the match is (0 is exact).</summary>
-    public readonly struct IconMatch
+    internal readonly struct IconMatch
     {
         public readonly int X, Y, Size;
         public readonly double Score;
@@ -44,7 +44,7 @@ namespace Bytex.QuickItem
     /// It's searched coarsely in a shrunken copy of the screenshot first, then the best few spots are checked at full
     /// size: the position at the expected icon size, then a few sizes around it close to that position.
     /// </summary>
-    public static class IconFinder
+    internal static class IconFinder
     {
         // Icon size in the coarse search, in pixels: small enough to be fast, big enough to tell icons apart.
         private const int CoarseIconSize = 14;

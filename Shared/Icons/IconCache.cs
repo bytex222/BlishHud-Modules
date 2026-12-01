@@ -1,19 +1,20 @@
 using System;
 using System.Collections.Concurrent;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Blish_HUD;
-using Bytex.ModuleShared;
-
-namespace Bytex.QuickItem
+namespace Bytex.ModuleShared
 {
     /// <summary>
-    /// Item icons as pixels, for finding them on screen. First from the PNG Blish HUD's asset cache saved for the bars'
-    /// icons (they draw the same asset, so it's usually there); else from the module's icons folder, downloaded once from
-    /// the render service.
+    /// Item icons as pixels, for finding them on screen. First from the PNG Blish HUD's asset cache saved when the module
+    /// drew the same asset (so it's usually there); else from the module's icons folder, downloaded once from the render
+    /// service.
     /// </summary>
     internal sealed class IconCache : IDisposable
     {
@@ -29,10 +30,14 @@ namespace Bytex.QuickItem
             Directory.CreateDirectory(_directory);
         }
 
-        /// <returns>The icon, and where it came from (for the use's log).</returns>
-        public async Task<(BgraImage image, string source)> GetAsync(BarItem item, CancellationToken ct)
+        /// <param name="assetId">The icon's asset id (the number in its render service file name).</param>
+        /// <param name="url">The icon's render service URL, from the API.</param>
+        /// <summary>The icon, if it has been read already this session; null if not.</summary>
+        public BgraImage Cached(int assetId) => _decoded.TryGetValue(assetId, out var image) ? image : null;
+
+        /// <returns>The icon, and where it came from (for the log).</returns>
+        public async Task<(BgraImage image, string source)> GetAsync(int assetId, string url, CancellationToken ct)
         {
-            int assetId = item.AssetId;
             if (assetId == 0) throw new AbortException("This item has no icon to look for. Choose it again.");
             if (_decoded.TryGetValue(assetId, out var cached)) return (cached, "memory");
 
@@ -57,7 +62,7 @@ namespace Bytex.QuickItem
                 source = "the render service";
                 try
                 {
-                    using (var response = await _http.GetAsync(item.Icon, ct))
+                    using (var response = await _http.GetAsync(url, ct))
                     {
                         response.EnsureSuccessStatusCode();
                         file = await response.Content.ReadAsByteArrayAsync();
@@ -65,7 +70,7 @@ namespace Bytex.QuickItem
                 }
                 catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException || ex is WebException)
                 {
-                    Logger.Warn(ex, $"Couldn't download the icon {item.Icon}.");
+                    Logger.Warn(ex, $"Couldn't download the icon {url}.");
                     Blocked.Check(ex);
                     throw new AbortException("Couldn't download the item's icon. Try again.");
                 }
@@ -82,7 +87,7 @@ namespace Bytex.QuickItem
             BgraImage image;
             try
             {
-                image = ScreenGrab.Decode(file);
+                image = Decode(file);
             }
             catch (ArgumentException ex)
             {
@@ -114,7 +119,7 @@ namespace Bytex.QuickItem
                 }
                 // A file still being written is cut short; a whole PNG ends with its IEND chunk.
                 if (!EndsWithIend(file)) return null;
-                return ScreenGrab.Decode(file);
+                return Decode(file);
             }
             catch (Exception ex)
             {
@@ -128,6 +133,34 @@ namespace Bytex.QuickItem
             // The IEND chunk's type, then its 4-byte CRC, are a PNG's last 8 bytes.
             int at = file.Length - 8;
             return at >= 0 && file[at] == (byte)'I' && file[at + 1] == (byte)'E' && file[at + 2] == (byte)'N' && file[at + 3] == (byte)'D';
+        }
+
+        /// <summary>Decodes an image file (the item icons are PNGs) to BGRA pixels.</summary>
+        public static BgraImage Decode(byte[] file)
+        {
+            using (var stream = new MemoryStream(file))
+            using (var decoded = new Bitmap(stream))
+            using (var bitmap = new Bitmap(decoded.Width, decoded.Height, PixelFormat.Format32bppArgb))
+            {
+                using (var graphics = Graphics.FromImage(bitmap))
+                {
+                    graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                    graphics.DrawImage(decoded, 0, 0, decoded.Width, decoded.Height);
+                }
+                var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    int rowBytes = bitmap.Width * 4;
+                    var pixels = new byte[rowBytes * bitmap.Height];
+                    for (int y = 0; y < bitmap.Height; y++)
+                        Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * rowBytes, rowBytes);
+                    return new BgraImage(bitmap.Width, bitmap.Height, pixels);
+                }
+                finally
+                {
+                    bitmap.UnlockBits(data);
+                }
+            }
         }
 
         public void Dispose() => _http.Dispose();

@@ -230,7 +230,7 @@ namespace Bytex.QuickItem
             using (var copy = new MemoryStream())
             {
                 stream.CopyTo(copy);
-                return ScreenGrab.Decode(copy.ToArray());
+                return IconCache.Decode(copy.ToArray());
             }
         }
 

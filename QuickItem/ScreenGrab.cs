@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.IO;
 using System.Runtime.InteropServices;
 using Bytex.ModuleShared;
 
@@ -10,7 +9,7 @@ namespace Bytex.QuickItem
     /// <summary>
     /// Screenshots of the game's client area, through the shared <see cref="WindowCapture"/>: preferably the game
     /// window's own picture, without anything drawn over it, or else a copy of the screen there, which includes Blish
-    /// HUD's overlay. Also decodes and saves images.
+    /// HUD's overlay. Also saves them, for Save Search Screenshots.
     /// </summary>
     internal static class ScreenGrab
     {
@@ -39,34 +38,6 @@ namespace Bytex.QuickItem
         {
             var pixels = WindowCapture.FromScreen(area) ?? throw new AbortException("Couldn't take a picture of the screen.");
             return new BgraImage(area.Width, area.Height, pixels);
-        }
-
-        /// <summary>Decodes an image file (the item icons are PNGs).</summary>
-        public static BgraImage Decode(byte[] file)
-        {
-            using (var stream = new MemoryStream(file))
-            using (var decoded = new Bitmap(stream))
-            using (var bitmap = new Bitmap(decoded.Width, decoded.Height, PixelFormat.Format32bppArgb))
-            {
-                using (var graphics = Graphics.FromImage(bitmap))
-                {
-                    graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                    graphics.DrawImage(decoded, 0, 0, decoded.Width, decoded.Height);
-                }
-                var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                try
-                {
-                    int rowBytes = bitmap.Width * 4;
-                    var pixels = new byte[rowBytes * bitmap.Height];
-                    for (int y = 0; y < bitmap.Height; y++)
-                        Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * rowBytes, rowBytes);
-                    return new BgraImage(bitmap.Width, bitmap.Height, pixels);
-                }
-                finally
-                {
-                    bitmap.UnlockBits(data);
-                }
-            }
         }
 
         /// <summary>Saves a screenshot as PNG with a box around where the icon was best matched, for Save Search Screenshots.</summary>
