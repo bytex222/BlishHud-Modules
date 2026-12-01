@@ -1,1 +1,1 @@
-Press a hotkey or click its icon to whisper a waypoint's chat link to yourself, ready to click or share. Can use a waypoint you copied and click the link for you.
+Press a hotkey or right-click the corner icon to whisper a waypoint's chat link to yourself: the one saved in the settings, or one you've just copied. Can even click the link for you.

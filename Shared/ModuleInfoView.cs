@@ -14,37 +14,31 @@ namespace Bytex.ModuleShared
 {
     /// <summary>
     /// The settings window's Information and Help tab: the module's player-facing page (profile/profile.md: what it
-    /// does, how to use it, features, troubleshooting, credits), less its title, its Settings section (the window shows
-    /// those) and lines with links. Without profile.md it shows profile/summary.txt.
-    /// The profile files are embedded in the DLL by the csproj (LogicalName profile.md, summary.txt and so on).
+    /// does, how to use it, credits), less its title and lines with links. Without profile.md it shows
+    /// profile/summary.txt. The profile files are embedded in the DLL by the csproj (LogicalName profile.md,
+    /// summary.txt, changelog.md).
     /// </summary>
     internal sealed class ModuleInfoView : View
     {
         protected override void Build(Container buildPanel)
         {
-            var page = new MarkdownPage(buildPanel);
             string profile = MarkdownPage.ReadResource("profile.md");
-            if (!string.IsNullOrWhiteSpace(profile))
-                page.Add(profile, skipSections: new[] { "Settings" });
-            else
-                page.Add(MarkdownPage.ReadResource("summary.txt") ?? "");
+            if (string.IsNullOrWhiteSpace(profile)) profile = MarkdownPage.ReadResource("summary.txt") ?? "";
+            new MarkdownPage(buildPanel).Add(profile);
         }
     }
 
     /// <summary>
-    /// The settings window's Updates tab, as Event Table's: what's new in each version, newest first. The current
-    /// version's notes are profile/release-notes.md (what's pasted into SSRD); earlier versions' are profile/changelog.md
-    /// (optional), each under its "## version" heading. Bumping the version moves the old release notes to the top
-    /// of changelog.md.
+    /// The settings window's Updates tab, as Event Table's: what's new in each version, newest first, from
+    /// profile/changelog.md, each under its "## version" heading. The top section is the current version's release
+    /// notes (what's pasted into SSRD).
     /// </summary>
     internal sealed class ModuleUpdatesView : View
     {
         protected override void Build(Container buildPanel)
         {
-            var page = new MarkdownPage(buildPanel);
-            string notes = MarkdownPage.ReadResource("release-notes.md") ?? "";
-            string earlier = MarkdownPage.ReadResource("changelog.md") ?? "";
-            page.Add(notes + "\n\n" + earlier, heading: version => $"Version {version}", underlineHeadings: true);
+            string changelog = MarkdownPage.ReadResource("changelog.md") ?? "";
+            new MarkdownPage(buildPanel).Add(changelog, heading: version => $"Version {version}", underlineHeadings: true);
         }
     }
 

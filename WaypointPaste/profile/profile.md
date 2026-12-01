@@ -1,43 +1,18 @@
 # Waypoint Paste
 
-Press a hotkey, or click the waypoint icon at the top left, to whisper a waypoint's chat link to your own character. The link shows up in chat, ready to click to travel or to share with your squad.
+Save your favourite waypoint's chat code once and whisper it to yourself with one key whenever you need it. If you've copied a waypoint, point of interest or vista code, that one is whispered instead.
+
+It can also click the link in chat for you and put your cursor back; a crosshair shows where it clicks while you set it up. Turn on Switch to /s After Whisper so your next message isn't whispered to yourself. If you alt-tab, close chat or hit a loading screen partway through, it stops and tells you why.
 
 ## How to Use
 
-1. Shift-click a waypoint on the world map to put its chat code in chat, and copy it (or keep the default, `[&BCAJAAA=]`).
-2. Left-click the Waypoint Paste icon to open the settings, and paste the code into **Waypoint Chat Code**.
-3. Set **Paste Waypoint Hotkey**, or right-click the icon. Close chat first.
+1. Left-click the Waypoint Paste icon to open the settings, and paste a waypoint's chat code into **Waypoint Chat Code**, or keep the default.
+2. Set **Paste Waypoint Hotkey**, or right-click the icon. Close chat first.
 
 To have the link clicked for you, turn on **Auto-Click Chat Link**, send a whisper once, hover over its link in chat and press **Set Click Position Hotkey**. Set it again if you move or resize chat.
-
-## Features
-
-Save your favourite waypoint's chat code once and whisper it with one key whenever you need it. If you've copied a waypoint, point of interest or vista code, that one is whispered instead.
-
-It can also click the link in chat for you and put your cursor back, with a crosshair showing where it will click, and switch chat back to /s afterwards so your next message isn't whispered to yourself. If you alt-tab, close chat or hit a loading screen partway through, it stops and tells you why.
-
-## Settings
-
-Left-click the Waypoint Paste icon to open the settings, or press **Settings** on the module's page in Blish HUD. The settings are in tabs, ending with **Information and Help** and **Updates**, which shows what's new in each version. Each slider has a box to type its value in and a **Default** button.
-
-| Tab | Setting | Default | What it does |
-| --- | --- | --- | --- |
-| General | Paste Waypoint Hotkey | Unset | Whispers the waypoint. Works in game with chat closed. |
-| General | Waypoint Chat Code | `[&BCAJAAA=]` | The waypoint to whisper. |
-| General | Use Copied Waypoint First | On | Whisper a waypoint, point of interest or vista code you've copied instead. |
-| General | Overwrite Unsent Chat Text | Off | Delete text you typed but didn't send. Off: stop and leave it. |
-| General | Switch to /s After Whisper | Off | Switch chat back to /s afterwards. |
-| General | Key Press Delay (ms) | 60 | Raise it if the whisper is sometimes typed wrong. |
-| General | Register Corner Icon | On | Shows the Waypoint Paste icon at the top left. |
-| General | Corner Icon Left / Right Click Action | Open Settings / Paste and Click Waypoint | Open Settings, Paste Waypoint, Paste and Click Waypoint (clicks only with Auto-Click Chat Link on) or Nothing. |
-| Auto-Click | Auto-Click Chat Link | Off | Click the link in chat after the whisper is sent. |
-| Auto-Click | Wait Before Clicking Link (ms) | 500 | Raise it if the click happens before the whisper shows up. |
-| Auto-Click | Set Click Position Hotkey | Unset | Saves the spot under the cursor as the link's position. |
-| Auto-Click | Click Position X / Y | 0, 0 (not set) | Where the link is clicked; type to fine-tune. |
-| Auto-Click | Show Click Position | Off | Always mark the click position with a crosshair. |
 
 ## Credits
 
 Inspired by the Waypoint Paste feature of KenediaDev's TyrianQoL.
 
-Found a bug or have an idea? [Open an issue on GitHub](https://github.com/mfdavies7/BlishHud-Modules/issues).
+Found a bug or have an idea? [Open an issue on GitHub](https://github.com/bytex222/BlishHud-Modules/issues).
