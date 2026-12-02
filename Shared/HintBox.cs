@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Blish_HUD;
 using Blish_HUD.Content;
 using Blish_HUD.Controls;
@@ -107,13 +109,63 @@ namespace Bytex.ModuleShared
         }
 
         /// <summary>Puts the box beside the cursor, flipped to its other side near the screen's right or bottom edge.</summary>
-        public void PlaceNearCursor()
+        public void PlaceNearCursor() => Location = NearCursor(Size);
+
+        /// <summary>
+        /// Where a box of this size goes beside the cursor, as every module's hints and tooltips are placed: below and
+        /// right of it, flipped to its other side near the screen's right or bottom edge.
+        /// </summary>
+        public static Point NearCursor(Point size)
         {
             var mouse = GameService.Input.Mouse.Position;
             var screen = GameService.Graphics.SpriteScreen;
-            int x = mouse.X + CursorOffset + Width > screen.Width ? mouse.X - CursorOffset - Width : mouse.X + CursorOffset;
-            int y = mouse.Y + CursorOffset + Height > screen.Height ? mouse.Y - CursorOffset - Height : mouse.Y + CursorOffset;
-            Location = new Point(x, y);
+            int x = mouse.X + CursorOffset + size.X > screen.Width ? mouse.X - CursorOffset - size.X : mouse.X + CursorOffset;
+            int y = mouse.Y + CursorOffset + size.Y > screen.Height ? mouse.Y - CursorOffset - size.Y : mouse.Y + CursorOffset;
+            return new Point(Math.Max(0, x), Math.Max(0, y));
+        }
+
+        // Space between a hint and a box placed after it.
+        private const int HintGap = 4;
+
+        /// <summary>
+        /// As <see cref="NearCursor"/>, but giving way to every module's hints: while any is shown, the box goes right
+        /// below them (or above them if it doesn't fit below), so a hint is never covered. For tooltips and boxes that
+        /// aren't hints themselves.
+        /// </summary>
+        public static Point NearCursorAfterHints(Point size)
+        {
+            var at = NearCursor(size);
+            var hints = ShownHints();
+            if (hints.IsEmpty) return at;
+            int screenHeight = GameService.Graphics.SpriteScreen.Height;
+            int y = hints.Bottom + HintGap + size.Y <= screenHeight ? hints.Bottom + HintGap : hints.Top - HintGap - size.Y;
+            // Lined up with the hints when they're on the same side of the cursor.
+            int x = hints.X > GameService.Input.Mouse.Position.X == at.X > GameService.Input.Mouse.Position.X ? hints.X : at.X;
+            x = Math.Min(x, GameService.Graphics.SpriteScreen.Width - size.X);
+            return new Point(Math.Max(0, x), Math.Max(0, y));
+        }
+
+        // Every module compiles its own copy of this class, so another module's hint is known by its class's name.
+        private const string HintTypeName = "Bytex.ModuleShared.HintBox";
+        private static readonly Dictionary<Type, bool> HintTypes = new Dictionary<Type, bool>();
+
+        /// <summary>Where every module's shown hints are, together, in UI units; empty if none is shown.</summary>
+        public static Rectangle ShownHints()
+        {
+            var area = Rectangle.Empty;
+            foreach (var control in GameService.Graphics.SpriteScreen.Children.ToArray())
+            {
+                if (!control.Visible || control.Opacity <= 0 || !IsHint(control.GetType())) continue;
+                area = area.IsEmpty ? control.AbsoluteBounds : Rectangle.Union(area, control.AbsoluteBounds);
+            }
+            return area;
+        }
+
+        private static bool IsHint(Type type)
+        {
+            if (HintTypes.TryGetValue(type, out bool hint)) return hint;
+            for (var t = type; t != null && !hint; t = t.BaseType) hint = t.FullName == HintTypeName;
+            return HintTypes[type] = hint;
         }
 
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
