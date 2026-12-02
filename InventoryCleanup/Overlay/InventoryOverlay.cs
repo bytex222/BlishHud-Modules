@@ -6,6 +6,7 @@ using Blish_HUD;
 using Blish_HUD.Controls;
 using Bytex.InventoryCleanup.Advice;
 using Bytex.InventoryCleanup.UI;
+using Bytex.ModuleShared;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using MonoGame.Extended.BitmapFonts;
@@ -18,7 +19,7 @@ namespace Bytex.InventoryCleanup.Overlay
         public List<Mark> Marks = new List<Mark>();
         /// <summary>The inventory is scrolling or being moved: the markers would be in the wrong place, so none are drawn.</summary>
         public bool Moving;
-        /// <summary>The game's Deposit All Materials button, in screen pixels, if it was found: the Refresh button goes left of it.</summary>
+        /// <summary>The game's Deposit All Materials button, in screen pixels, if it was found: the Display toggle and Refresh buttons go left of it.</summary>
         public System.Drawing.Rectangle? Deposit;
     }
 
@@ -30,10 +31,14 @@ namespace Bytex.InventoryCleanup.Overlay
     internal sealed class InventoryOverlay : Control
     {
         private const int LineWidth = 380;
+        // The gap between the buttons, as a share of the Deposit All Materials button's size (each button is as big as it).
+        private const float Gap = 0.25f;
 
         private readonly Func<MarkerStyle> _style;
         private readonly Func<bool> _showLine;
         private readonly Func<bool> _hideKeep;
+        private readonly Func<bool> _displayOn;
+        private readonly Func<bool> _showToggle;
 
         /// <summary>Set by the watcher; read each frame.</summary>
         public volatile OverlayState State;
@@ -52,14 +57,21 @@ namespace Bytex.InventoryCleanup.Overlay
             }
         }
 
-        /// <summary>The Refresh button shown beside the game's Deposit All Materials button; placed each frame from <see cref="State"/>.</summary>
-        public RefreshButton Button;
+        /// <summary>
+        /// The buttons beside the game's Deposit All Materials button, placed each frame from <see cref="State"/>: the
+        /// Display toggle right by it, whenever it's found and the toggle is wanted; Refresh left of that (or in its
+        /// place), while the display is on. All three the same size.
+        /// </summary>
+        public DisplayToggleButton Toggle;
+        public RefreshButton Refresh;
 
-        public InventoryOverlay(Func<MarkerStyle> style, Func<bool> showLine, Func<bool> hideKeep)
+        public InventoryOverlay(Func<MarkerStyle> style, Func<bool> showLine, Func<bool> hideKeep, Func<bool> displayOn, Func<bool> showToggle)
         {
             _style = style;
             _showLine = showLine;
             _hideKeep = hideKeep;
+            _displayOn = displayOn;
+            _showToggle = showToggle;
             ZIndex = -10; // under Blish HUD's own windows
             SpriteBatchParameters = new SpriteBatchParameters(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
                 null, null, null, Matrix.Identity);
@@ -77,13 +89,30 @@ namespace Bytex.InventoryCleanup.Overlay
             System.Threading.Interlocked.Exchange(ref _cursor, ((long)mouse.X << 32) | (uint)mouse.Y);
 
             var state = State;
-            Button?.Place(state == null || state.Moving || HiddenForCapture ? null : state.Deposit);
+            // Not while the screen is copied: they'd be in the picture the deposit button is looked for in.
+            if (state?.Deposit is System.Drawing.Rectangle d && d.Width > 0 && !HiddenForCapture)
+            {
+                int gap = (int)Math.Round(d.Width * Gap);
+                var next = new System.Drawing.Rectangle(d.X - gap - d.Width, d.Y, d.Width, d.Height);
+                if (_showToggle())
+                {
+                    Toggle?.Place(next);
+                    next.X -= gap + d.Width;
+                }
+                else Toggle?.Place(null);
+                Refresh?.Place(_displayOn() ? next : (System.Drawing.Rectangle?)null);
+            }
+            else
+            {
+                Toggle?.Place(null);
+                Refresh?.Place(null);
+            }
         }
 
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
         {
             var state = State;
-            if (state == null || state.Moving || HiddenForCapture || state.Marks.Count == 0) return;
+            if (state == null || state.Moving || HiddenForCapture || state.Marks.Count == 0 || !_displayOn()) return;
             var pixel = ContentService.Textures.Pixel;
             var style = _style();
             bool hideKeep = _hideKeep();
@@ -107,13 +136,14 @@ namespace Bytex.InventoryCleanup.Overlay
                 if (mark.Unsure) DrawText(spriteBatch, "?", GameService.Content.DefaultFont14, new Vector2(rect.X + 3, rect.Bottom - 18), Color.White);
             }
 
-            if (hovered != null && _showLine()) DrawAdviceLine(spriteBatch, pixel, hovered, mouse.X, mouse.Y);
+            if (hovered != null && _showLine()) DrawAdviceLine(spriteBatch, pixel, hovered);
         }
 
         /// <summary>
-        /// The advice by the cursor, left of and above it, so the game's own tooltip (right of and below it) stays clear.
+        /// The advice by the cursor where Wiki Search's hint goes (below and right of it), below any module's hint
+        /// while one is shown.
         /// </summary>
-        private void DrawAdviceLine(SpriteBatch spriteBatch, Texture2D pixel, Mark mark, int mouseX, int mouseY)
+        private void DrawAdviceLine(SpriteBatch spriteBatch, Texture2D pixel, Mark mark)
         {
             var verdict = mark.Verdict;
             var title = GameService.Content.DefaultFont16;
@@ -139,8 +169,10 @@ namespace Bytex.InventoryCleanup.Overlay
             int LineHeight((string text, BitmapFont font, Color color, int? coins) l) => l.coins != null ? Math.Max(l.font.LineHeight, 18) : l.font.LineHeight;
             int width = (int)Math.Min(LineWidth, lines.Max(l => l.font.MeasureString(l.text).Width + (l.coins is int c ? Coins.Measure(l.font, c) + 12 : 0)) + 16);
             int height = lines.Sum(LineHeight) + 10;
-            int x = Math.Max(4, mouseX - width - 18);
-            int y = Math.Max(4, mouseY - height - 10);
+            // Placed in UI units, as the hints are; drawn in screen pixels.
+            float scale = GameService.Graphics.UIScaleMultiplier;
+            var at = HintBox.NearCursorAfterHints(new Point((int)Math.Ceiling(width / scale), (int)Math.Ceiling(height / scale)));
+            int x = (int)Math.Round(at.X * scale), y = (int)Math.Round(at.Y * scale);
             var box = new Rectangle(x, y, width, height);
             spriteBatch.Draw(pixel, box, Color.Black * 0.85f);
             Frame(spriteBatch, pixel, box, lines[0].color * 0.8f, 1);

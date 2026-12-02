@@ -136,13 +136,33 @@ namespace Bytex.InventoryCleanup.Overlay
             return result;
         }
 
+        /// <summary>
+        /// Whether there's a slot frame below the grid's last row in its first column, a row down or past a bag's
+        /// heading, found as <see cref="Read(Picture, int, int, SlotGridOnScreen)"/> finds rows: the window made taller
+        /// shows more rows without changing any of the grid's own pixels.
+        /// </summary>
+        public static bool MoreBelow(Picture picture, SlotGridOnScreen grid)
+        {
+            if (grid.Rows.Count == 0 || grid.ColumnLefts.Count == 0) return false;
+            var grey = picture.Grey;
+            int height = picture.Image.Height;
+            int step = (int)Math.Round(grid.Pitch);
+            int left = grid.ColumnLefts[0], y = grid.Rows[grid.Rows.Count - 1].Top + step;
+            if (y + grid.Frame >= height - 1) return false;
+            if (grey.BestNear(left, y, grid.Frame, CheckSlack).spot != null) return true;
+            return FindBelow(grey, left, y, grid.Frame, step, height) != null;
+        }
+
         /// <inheritdoc cref="Read(BgraImage, int, int, int, SlotGridOnScreen, int, int)"/>
         public static SlotGridOnScreen Read(Picture picture, int firstX, int firstY, SlotGridOnScreen previous = null)
         {
             var image = picture.Image;
             int expected = picture.IconSize + FrameInset * 2;
             var grey = picture.Grey;
-            int searchTop = firstY - (expected + SizeSlack) / 2 - 4;
+            // The first whole row can be up to a frame above the first slot's place: scrolled so a row is cut off at the
+            // top of the grid, the next one starts anywhere from the grid's top edge down (at Normal interface size the
+            // emblem puts the first slot's place about half a row below that edge).
+            int searchTop = firstY - (expected + SizeSlack) / 2 - 4 - (expected + SizeSlack);
 
             int left0 = 0, top0 = 0, frame = 0;
             bool seeded = false;
@@ -159,14 +179,15 @@ namespace Bytex.InventoryCleanup.Overlay
 
             if (!seeded)
             {
-                // The first slot: the square of about the frame's size with the clearest sides, at the first slot's place
-                // or a little below it (the top row may be cut off by scrolling, leaving the next row's frame lower down).
+                // The first slot: the square of about the frame's size with the clearest sides, from a frame above the
+                // first slot's place to a frame below it (the top row may be cut off by scrolling, leaving the next row's
+                // frame higher or lower down).
                 // Only whole frames: a square from inside the first row down to the bag heading's edge below it can
                 // outscore the row's own frames (28.4 to 28.2 at 1080p Larger), and the rows, which need whole frames,
                 // then started at the next bag.
                 float best = 0;
                 for (int size = expected - SizeSlack; size <= expected + SizeSlack; size++)
-                    for (int top = firstY - size / 2 - 4; top <= firstY + size; top++)
+                    for (int top = firstY - size / 2 - 4 - size; top <= firstY + size; top++)
                         for (int left = firstX - size / 2 - 4; left <= firstX - size / 2 + 4; left++)
                         {
                             float score = grey.FrameScore(left, top, size);

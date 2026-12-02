@@ -34,6 +34,12 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <summary>The grid as last settled, with which slots were seen; null until a grid has been read.</summary>
         public SlotGridOnScreen Grid { get; private set; }
 
+        /// <summary>
+        /// A read of another shape is waiting for more looks to agree: the next looks must read the grid, even if its
+        /// pixels haven't changed, or it never would be taken.
+        /// </summary>
+        public bool Pending => _pending != null;
+
         /// <summary>What the last <see cref="Settle"/> made of the look, for the log and the saved screenshots.</summary>
         public string LastDecision { get; private set; } = "";
 
@@ -59,9 +65,13 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <param name="steady">The cursor is away from the grid, so it can't be scrolled, dragged or resized: a slot not
         /// seen this look keeps what the last look saw (the camera turning behind the window, light to dark most of all,
         /// can hide a frame), and another shape is taken only after <see cref="ShapeLooks"/> looks.</param>
+        /// <param name="cursor">The cursor, in the picture's pixels; null if unknown. A read that is the grid cut short at
+        /// its edges (the window made smaller) is taken with the cursor off its slots, as no item tooltip is up then,
+        /// though it's still near the grid (on the window's corner, having resized it).</param>
         /// <returns>The grid, or null if none of it can be seen; <c>moving</c> when its slots aren't where they were, so
         /// the last markers would be in the wrong places.</returns>
-        public (SlotGridOnScreen grid, bool moving) Settle(SlotReader.Picture picture, SlotGridOnScreen read, bool steady)
+        public (SlotGridOnScreen grid, bool moving) Settle(SlotReader.Picture picture, SlotGridOnScreen read, bool steady,
+            System.Drawing.Point? cursor = null)
         {
             var last = Grid;
             if (last == null)
@@ -91,11 +101,13 @@ namespace Bytex.InventoryCleanup.Overlay
             // Covered, grown or both, all at the grid's places. Another shape is taken only from a read that saw every
             // slot this look's check did, so it isn't missing any for being covered: more slots at once while the cursor
             // is on the grid (it's being resized, or a covered part came back); fewer only once the cursor's away (no
-            // tooltip then) and only after a few looks agree.
+            // tooltip then), or once it's off the slots of a read that's the grid cut short at its edges (resized
+            // smaller, the cursor left on the window's corner), and only after a few looks agree.
             if (read != null && Covers(check, readCells))
             {
+                bool shrunk = fit == Fit.Covered && cursor is System.Drawing.Point c && !Over(read, c) && CutShort(last, read);
                 bool take = fit == Fit.Grown && !steady
-                            || (fit != Fit.Covered || steady) && Agreed(read) >= ShapeLooks;
+                            || (fit != Fit.Covered || steady || shrunk) && Agreed(read) >= ShapeLooks;
                 if (take) return Take(read, moving: false, $"{fit.ToString().ToLowerInvariant()}, taken, {counts}");
             }
             if (seen == 0)
@@ -155,6 +167,39 @@ namespace Bytex.InventoryCleanup.Overlay
             grid.Columns + ":" + string.Join(",", grid.Rows.Select(r => (r.GapAbove ? "+" : "") + r.Count));
 
         private static int Cells(SlotGridOnScreen grid) => grid.Rows.Sum(r => r.Count);
+
+        /// <summary>Whether the point is on the grid's slots (within the box round them all).</summary>
+        private static bool Over(SlotGridOnScreen grid, System.Drawing.Point point)
+        {
+            if (grid.Rows.Count == 0 || grid.ColumnLefts.Count == 0) return false;
+            int columns = Math.Min(grid.Columns, grid.ColumnLefts.Count);
+            if (columns == 0) return false;
+            int left = grid.ColumnLefts[0], right = grid.ColumnLefts[columns - 1] + grid.Frame;
+            int top = grid.Rows[0].Top, bottom = grid.Rows[grid.Rows.Count - 1].Top + grid.Frame;
+            return point.X >= left && point.X <= right && point.Y >= top && point.Y <= bottom;
+        }
+
+        /// <summary>
+        /// Whether the read is the grid cut short at its right or bottom edge, as the window made smaller gives: its rows
+        /// are the grid's first rows, each wholly seen and holding the grid row's slots up to the read's column count,
+        /// with fewer columns or rows than the grid. Something over the slots (a tooltip, a menu) leaves unseen slots
+        /// or cuts only some rows, not this.
+        /// </summary>
+        private static bool CutShort(SlotGridOnScreen grid, SlotGridOnScreen read)
+        {
+            int columns = read.Columns;
+            if (read.Rows.Count == 0 || read.Rows.Count > grid.Rows.Count) return false;
+            if (columns >= grid.Columns && read.Rows.Count == grid.Rows.Count) return false;
+            for (int r = 0; r < read.Rows.Count; r++)
+            {
+                var row = read.Rows[r];
+                if (Math.Abs(row.Top - grid.Rows[r].Top) > Near || row.GapAbove != grid.Rows[r].GapAbove) return false;
+                if (row.Count != Math.Min(grid.Rows[r].Count, columns)) return false;
+                for (int c = 0; c < row.Count; c++)
+                    if (!row.Seen[c]) return false;
+            }
+            return true;
+        }
 
         /// <summary>Every slot the check saw is one the read saw too.</summary>
         private static bool Covers(SlotGridOnScreen check, HashSet<(int, int)> readCells)

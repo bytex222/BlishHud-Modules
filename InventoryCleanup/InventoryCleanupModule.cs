@@ -69,6 +69,8 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<int> _refreshMinutes;
         private SettingEntry<MarkerStyle> _windowMarkerStyle;
         private SettingEntry<bool> _display;
+        private SettingEntry<bool> _showToggle;
+        private SettingEntry<int> _closePause;
         private SettingEntry<KeyBinding> _displayKey;
         private SettingEntry<KeyBinding> _inventoryKey;
         private SettingEntry<bool> _notifyNotFound;
@@ -82,6 +84,7 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<int> _sellThreshold;
         private SettingEntry<int> _extractAbove;
         private SettingEntry<int> _salvageYield;
+        private SettingEntry<int> _salvageFrom;
         private SettingEntry<int> _refineAbove;
         private SettingEntry<int> _storageSize;
         private SettingEntry<bool> _useWiki;
@@ -95,18 +98,37 @@ namespace Bytex.InventoryCleanup
         private Texture2D _refreshArrows;
         private Texture2D _searchIcon;
         private Texture2D _savedSearchIcon;
+        // The game's Inventory menu icon (asset 157098), bundled: loaded from Blish HUD's asset cache it sometimes didn't show.
+        private Texture2D _inventoryIcon;
+        // The game's bag (asset 156670), bundled for the same reason: material storage's icon in the window.
+        private Texture2D _bagIcon;
+        // The window's Walkthrough, Shared Slots and Bank icons (assets 156909, 155048 and 1078535), bundled likewise.
+        private Texture2D _walkthroughIcon;
+        private Texture2D _sharedSlotsIcon;
+        private Texture2D _bankIcon;
         private SavedSearches _savedSearches;
         private ExternalLinks _links;
         private RegisteredCornerIcon _cornerIcon;
         private SettingsWindow _settingsWindow;
         private SettingsUsedWhen _displaySettings;
+        private SettingsUsedWhen _inventorySettings;
         private CleanupWindow _window;
         private InventoryOverlay _overlay;
         private InventoryWatcher _watcher;
         private RefreshButton _refreshButton;
+        private DisplayToggleButton _toggleButton;
         private IconCache _iconCache;
         private string _directory;
         private readonly Dictionary<int, AsyncTexture2D> _icons = new Dictionary<int, AsyncTexture2D>();
+        // Icons asked for and not loaded yet: their asset, render service URL and the texture handed out, filled in when it loads.
+        private readonly Queue<(int asset, string url, AsyncTexture2D shown)> _iconQueue = new Queue<(int, string, AsyncTexture2D)>();
+        // Blish HUD's own textures for the icons, kept: it holds them only weakly.
+        private readonly List<AsyncTexture2D> _iconSources = new List<AsyncTexture2D>();
+        // Icons the module made itself, when Blish HUD's asset cache couldn't give them; disposed in Unload. Locked: added off the update thread.
+        private readonly List<Texture2D> _ownIcons = new List<Texture2D>();
+        // How many icons start loading each frame. Blish HUD decodes each on a task of its own that holds the graphics
+        // device while it does: asking for material storage's 400-odd at once held up drawing for a moment.
+        private const int IconsPerFrame = 6;
 
         private CleanupLoader Loader;
         private Overrides Overrides;
@@ -158,13 +180,20 @@ namespace Bytex.InventoryCleanup
                 () => "How the Inventory Cleanup window marks each item's advice. Border and Mark: a frame and the advice's letter in the bottom left corner. Border: a frame round the slot in the advice's colour. Dot: a circle in the slot's top left corner. Tint: the whole slot shaded.");
             _display = settings.DefineSetting("DisplayInInventory", false,
                 () => "Display in Inventory",
-                () => "Colour the slots of the game's own inventory by what to do with each item, while it's open. Works with bags shown or hidden, and while scrolled. The inventory is looked for when you press Inventory Key.");
+                () => "Colour the slots of the game's own inventory by what to do with each item, while it's open. Works with bags shown or hidden, and while scrolled. The bag left of the inventory's Deposit All Materials button turns it on and off, unless Show On and Off Button in the Inventory is off.");
+            _showToggle = settings.DefineSetting("ShowDisplayToggle", true,
+                () => "Show On and Off Button in the Inventory",
+                () => "Show a bag left of the inventory's Deposit All Materials button, as big as it, that turns Display in Inventory on and off. Off: turn it on and off with Toggle Display in Inventory Hotkey or the corner icon.");
             _displayKey = settings.DefineSetting("DisplayKey", new KeyBinding(),
                 () => "Toggle Display in Inventory Hotkey",
                 () => "Turns Display in Inventory on, or off while it's showing. Pressed while it's on but not showing (the inventory opened at a merchant or the bank, say), looks for the inventory again.");
             _inventoryKey = settings.DefineSetting("InventoryKey", new KeyBinding(Keys.I),
                 () => "Inventory Key",
-                () => "Your game's Inventory key. Display in Inventory looks for the inventory for a moment after you press it, and not otherwise.");
+                () => "Your game's Inventory key. The inventory is looked for for a moment after you press it, and not otherwise, for Display in Inventory and its on and off button. With both off, it isn't looked for.");
+            _closePause = settings.DefineSlider("InventoryClosePauseMs", 500,
+                () => "Wait After Closing the Inventory (ms)",
+                () => "When Inventory Key is pressed while the inventory's markers or buttons are shown, wait this long before looking for the inventory again, so it isn't found while it fades out. If the key didn't close it (typed into chat, say), it's found again after the wait.",
+                0, 2000);
             _notifyNotFound = settings.DefineSetting("NotifyInventoryNotFound", false,
                 () => "Tell Me When the Inventory Isn't Found",
                 () => "After a look for the inventory finds nothing, say so. For checking Inventory Key.");
@@ -198,6 +227,10 @@ namespace Bytex.InventoryCleanup
                 () => "Extract Upgrades From (Silver)",
                 () => "Advise taking the runes, sigils and infusions out of gear first when together they sell for at least this much, after fees.",
                 1, 1000);
+            _salvageFrom = settings.DefineSlider("SalvageFromSilver", 0,
+                () => "Salvage From (Silver)",
+                () => "Advise salvaging gear only when the materials it gives are worth at least this much, by the salvage estimate. Cheaper gear is sold instead, or deleted if it can't be sold.",
+                0, 100);
             _salvageYield = settings.DefineSlider("SalvageYield", 2,
                 () => "Salvage Materials per Item",
                 () => "How many materials salvaging one piece of fine or masterwork gear gives, on average, for the salvage estimate. Rare and exotic gear is reckoned by its Glob of Ectoplasm.",
@@ -208,8 +241,8 @@ namespace Bytex.InventoryCleanup
                 10, 2500);
             _storageSize = settings.DefineSlider("MaterialStorageSize", 0,
                 () => "Material Storage Size",
-                () => "How many of each material your material storage holds. Auto: worked out from the most you have of any one material, as the API doesn't say.",
-                0, 3000);
+                () => "How many of each material your material storage holds, in steps of 250. Auto: worked out from the most you have of any one material, as the API doesn't say.",
+                0, 3000, step: 250);
             _useWiki = settings.DefineSetting("UseWiki", true,
                 () => "Use the Wiki's Data",
                 () => "Also ask the official wiki about your items: what salvaging gives, festivals, what can't be got again, Mystic Forge recipes that use them, and what's in containers. Off: advice from the GW2 API alone.");
@@ -231,13 +264,13 @@ namespace Bytex.InventoryCleanup
                     ("Open Inventory Cleanup", "Open the window with every character's bags, the bank and the material storage.", () => _window?.Open())),
                 new SettingsSection("Search", new SettingEntry[] { _searchKey, _searchGrouping, _searchDescriptions, _searchEquipped, _searchBags, _searchArmory, _searchTradingPost },
                     ("Open Search", "Open the window's Search, to find an item anywhere on your account.", () => _window?.OpenSearch())),
-                new SettingsSection("Display in Inventory", new SettingEntry[] { _display, _displayKey, _inventoryKey, _markerStyle, _showLine, _hideKeep, _notifyNotFound }),
+                new SettingsSection("Display in Inventory", new SettingEntry[] { _display, _showToggle, _displayKey, _inventoryKey, _closePause, _markerStyle, _showLine, _hideKeep, _notifyNotFound }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _settingsWindow.AddTab("Advice", SettingsWindow.Icons.List, () =>
             {
                 var view = new SettingsWithValuesView(
                     new SettingsSection("Prices", new SettingEntry[] { _priceBasis, _sellThreshold, _extractAbove }),
-                    new SettingsSection("Salvaging, Refining and Storage", new SettingEntry[] { _salvageYield, _refineAbove, _storageSize }),
+                    new SettingsSection("Salvaging, Refining and Storage", new SettingEntry[] { _salvageFrom, _salvageYield, _refineAbove, _storageSize }),
                     new SettingsSection("Data", new SettingEntry[] { _useWiki }));
                 view.NamedValues[_storageSize] = new Dictionary<int, string> { [0] = "Auto" };
                 return view;
@@ -267,6 +300,11 @@ namespace Bytex.InventoryCleanup
             _refreshArrows = ModuleParameters.ContentsManager.GetTexture(@"textures\RefreshArrows.png");
             _searchIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Search.png");
             _savedSearchIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\SearchSaved.png");
+            _inventoryIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Inventory.png");
+            _bagIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Bag.png");
+            _walkthroughIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Walkthrough.png");
+            _sharedSlotsIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\SharedSlots.png");
+            _bankIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Bank.png");
 
             Overrides = new Overrides(_directory);
             Loader = new CleanupLoader(ModuleParameters.Gw2ApiManager, _directory, ModuleParameters.Manifest.Version.ToString(), Overrides,
@@ -274,18 +312,24 @@ namespace Bytex.InventoryCleanup
             _iconCache = new IconCache(_directory);
             _savedSearches = new SavedSearches(_directory);
             _links = new ExternalLinks(_directory);
-            _window = new CleanupWindow(this, _icon, _searchIcon, _savedSearchIcon);
+            _window = new CleanupWindow(this, _icon, _searchIcon, _savedSearchIcon, _inventoryIcon, _bagIcon,
+                _walkthroughIcon, _sharedSlotsIcon, _bankIcon);
 
             _refreshButton = new RefreshButton(_refreshArrows, () => Loader?.Loading == true) { Parent = GameService.Graphics.SpriteScreen };
             _refreshButton.Click += RefreshButton_Click;
-            _overlay = new InventoryOverlay(() => _markerStyle.Value, () => _showLine.Value, () => _hideKeep.Value)
+            _toggleButton = new DisplayToggleButton(_bagIcon, () => _display.Value) { Parent = GameService.Graphics.SpriteScreen };
+            _toggleButton.Click += ToggleButton_Click;
+            _overlay = new InventoryOverlay(() => _markerStyle.Value, () => _showLine.Value, () => _hideKeep.Value, () => _display.Value,
+                () => _showToggle.Value)
             {
                 Parent = GameService.Graphics.SpriteScreen,
-                Button = _refreshButton,
+                Refresh = _refreshButton,
+                Toggle = _toggleButton,
             };
             _watcher = new InventoryWatcher(new WatchOptions
             {
                 Enabled = () => _display.Value,
+                Wanted = InventoryWanted,
                 SaveScreenshots = () => _saveScreenshots.Value,
                 ScreenshotDirectory = Path.Combine(_directory, "screenshots"),
                 NotifyNotFound = () => _notifyNotFound.Value,
@@ -299,7 +343,8 @@ namespace Bytex.InventoryCleanup
             _cornerIcon.ShowKeybind(_openKey);
             _settingsWindow = new SettingsWindow(ModuleName, _icon, "bytex.inventorycleanup.settings");
             AddSettingsTabs();
-            _displaySettings = new SettingsUsedWhen(() => _display.Value, _inventoryKey, _markerStyle, _showLine, _hideKeep, _notifyNotFound, _saveScreenshots).On(_display);
+            _displaySettings = new SettingsUsedWhen(() => _display.Value, _markerStyle, _showLine, _hideKeep, _notifyNotFound, _saveScreenshots).On(_display);
+            _inventorySettings = new SettingsUsedWhen(InventoryWanted, _closePause).On(_display, _showToggle);
 
             _openKey.Value.Enabled = true;
             _openKey.Value.Activated += OpenKey_Activated;
@@ -311,6 +356,7 @@ namespace Bytex.InventoryCleanup
             _inventoryKey.Value.BlockSequenceFromGw2 = false; // the game opens its inventory too
             _inventoryKey.Value.Activated += InventoryKey_Activated;
             _display.SettingChanged += Display_SettingChanged;
+            _showToggle.SettingChanged += ShowToggle_SettingChanged;
             Loader.Updated += Loader_Updated;
             HookAdviceSettings(true);
             _useWiki.SettingChanged += UseWiki_SettingChanged;
@@ -328,7 +374,13 @@ namespace Bytex.InventoryCleanup
             if (_display.Value && Loader.CanRead) await Loader.RefreshAsync();
         }
 
-        protected override void Update(GameTime gameTime) => _window?.Update();
+        protected override void Update(GameTime gameTime)
+        {
+            LoadQueuedIcons();
+            _window?.Update();
+            // Blish HUD's spinner under the corner icon while the GW2 API is being read, its tooltip saying what for.
+            if (_cornerIcon != null) _cornerIcon.LoadingMessage = Loader?.FetchMessage;
+        }
 
         private BgraImage LoadImage(string path)
         {
@@ -345,7 +397,7 @@ namespace Bytex.InventoryCleanup
         {
             if (on) _priceBasis.SettingChanged += AdviceSetting_Changed;
             else _priceBasis.SettingChanged -= AdviceSetting_Changed;
-            foreach (var setting in new[] { _sellThreshold, _extractAbove, _salvageYield, _refineAbove, _storageSize })
+            foreach (var setting in new[] { _sellThreshold, _extractAbove, _salvageFrom, _salvageYield, _refineAbove, _storageSize })
             {
                 if (on) setting.SettingChanged += AdviceSetting_Changed;
                 else setting.SettingChanged -= AdviceSetting_Changed;
@@ -358,6 +410,7 @@ namespace Bytex.InventoryCleanup
             SellThreshold = _sellThreshold.Value * 100,
             ExtractAbove = _extractAbove.Value * 100,
             SalvageYield = _salvageYield.Value,
+            SalvageFrom = _salvageFrom.Value * 100,
             RefineAbove = _refineAbove.Value,
             MaterialStorageSize = _storageSize.Value,
             Language = GameService.Overlay.UserLocale.Value == Gw2Sharp.WebApi.Locale.English ? "en" : "other",
@@ -376,11 +429,14 @@ namespace Bytex.InventoryCleanup
             _inventoryKey.Value.Enabled = false;
             _inventoryKey.Value.Activated -= InventoryKey_Activated;
             _display.SettingChanged -= Display_SettingChanged;
+            _showToggle.SettingChanged -= ShowToggle_SettingChanged;
             if (Loader != null) Loader.Updated -= Loader_Updated;
             HookAdviceSettings(false);
             _useWiki.SettingChanged -= UseWiki_SettingChanged;
             _displaySettings?.Dispose();
             _displaySettings = null;
+            _inventorySettings?.Dispose();
+            _inventorySettings = null;
             _window?.Dispose();
             _window = null;
             _overlay?.Dispose();
@@ -388,6 +444,9 @@ namespace Bytex.InventoryCleanup
             if (_refreshButton != null) _refreshButton.Click -= RefreshButton_Click;
             _refreshButton?.Dispose();
             _refreshButton = null;
+            if (_toggleButton != null) _toggleButton.Click -= ToggleButton_Click;
+            _toggleButton?.Dispose();
+            _toggleButton = null;
             _cornerIcon?.Dispose();
             _cornerIcon = null;
             _settingsWindow?.Dispose();
@@ -400,6 +459,8 @@ namespace Bytex.InventoryCleanup
             _iconCache?.Dispose();
             _iconCache = null;
             _icons.Clear();
+            _iconQueue.Clear();
+            _iconSources.Clear();
             _icon?.Dispose();
             _icon = null;
             _icon32?.Dispose();
@@ -412,18 +473,112 @@ namespace Bytex.InventoryCleanup
             _searchIcon = null;
             _savedSearchIcon?.Dispose();
             _savedSearchIcon = null;
+            _inventoryIcon?.Dispose();
+            _inventoryIcon = null;
+            _bagIcon?.Dispose();
+            _bagIcon = null;
+            _walkthroughIcon?.Dispose();
+            _walkthroughIcon = null;
+            _sharedSlotsIcon?.Dispose();
+            _sharedSlotsIcon = null;
+            _bankIcon?.Dispose();
+            _bankIcon = null;
+            lock (_ownIcons)
+            {
+                foreach (var texture in _ownIcons) texture.Dispose();
+                _ownIcons.Clear();
+            }
         }
 
         // ---- ICleanupHost ----
 
         AsyncTexture2D ICleanupHost.IconOf(int itemId) => IconOf(itemId);
 
+        /// <summary>
+        /// An item's icon: a texture that's empty until the icon loads, a few each frame (<see cref="LoadQueuedIcons"/>).
+        /// Usually Blish HUD's own texture, shared with every module and not disposed; else the module's (<see cref="DownloadIcon"/>).
+        /// </summary>
         private AsyncTexture2D IconOf(int itemId)
         {
             if (_icons.TryGetValue(itemId, out var icon)) return icon;
-            int asset = Loader?.Current?.Item(itemId)?.AssetId ?? 0;
+            var item = Loader?.Current?.Item(itemId);
+            int asset = item?.AssetId ?? 0;
             if (asset == 0) return ContentService.Textures.TransparentPixel;
-            return _icons[itemId] = AsyncTexture2D.FromAssetId(asset);
+            var shown = new AsyncTexture2D();
+            _iconQueue.Enqueue((asset, item.Icon, shown));
+            return _icons[itemId] = shown;
+        }
+
+        /// <summary>
+        /// Starts loading a few queued icons from Blish HUD's asset cache. It gives nothing for an asset newer than its
+        /// list of assets (a newer list is only used from its next start), and its error picture, for the rest of the
+        /// session, once a download fails after its few retries (hundreds of icons at once can use them up): either way
+        /// the module downloads the icon itself.
+        /// </summary>
+        private void LoadQueuedIcons()
+        {
+            for (int i = 0; i < IconsPerFrame && _iconQueue.Count > 0; i++)
+            {
+                var (asset, url, shown) = _iconQueue.Dequeue();
+                var source = AsyncTexture2D.FromAssetId(asset);
+                if (source == null)
+                {
+                    DownloadIcon(asset, url, shown, "not in Blish HUD's list of assets");
+                    continue;
+                }
+                _iconSources.Add(source);
+                void Take(Texture2D texture)
+                {
+                    if (texture == ContentService.Textures.Error) DownloadIcon(asset, url, shown, "Blish HUD couldn't download it");
+                    else shown.SwapTexture(texture);
+                }
+                if (source.HasSwapped) Take(source.Texture);
+                else source.TextureSwapped += (_, e) => Take(e.NewValue);
+            }
+        }
+
+        /// <summary>The icon from the module's own icon cache (Blish HUD's saved file, else the render service), off the update thread.</summary>
+        private void DownloadIcon(int asset, string url, AsyncTexture2D shown, string why)
+        {
+            var cache = _iconCache;
+            if (ModuleLifetime.Ended || cache == null || string.IsNullOrEmpty(url)) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var (image, source) = await cache.GetAsync(asset, url, ModuleLifetime.Token);
+                    var pixels = new Microsoft.Xna.Framework.Color[image.Width * image.Height];
+                    var p = image.Pixels;
+                    for (int i = 0, j = 0; i < pixels.Length; i++, j += 4)
+                    {
+                        // BGRA to premultiplied RGBA, as Blish HUD's textures are.
+                        int a = p[j + 3];
+                        pixels[i] = new Microsoft.Xna.Framework.Color(p[j + 2] * a / 255, p[j + 1] * a / 255, p[j] * a / 255, a);
+                    }
+                    Texture2D texture;
+                    using (var context = GameService.Graphics.LendGraphicsDeviceContext())
+                    {
+                        texture = new Texture2D(context.GraphicsDevice, image.Width, image.Height);
+                        texture.SetData(pixels);
+                    }
+                    lock (_ownIcons)
+                    {
+                        // Unload has already disposed the module's icons, so one finished after it would never be.
+                        if (ModuleLifetime.Ended)
+                        {
+                            texture.Dispose();
+                            return;
+                        }
+                        _ownIcons.Add(texture);
+                    }
+                    shown.SwapTexture(texture);
+                    Logger.Debug($"Icon {asset}: {why}; loaded from {source}.");
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    Logger.Debug(ex, $"Icon {asset}: {why}, and the module couldn't get it either.");
+                }
+            });
         }
 
         private AsyncTexture2D IconOfKept(int itemId) => Loader?.Current?.Item(itemId) == null ? null : IconOf(itemId);
@@ -504,15 +659,32 @@ namespace Bytex.InventoryCleanup
             Notify.Show(ModuleName, "Looking for your inventory.");
         }
 
+        /// <summary>Whether anything is shown in the game's inventory: the markers, or the on and off button.</summary>
+        private bool InventoryWanted() => _display.Value || _showToggle.Value;
+
+        /// <summary>
+        /// Looks for the inventory, with Display in Inventory on or off (its toggle button is shown either way, unless
+        /// hidden too). Pressed while the inventory is shown, the key closes it: the markers and buttons go at once, and
+        /// it's looked for again only after Wait After Closing the Inventory, so it isn't found fading out.
+        /// </summary>
         private void InventoryKey_Activated(object sender, EventArgs e)
         {
-            if (_display.Value) _watcher.Scan();
+            if (!InventoryWanted()) return;
+            if (_watcher.Tracking)
+            {
+                _watcher.HideNow();
+                _watcher.Scan(TimeSpan.FromMilliseconds(_closePause.Value));
+            }
+            else _watcher.Scan();
         }
 
-        private void Display_SettingChanged(object sender, ValueChangedEventArgs<bool> e)
-        {
-            if (e.NewValue) _watcher.Scan();
-        }
+        /// <summary>Looks again either way: on, the markers come at once if the inventory's open; off, they go and the buttons stay.</summary>
+        private void Display_SettingChanged(object sender, ValueChangedEventArgs<bool> e) => _watcher.Scan();
+
+        /// <summary>Looks again, so the button comes at once if the inventory's open (or, with the display off too, it stops looking).</summary>
+        private void ShowToggle_SettingChanged(object sender, ValueChangedEventArgs<bool> e) => _watcher.Scan();
+
+        private void ToggleButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e) => ToggleDisplay();
 
         private void Loader_Updated()
         {

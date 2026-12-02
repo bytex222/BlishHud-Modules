@@ -161,12 +161,15 @@ namespace Bytex.InventoryCleanup.Data
                 }
                 foreach (var item in character.Equipment ?? Enumerable.Empty<CharacterEquipmentItem>())
                 {
-                    // Legendary Armory gear is the armory's, listed there.
-                    var location = item?.Location?.Value;
-                    if (item == null || location == ItemEquipmentLocationType.LegendaryArmory || location == ItemEquipmentLocationType.EquippedFromLegendaryArmory) continue;
+                    if (item == null) continue;
+                    // Legendary Armory gear is listed in the armory too, so only the character's view shows it here.
+                    var location = item.Location?.Value;
                     gear.Slots.Add(new Slot
                     {
                         Place = equipment, Section = gear, Index = gear.Slots.Count, ItemId = item.Id, Count = 1,
+                        EquipSlot = item.Slot?.RawValue,
+                        EquippedNow = location == null || location == ItemEquipmentLocationType.Equipped || location == ItemEquipmentLocationType.EquippedFromLegendaryArmory,
+                        FromArmory = location == ItemEquipmentLocationType.LegendaryArmory || location == ItemEquipmentLocationType.EquippedFromLegendaryArmory,
                         Skin = item.Skin,
                         Upgrades = item.Upgrades?.ToList(),
                         Infusions = item.Infusions?.ToList(),

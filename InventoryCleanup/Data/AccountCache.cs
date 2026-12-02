@@ -3,20 +3,21 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Blish_HUD;
+using Bytex.InventoryCleanup.Advice;
 using Bytex.ModuleShared;
 using Newtonsoft.Json;
 
 namespace Bytex.InventoryCleanup.Data
 {
     /// <summary>
-    /// The last list of the account's items, saved after each full load (<c>cache-account.json</c>), so the window and
-    /// its search show something at once when Blish HUD starts, before the API has answered. Only where each item is:
-    /// no advice, which is worked out again by the next load.
+    /// The last list of the account's items, saved after each load (<c>cache-account.json</c>), so the window, its search
+    /// and Display in Inventory work at once when Blish HUD starts, before the API has answered: where each item is,
+    /// and the advice it had, which the next load works out again.
     /// </summary>
     internal sealed class AccountCache
     {
         private static readonly Logger Logger = Logger.GetLogger<AccountCache>();
-        private const int Version = 1;
+        private const int Version = 2;
 
         private readonly string _path;
         private readonly FileWriter _writer;
@@ -107,7 +108,11 @@ namespace Bytex.InventoryCleanup.Data
                     Binding = slot.Binding,
                     BoundTo = slot.BoundTo,
                     Tabs = slot.Tabs,
+                    EquipSlot = slot.EquipSlot,
+                    EquippedNow = slot.EquippedNow,
+                    FromArmory = slot.FromArmory,
                     Price = slot.Price,
+                    Verdict = ToDto(slot.Verdict),
                 }).ToList(),
             }).ToList(),
             Equipment = place.Equipment == null ? null : ToDto(place.Equipment),
@@ -133,7 +138,11 @@ namespace Bytex.InventoryCleanup.Data
                         slot.Binding = slotDto.Binding;
                         slot.BoundTo = slotDto.BoundTo;
                         slot.Tabs = slotDto.Tabs;
+                        slot.EquipSlot = slotDto.EquipSlot;
+                        slot.EquippedNow = slotDto.EquippedNow;
+                        slot.FromArmory = slotDto.FromArmory;
                         slot.Price = slotDto.Price;
+                        slot.Verdict = FromDto(slotDto.Verdict);
                     }
                     section.Slots.Add(slot);
                 }
@@ -142,6 +151,28 @@ namespace Bytex.InventoryCleanup.Data
             if (dto.Equipment != null) place.Equipment = FromDto(dto.Equipment);
             return place;
         }
+
+        private static VerdictDto ToDto(Verdict verdict) => verdict == null ? null : new VerdictDto
+        {
+            Advice = verdict.Advice,
+            Reason = verdict.Reason,
+            Notes = verdict.Notes.Count == 0 ? null : verdict.Notes,
+            Chosen = verdict.Chosen,
+            Vendor = verdict.Vendor,
+            TradingPost = verdict.TradingPost,
+            Salvage = verdict.SalvageEstimate,
+            SalvageParts = verdict.SalvageParts?.Select(p => new SalvagePartDto { Id = p.ItemId, Name = p.Name, Amount = p.Amount, Each = p.Each }).ToList(),
+        };
+
+        private static Verdict FromDto(VerdictDto dto) => dto == null ? null : new Verdict(dto.Advice, dto.Reason)
+        {
+            Notes = dto.Notes ?? new List<string>(),
+            Chosen = dto.Chosen,
+            Vendor = dto.Vendor,
+            TradingPost = dto.TradingPost,
+            SalvageEstimate = dto.Salvage,
+            SalvageParts = dto.SalvageParts?.Select(p => new SalvagePart { ItemId = p.Id, Name = p.Name, Amount = p.Amount, Each = p.Each }).ToList(),
+        };
 
         private sealed class CacheDto
         {
@@ -182,7 +213,32 @@ namespace Bytex.InventoryCleanup.Data
             [JsonProperty("b")] public string Binding { get; set; }
             [JsonProperty("bt")] public string BoundTo { get; set; }
             [JsonProperty("t")] public List<int> Tabs { get; set; }
+            [JsonProperty("es")] public string EquipSlot { get; set; }
+            [JsonProperty("en")] public bool EquippedNow { get; set; }
+            [JsonProperty("fa")] public bool FromArmory { get; set; }
             [JsonProperty("p")] public int? Price { get; set; }
+            [JsonProperty("v")] public VerdictDto Verdict { get; set; }
+        }
+
+        private sealed class VerdictDto
+        {
+            // Kept even when it's the enum's first value: the cache leaves default values out.
+            [JsonProperty("a", DefaultValueHandling = DefaultValueHandling.Include)] public AdviceKind Advice { get; set; }
+            [JsonProperty("r")] public string Reason { get; set; }
+            [JsonProperty("n")] public List<string> Notes { get; set; }
+            [JsonProperty("ch")] public bool Chosen { get; set; }
+            [JsonProperty("vn")] public int? Vendor { get; set; }
+            [JsonProperty("tp")] public int? TradingPost { get; set; }
+            [JsonProperty("sv")] public int? Salvage { get; set; }
+            [JsonProperty("sp")] public List<SalvagePartDto> SalvageParts { get; set; }
+        }
+
+        private sealed class SalvagePartDto
+        {
+            [JsonProperty("i")] public int Id { get; set; }
+            [JsonProperty("n")] public string Name { get; set; }
+            [JsonProperty("a")] public double Amount { get; set; }
+            [JsonProperty("e")] public int? Each { get; set; }
         }
     }
 }

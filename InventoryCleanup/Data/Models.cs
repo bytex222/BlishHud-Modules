@@ -64,6 +64,12 @@ namespace Bytex.InventoryCleanup.Data
         public string BoundTo;
         /// <summary>Equipment only: the equipment templates it's in (from 1); null if none or unknown.</summary>
         public List<int> Tabs;
+        /// <summary>Equipped gear only: the API's slot it's in ("Helm", "WeaponA1"); null otherwise.</summary>
+        public string EquipSlot;
+        /// <summary>Equipped gear only: worn now, not only in another equipment template.</summary>
+        public bool EquippedNow;
+        /// <summary>Equipped gear only: from the Legendary Armory, which lists it itself, so it isn't searched here.</summary>
+        public bool FromArmory;
         /// <summary>Trading Post orders only: the price of each, in copper.</summary>
         public int? Price;
         /// <summary>Search results only: the gear this upgrade or infusion is in; null for an item in a slot of its own.</summary>
@@ -75,8 +81,79 @@ namespace Bytex.InventoryCleanup.Data
         public bool IsEmpty => ItemId == 0;
 
         /// <summary>Where it is, for tooltips: "Bank, tab 2", "Aria, bag 1".</summary>
-        public string WhereText => Place.Kind == PlaceKind.Character || Place.Kind == PlaceKind.Bank || Place.Kind == PlaceKind.Equipment
-            ? $"{Place.Name}, {Section.Title}" : Place.Name;
+        public string WhereText => EquipSlot != null ? $"{Place.Name}, equipped: {EquipSlots.Label(EquipSlot)}"
+            : Place.Kind == PlaceKind.Character || Place.Kind == PlaceKind.Bank || Place.Kind == PlaceKind.Equipment
+                ? $"{Place.Name}, {Section.Title}" : Place.Name;
+    }
+
+    /// <summary>The character's equipment slots, as the GW2 API names them, in the game's order, with their names and groups.</summary>
+    internal static class EquipSlots
+    {
+        public const string Armor = "Armor", Weapons = "Weapons", Trinkets = "Trinkets", Gathering = "Gathering Tools",
+            JadeBot = "Jade Bot", Other = "Other";
+
+        private static readonly (string slot, string label, string group)[] All =
+        {
+            ("Helm", "Head", Armor), ("Shoulders", "Shoulders", Armor), ("Coat", "Chest", Armor), ("Gloves", "Hands", Armor),
+            ("Leggings", "Legs", Armor), ("Boots", "Feet", Armor), ("HelmAquatic", "Aquatic Headgear", Armor),
+            ("WeaponA1", "Weapon Set 1, Main Hand", Weapons), ("WeaponA2", "Weapon Set 1, Off Hand", Weapons),
+            ("WeaponB1", "Weapon Set 2, Main Hand", Weapons), ("WeaponB2", "Weapon Set 2, Off Hand", Weapons),
+            ("WeaponAquaticA", "Aquatic Weapon 1", Weapons), ("WeaponAquaticB", "Aquatic Weapon 2", Weapons),
+            ("Backpack", "Back", Trinkets), ("Accessory1", "Accessory 1", Trinkets), ("Accessory2", "Accessory 2", Trinkets),
+            ("Amulet", "Amulet", Trinkets), ("Ring1", "Ring 1", Trinkets), ("Ring2", "Ring 2", Trinkets), ("Relic", "Relic", Trinkets),
+            ("Sickle", "Harvesting Sickle", Gathering), ("Axe", "Logging Axe", Gathering), ("Pick", "Mining Pick", Gathering),
+            ("FishingRod", "Fishing Rod", Gathering), ("FishingBait", "Fishing Bait", Gathering), ("FishingLure", "Fishing Lure", Gathering),
+            ("PowerCore", "Jade Bot Core", JadeBot), ("SensoryArray", "Sensory Array", JadeBot), ("ServiceChip", "Service Chip", JadeBot),
+            ("JadeBotSkin", "Jade Bot Skin", JadeBot),
+        };
+
+        /// <summary>The groups, in the game's order.</summary>
+        public static readonly string[] Groups = { Armor, Weapons, Trinkets, Gathering, JadeBot, Other };
+
+        private static int Find(string slot) => Array.FindIndex(All, s => string.Equals(s.slot, slot, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>"Head", "Weapon Set 1, Main Hand"; an unknown slot's own name, spaced.</summary>
+        public static string Label(string slot)
+        {
+            int i = Find(slot);
+            return i >= 0 ? All[i].label : System.Text.RegularExpressions.Regex.Replace(slot ?? "", "(?<=[a-z])(?=[A-Z0-9])", " ");
+        }
+
+        public static string GroupOf(string slot)
+        {
+            int i = Find(slot);
+            return i >= 0 ? All[i].group : Other;
+        }
+
+        /// <summary>For sorting: the slot's place in the game's order; unknown ones last.</summary>
+        public static int Order(string slot)
+        {
+            int i = Find(slot);
+            return i >= 0 ? i : All.Length;
+        }
+    }
+
+    /// <summary>How an item in a slot is bound, in the game's words.</summary>
+    internal static class Bindings
+    {
+        /// <summary>Bound now: by the slot's own binding, else the item's flags. "Soulbound to Aria", "Account Bound"; null if not.</summary>
+        public static string Bound(Slot slot, ItemInfo item)
+        {
+            if (slot.Binding == "Character" || item != null && item.HasFlag("SoulbindOnAcquire"))
+                return string.IsNullOrEmpty(slot.BoundTo) ? "Soulbound" : $"Soulbound to {slot.BoundTo}";
+            if (slot.Binding == "Account" || item != null && item.HasFlag("AccountBound")) return "Account Bound";
+            return null;
+        }
+
+        /// <summary>The tooltip's line: <see cref="Bound"/>, else how it binds once used; null if neither.</summary>
+        public static string Text(Slot slot, ItemInfo item)
+        {
+            string bound = Bound(slot, item);
+            if (bound != null || item == null) return bound;
+            if (item.HasFlag("SoulBindOnUse")) return "Soulbound on Use";
+            if (item.HasFlag("AccountBindOnUse")) return "Account Bound on Use";
+            return null;
+        }
     }
 
     /// <summary>An item's details from the GW2 API's /v2/items, only the parts the advice needs.</summary>
@@ -116,6 +193,8 @@ namespace Bytex.InventoryCleanup.Data
     internal sealed class ItemDetails
     {
         [JsonProperty("type")] public string Type { get; set; }
+        /// <summary>Armor only: Light, Medium, Heavy or Clothing.</summary>
+        [JsonProperty("weight_class")] public string WeightClass { get; set; }
         [JsonProperty("unlock_type")] public string UnlockType { get; set; }
         [JsonProperty("recipe_id")] public int? RecipeId { get; set; }
         [JsonProperty("extra_recipe_ids")] public List<int> ExtraRecipeIds { get; set; }
@@ -165,6 +244,28 @@ namespace Bytex.InventoryCleanup.Data
 
     /// <summary>What an unlock item unlocks on the account, for the kinds /v2/items doesn't say directly.</summary>
     internal enum UnlockKind { Novelty, Glider, MailCarrier, Finisher, Outfit, Mini }
+
+    /// <summary>
+    /// What ordinary gear salvages into, from the wiki, for gear whose own page doesn't say: each basic material's
+    /// "Salvaged from" levels and kinds of gear, and the Salvage page's weapons that give logs, ore or either.
+    /// </summary>
+    internal sealed class SalvageRules
+    {
+        [JsonProperty("m")] public List<SalvageRule> Materials { get; set; } = new List<SalvageRule>();
+        /// <summary>A weapon type (lower case, no spaces) to "log", "ore" or "both".</summary>
+        [JsonProperty("w")] public Dictionary<string, string> Weapons { get; set; } = new Dictionary<string, string>();
+    }
+
+    /// <summary>One "Salvaged from" line of a material's wiki page: "Level 0-23 weapons and heavy armor".</summary>
+    internal sealed class SalvageRule
+    {
+        [JsonProperty("p")] public string Page { get; set; }
+        [JsonProperty("id")] public int Id { get; set; }
+        [JsonProperty("min")] public int MinLevel { get; set; }
+        [JsonProperty("max")] public int MaxLevel { get; set; }
+        /// <summary>Among "weapon", "light armor", "medium armor", "heavy armor", "back item", "trinket".</summary>
+        [JsonProperty("k")] public List<string> Kinds { get; set; } = new List<string>();
+    }
 
     /// <summary>What the wiki knows about an item that the API doesn't.</summary>
     internal sealed class WikiItem

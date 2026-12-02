@@ -184,9 +184,14 @@ namespace Bytex.InventoryCleanup.UI
             Layout();
             var content = GameService.Content;
             var pixel = ContentService.Textures.Pixel;
+            // Only what's scrolled into view (and a row either side) is drawn, so only those slots' icons are asked
+            // for: material storage alone is 400-odd slots.
+            var visible = VisibleArea();
+            visible.Inflate(0, SlotSize + Gap);
 
             foreach (var (rect, section) in _headers)
             {
+                if (!rect.Intersects(visible)) continue;
                 int left = 0;
                 if (section.IconItemId > 0)
                 {
@@ -208,6 +213,7 @@ namespace Bytex.InventoryCleanup.UI
 
             foreach (var (rect, slot) in _slots)
             {
+                if (!rect.Intersects(visible)) continue;
                 spriteBatch.DrawOnCtrl(this, pixel, rect, Color.Black * 0.55f);
                 if (slot.IsEmpty)
                 {
@@ -237,6 +243,20 @@ namespace Bytex.InventoryCleanup.UI
                 if (slot == _hovered) spriteBatch.DrawOnCtrl(this, pixel, rect, Color.White * 0.15f);
                 if (slot == Highlight) DrawFrame(spriteBatch, new Rectangle(rect.X - 3, rect.Y - 3, rect.Width + 6, rect.Height + 6), Color.White, 2);
             }
+        }
+
+        /// <summary>The part of the control its scrolling panels and window show, in its own coordinates.</summary>
+        private Rectangle VisibleArea()
+        {
+            var own = AbsoluteBounds;
+            var visible = own;
+            for (Container parent = Parent; parent != null; parent = parent.Parent)
+            {
+                var bounds = parent.AbsoluteBounds;
+                var region = parent.ContentRegion;
+                visible = Rectangle.Intersect(visible, new Rectangle(bounds.X + region.X, bounds.Y + region.Y, region.Width, region.Height));
+            }
+            return new Rectangle(visible.X - own.X, visible.Y - own.Y, visible.Width, visible.Height);
         }
 
         private void DrawFrame(SpriteBatch spriteBatch, Rectangle rect, Color color, int thickness)

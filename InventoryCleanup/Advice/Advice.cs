@@ -126,7 +126,7 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.OpenOrUse => "Double-click these to open them, or to turn them into what they give (luck, karma, currencies).",
             AdviceKind.SellToVendor => "Sell these to any merchant: they're junk, or only worth their merchant price.",
             AdviceKind.ExtractUpgrades => "Take the runes, sigils or infusions out of these first, with an Upgrade Extractor or a Black Lion Salvage Kit: they're worth more than the gear.",
-            AdviceKind.Salvage => "Salvage these with a salvage kit for materials, which are worth more than selling them.",
+            AdviceKind.Salvage => "Salvage these with a salvage kit for materials: worth more than a merchant pays, and they sell for too little on the Trading Post, or can't go there.",
             AdviceKind.SellOnTradingPost => "List these on the Trading Post (the Black Lion Trading Company): they sell for more there.",
             AdviceKind.Refine => "Refine these at a crafting station, into what's worth more than they are.",
             AdviceKind.Delete => "These have no use left and can't be sold or salvaged. Drag them out of your bags to destroy them.",
@@ -147,6 +147,18 @@ namespace Bytex.InventoryCleanup.Advice
         }
     }
 
+    /// <summary>One material salvaging an item gives, on average.</summary>
+    internal sealed class SalvagePart
+    {
+        /// <summary>Its game id; 0 if the wiki didn't say.</summary>
+        public int ItemId;
+        public string Name;
+        /// <summary>How many one salvage gives on average, as the estimate counts it; 0 if it isn't counted.</summary>
+        public double Amount;
+        /// <summary>One's Trading Post value after fees, in copper; null if it isn't counted.</summary>
+        public int? Each;
+    }
+
     /// <summary>What to do with one slot's item, and why.</summary>
     internal sealed class Verdict
     {
@@ -164,6 +176,8 @@ namespace Bytex.InventoryCleanup.Advice
         public int? TradingPost;
         /// <summary>For one item, in copper: what salvaging it gives, roughly; null if unknown.</summary>
         public int? SalvageEstimate;
+        /// <summary>What <see cref="SalvageEstimate"/> is made of, and what else salvaging gives; null if unknown.</summary>
+        public List<SalvagePart> SalvageParts;
 
         public Verdict(AdviceKind advice, string reason)
         {

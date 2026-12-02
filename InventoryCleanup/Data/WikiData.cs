@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Blish_HUD;
@@ -50,7 +51,12 @@ namespace Bytex.InventoryCleanup.Data
             public Dictionary<int, WikiItem> Items { get; set; } = new Dictionary<int, WikiItem>();
             /// <summary>Material pages (salvage results) to their game ids; 0 if unknown.</summary>
             public Dictionary<string, int> PageIds { get; set; } = new Dictionary<string, int>();
+            /// <summary>What ordinary gear salvages into; null until fetched.</summary>
+            public SalvageRules Salvage { get; set; }
         }
+
+        /// <summary>What ordinary gear salvages into, by kind and level; null if the wiki hasn't said yet.</summary>
+        public SalvageRules Salvage => _cache?.Salvage;
 
         /// <param name="usedInFor">The items to also look up recipe uses for (those the advice might say to throw away).</param>
         /// <param name="contentsFor">The containers to also look up contents for.</param>
@@ -78,6 +84,8 @@ namespace Bytex.InventoryCleanup.Data
                     .Where(w => w?.SalvagesInto != null).SelectMany(w => w.SalvagesInto)
                     .Distinct().Where(p => !_cache.PageIds.ContainsKey(p)).ToList();
                 foreach (var batch in Batches(materialPages)) await FetchPageIdsAsync(batch, ct);
+
+                if (_cache.Salvage == null) await OneBatchAsync(() => FetchSalvageRulesAsync(ct), 1, "salvage rules");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -175,6 +183,80 @@ namespace Bytex.InventoryCleanup.Data
             {
                 int id = Numbers(printouts["Has game id"]).FirstOrDefault();
                 if (id > 0) _cache.PageIds[page] = id;
+            }
+        }
+
+        // ---- What ordinary gear salvages into ----
+
+        // The page whose "By item type" list says which weapons give logs and which ore.
+        private const string SalvagePage = "Salvage";
+        private static readonly string[] GearKinds = { "weapon", "light armor", "medium armor", "heavy armor", "back item", "trinket" };
+        private static readonly Regex SalvagedFromSection = new Regex(@"===\s*Salvaged from\s*===(.*?)(?=\n==|$)", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        private static readonly Regex LevelLine = new Regex(@"^\*.*?level\s+(\d+)\s*[-–]\s*(\d+)\s+(.+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex Link = new Regex(@"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]");
+
+        /// <summary>
+        /// Reads every basic crafting material's "Salvaged from" lines (most gear pages don't say what they salvage into;
+        /// the materials' pages say which levels of which gear give them), and the Salvage page's weapon list.
+        /// </summary>
+        private async Task FetchSalvageRulesAsync(CancellationToken ct)
+        {
+            var response = await _web.AskWikiAsync("[[Is in material storage section::Basic Crafting Materials]][[Has crafting tier::+]]|?Has game id|limit=200", ct);
+            var ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (page, printouts) in Results(response))
+            {
+                int id = Numbers(printouts["Has game id"]).FirstOrDefault();
+                if (id > 0) ids[page] = id;
+            }
+            var rules = new SalvageRules();
+            foreach (var batch in Batches(ids.Keys.Append(SalvagePage).ToList(), 40))
+            {
+                var answer = await _web.GetWikiAsync<JObject>(RateLimitedHttp.WikiApi
+                    + "?action=query&prop=revisions&rvprop=content&rvslots=main&format=json&formatversion=2&titles="
+                    + Uri.EscapeDataString(string.Join("|", batch)), ct);
+                foreach (var page in answer?["query"]?["pages"] as JArray ?? new JArray())
+                {
+                    string title = page["title"]?.Value<string>();
+                    string text = page["revisions"]?.FirstOrDefault()?["slots"]?["main"]?["content"]?.Value<string>();
+                    if (title == null || text == null) continue;
+                    if (title == SalvagePage) ReadWeaponRules(text, rules.Weapons);
+                    else if (ids.TryGetValue(title, out int id)) rules.Materials.AddRange(ReadSalvagedFrom(title, id, text));
+                }
+            }
+            Logger.Debug($"Salvage rules from the wiki: {rules.Materials.Count} materials, {rules.Weapons.Count} weapon types.");
+            _cache.Salvage = rules;
+        }
+
+        /// <summary>"* Level 0-23 [[weapon]]s and [[heavy armor]]" under the page's Salvaged From heading.</summary>
+        private static IEnumerable<SalvageRule> ReadSalvagedFrom(string page, int id, string text)
+        {
+            var section = SalvagedFromSection.Match(text);
+            if (!section.Success) yield break;
+            foreach (string line in section.Groups[1].Value.Split('\n'))
+            {
+                var match = LevelLine.Match(line.Trim());
+                if (!match.Success) continue;
+                string rest = match.Groups[3].Value.Replace("[[", "").Replace("]]", "").ToLowerInvariant();
+                var kinds = GearKinds.Where(rest.Contains).ToList();
+                if (kinds.Count > 0)
+                    yield return new SalvageRule { Page = page, Id = id, MinLevel = int.Parse(match.Groups[1].Value), MaxLevel = int.Parse(match.Groups[2].Value), Kinds = kinds };
+            }
+        }
+
+        /// <summary>"** Always produces log: [[focus]], [[longbow]], …", "Produces log or ore: …", "Always produces ore: …".</summary>
+        private static void ReadWeaponRules(string text, Dictionary<string, string> weapons)
+        {
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.Trim();
+                int colon = line.IndexOf(':');
+                if (!line.StartsWith("*") || colon < 0 || line.IndexOf("produce", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                string head = line.Substring(0, colon).ToLowerInvariant();
+                if (Link.IsMatch(head)) continue; // "[[Weapons]] can produce either ore … or logs, depending on weapon type:"
+                bool log = head.Contains("log"), ore = head.Contains("ore");
+                if (!log && !ore) continue;
+                foreach (Match link in Link.Matches(line.Substring(colon)))
+                    weapons[link.Groups[1].Value.Replace(" ", "").ToLowerInvariant()] = log && ore ? "both" : log ? "log" : "ore";
             }
         }
 

@@ -19,8 +19,13 @@ namespace Bytex.InventoryCleanup.Data
         public Dictionary<int, Price> Prices = new Dictionary<int, Price>();
         /// <summary>What the data couldn't tell, for the status line: missing permissions, the wiki unreachable.</summary>
         public List<string> Problems = new List<string>();
-        /// <summary>The list saved by the last session, shown until the API has answered: no advice, no prices.</summary>
+        /// <summary>The list saved by the last session, shown until the API has answered: no prices, and its advice is the last session's.</summary>
         public bool FromCache;
+        /// <summary>The saved list came with the last session's advice (files saved before it was kept have none).</summary>
+        public bool SavedAdvice;
+
+        /// <summary>Every slot has its advice: a fresh load, or a saved list that kept it.</summary>
+        public bool HasAdvice => !FromCache || SavedAdvice;
 
         public ItemInfo Item(int id) => Items.TryGetValue(id, out var item) ? item : null;
 
@@ -67,6 +72,24 @@ namespace Bytex.InventoryCleanup.Data
         public string Status => _status;
         public bool Loading { get; private set; }
 
+        // What a run reading the GW2 API is doing when it has no status of its own; null while none runs.
+        private volatile string _fetching;
+        // The status set during that run; an earlier run's (an error, say) isn't this one's.
+        private volatile string _fetchStatus;
+
+        /// <summary>
+        /// While the account is being read from the GW2 API (not while the saved list loads or the advice is worked out
+        /// again), what it's doing, for the corner icon's spinner; null otherwise.
+        /// </summary>
+        public string FetchMessage
+        {
+            get
+            {
+                string fetching = _fetching, status = _fetchStatus;
+                return fetching == null ? null : string.IsNullOrEmpty(status) ? fetching : status;
+            }
+        }
+
         public event Action Updated;
 
         public CleanupLoader(Gw2ApiManager api, string directory, string version, Overrides overrides, Func<AdviceOptions> options, Func<bool> useWiki)
@@ -98,17 +121,23 @@ namespace Bytex.InventoryCleanup.Data
             var ids = new HashSet<int>(account.Everywhere.SelectMany(p => p.Slots).Where(s => !s.IsEmpty)
                 .SelectMany(s => new[] { s.ItemId }.Concat(s.Upgrades ?? new List<int>()).Concat(s.Infusions ?? new List<int>())));
             foreach (var section in account.Everywhere.SelectMany(p => p.Sections).Where(s => s.IconItemId > 0)) ids.Add(section.IconItemId);
-            var result = new CleanupResult { Account = account, FromCache = true, Items = _game.CachedItems(ids, LanguageCode()) };
-            Logger.Info($"Showing the saved list of {account.AllSlots.Count(s => !s.IsEmpty):N0} items from {account.LoadedUtc.ToLocalTime():g} until the API answers.");
+            var result = new CleanupResult
+            {
+                Account = account, FromCache = true, Items = _game.CachedItems(ids, LanguageCode()),
+                SavedAdvice = account.AllSlots.Any(s => s.Verdict != null),
+            };
+            Logger.Info($"Showing the saved list of {account.AllSlots.Count(s => !s.IsEmpty):N0} items from {account.LoadedUtc.ToLocalTime():g}"
+                        + $"{(result.SavedAdvice ? ", with its advice," : "")} until the API answers.");
             Publish(result);
             return Task.CompletedTask;
         });
 
         /// <summary>Reads everything again. Does nothing if a load is already running.</summary>
-        public Task RefreshAsync() => RunAsync(LoadAllAsync);
+        public Task RefreshAsync() => RunAsync(LoadAllAsync, fetching: "Reading your items from the GW2 API…");
 
         /// <summary>Reads one character's bags again (after the player moved things), keeping the rest.</summary>
-        public Task RefreshCharacterAsync(string name) => RunAsync(ct => LoadCharacterAsync(name, ct));
+        public Task RefreshCharacterAsync(string name) =>
+            RunAsync(ct => LoadCharacterAsync(name, ct), fetching: $"Reading {name}'s bags from the GW2 API…");
 
         /// <summary>Works out the advice again from the data already fetched, after a setting or chosen advice changed.</summary>
         public Task ReadviseAsync() => RunAsync(async ct =>
@@ -116,14 +145,18 @@ namespace Bytex.InventoryCleanup.Data
             var current = _current;
             if (current == null || current.FromCache) return;
             await Task.Run(() => Advise(current), ct);
+            _cache.Save(current.Account);
             Publish(current);
         }, wait: true);
 
-        private async Task RunAsync(Func<CancellationToken, Task> load, bool wait = false)
+        /// <param name="fetching">For a run that reads the GW2 API, what it's doing (see <see cref="FetchMessage"/>).</param>
+        private async Task RunAsync(Func<CancellationToken, Task> load, bool wait = false, string fetching = null)
         {
             var ct = ModuleLifetime.Token;
             if (!await _one.WaitAsync(wait ? Timeout.Infinite : 0, ct).ConfigureAwait(false)) return;
             Loading = true;
+            _fetchStatus = null;
+            _fetching = fetching;
             try
             {
                 await load(ct);
@@ -140,6 +173,7 @@ namespace Bytex.InventoryCleanup.Data
             finally
             {
                 Loading = false;
+                _fetching = null;
                 _one.Release();
                 RaiseUpdated();
             }
@@ -211,6 +245,8 @@ namespace Bytex.InventoryCleanup.Data
             if (old == null) account.Places.Insert(0, place);
             var result = new CleanupResult { Account = account };
             await FillAsync(result, _options(), LanguageCode(), ct, quiet: true);
+            // Saved with its advice, so the next session's Display in Inventory has this character's bags as they are now.
+            _cache.Save(account);
         }
 
         /// <summary>Fetches the items, prices, recipes and wiki data the account's slots need, and advises.</summary>
@@ -256,15 +292,16 @@ namespace Bytex.InventoryCleanup.Data
             if (!quiet && recipeFor.Count > 0) SetStatus("Looking up recipes…");
             _recipes = await _game.RecipesUsingAsync(recipeFor, ct);
 
-            // Refined outputs and their other ingredients, for names and prices.
+            // Refined outputs and their other ingredients, and what gear salvages into, for names, icons and prices.
             var extra = _recipes.Values.SelectMany(r => r).Where(r => r.IsRefinement)
                 .SelectMany(r => new[] { r.OutputItemId }.Concat((r.Ingredients ?? new List<Ingredient>()).Select(i => i.Id)))
+                .Concat(SalvageMaterialIds())
                 .Where(id => id > 0 && !items.ContainsKey(id)).Distinct().ToList();
             if (extra.Count > 0)
                 foreach (var entry in await _game.ItemsAsync(extra, language, ct)) items[entry.Key] = entry.Value;
 
             if (!quiet) SetStatus("Getting Trading Post prices…");
-            var priceIds = new HashSet<int>(items.Values.Where(i => !i.AlwaysBound).Select(i => i.Id)) { Ectoplasm };
+            var priceIds = new HashSet<int>(items.Values.Where(i => !i.AlwaysBound).Select(i => i.Id).Concat(SalvageMaterialIds())) { Ectoplasm };
             foreach (var page in wiki.Values.Where(w => w.SalvagesInto != null).SelectMany(w => w.SalvagesInto))
             {
                 int id = _wiki.IdOfPage(page);
@@ -285,6 +322,10 @@ namespace Bytex.InventoryCleanup.Data
             SetStatus("");
         }
 
+        /// <summary>The materials ordinary gear salvages into, from the wiki's salvage rules; none without the wiki.</summary>
+        private IEnumerable<int> SalvageMaterialIds() =>
+            _useWiki() && _wiki.Salvage != null ? _wiki.Salvage.Materials.Select(r => r.Id) : Enumerable.Empty<int>();
+
         private void Advise(CleanupResult result) => Advisor.Advise(new AdviceInput
         {
             Account = result.Account,
@@ -294,6 +335,7 @@ namespace Bytex.InventoryCleanup.Data
             Recipes = _recipes,
             Wiki = _wikiItems,
             WikiPageId = _wiki.IdOfPage,
+            Salvage = _useWiki() ? _wiki.Salvage : null,
             Overrides = _overrides,
             Options = _options(),
         });
@@ -307,6 +349,7 @@ namespace Bytex.InventoryCleanup.Data
         private void SetStatus(string status)
         {
             _status = status ?? "";
+            _fetchStatus = _status;
             RaiseUpdated();
         }
 

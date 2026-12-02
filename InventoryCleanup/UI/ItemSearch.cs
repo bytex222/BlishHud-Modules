@@ -156,7 +156,8 @@ namespace Bytex.InventoryCleanup.UI
                         && (section.Title == Section.EquippedGear && !options.EquippedGear || section.Title == Section.EquippedBags && !options.EquippedBags)) continue;
                     foreach (var slot in section.Slots)
                     {
-                        if (slot.IsEmpty || slot.Count == 0 && place.Kind == PlaceKind.Materials) continue;
+                        // Legendary Armory gear a character wears is found in the armory, once.
+                        if (slot.IsEmpty || slot.Count == 0 && place.Kind == PlaceKind.Materials || slot.FromArmory) continue;
                         if (Fits(result, slot, query, match) && adviceShown(slot)) results.Hits.Add(slot);
                         // The upgrades and infusions in it, each a result of its own.
                         foreach (int inside in (slot.Upgrades ?? new List<int>()).Concat(slot.Infusions ?? new List<int>()))

@@ -21,7 +21,6 @@ namespace Bytex.InventoryCleanup.UI
         AsyncTexture2D IconOf(int itemId);
         Overlay.MarkerStyle MarkerStyle { get; }
         SearchOptions SearchOptions { get; }
-        ExternalLinks Links { get; }
         /// <summary>The search shown: the unsaved one, or the saved one chosen.</summary>
         SearchQuery Query { get; }
         /// <summary>The saved search chosen in the list; null for the unsaved one.</summary>
@@ -69,7 +68,7 @@ namespace Bytex.InventoryCleanup.UI
         private readonly int _width;
         private readonly List<Control> _results = new List<Control>();
         private Dropdown _subtype;
-        private SavedSearchBar _savedBar;
+        private SavedSearchChoice _savedChoice;
         private StandardButton _save;
         private SearchResults _shown;
         private bool _building;
@@ -92,8 +91,8 @@ namespace Bytex.InventoryCleanup.UI
             var result = _host.Result;
             var types = ItemSearch.Types(result);
 
-            // The saved searches, above the filters, once there are any.
-            if (_host.SavedSearches.Count > 0) _savedBar = new SavedSearchBar(_host) { Parent = _content, Width = _width };
+            // The saved searches, a dropdown above the filters, once there are any.
+            if (_host.SavedSearches.Count > 0) _savedChoice = new SavedSearchChoice(_host, _width) { Parent = _content };
 
             // Every filter in one run that wraps onto as many rows as it needs, each dropdown as wide as its longest entry.
             var row = new FlowPanel
@@ -109,7 +108,7 @@ namespace Bytex.InventoryCleanup.UI
             var rarity = AddDropdown(row, "Show only items of this rarity.", new[] { AnyRarity }.Concat(ItemSearch.RarityOrder), query.Rarity ?? AnyRarity);
             var places = ItemSearch.PlaceNames(result, _host.SearchOptions);
             if (query.Place != null && !places.Contains(query.Place)) places.Add(query.Place);
-            var place = AddDropdown(row, "Show only items in one place: a character (bags and equipment), the bank, the Trading Post…",
+            var place = AddDropdown(row, "Show only items in one place: a character (bags and equipment), the bank, the Trading Postâ€¦",
                 new[] { Everywhere }.Concat(places), query.Place ?? Everywhere);
             var binding = AddDropdown(row, "Show only items bound to the account, bound to a character, or not bound.",
                 Enum.GetValues(typeof(BindingFilter)).Cast<BindingFilter>().Select(b => ItemSearch.Describe(b)), ItemSearch.Describe(query.Binding));
@@ -127,7 +126,7 @@ namespace Bytex.InventoryCleanup.UI
             {
                 Parent = row, Width = 180, Text = _host.Saved == null ? "Save Search" : "Remove Saved Search",
                 BasicTooltipText = _host.Saved == null
-                    ? "Keep this search in Saved Searches at the top, to run it again with one click. Right-click a result to show the search with its icon."
+                    ? "Keep this search in Saved Searches at the top, to choose it again from the list. Right-click a result to show the search with its icon."
                     : "Take this search out of Saved Searches.",
             };
             save.Click += (_, __) => _host.ToggleSaved();
@@ -200,7 +199,7 @@ namespace Bytex.InventoryCleanup.UI
             var font = GameService.Content.DefaultFont14;
             // Blish HUD's dropdown leaves 5 px left of the text and its arrow (16 px) and margins right of it.
             int widest = list.Count == 0 ? 0 : (int)Math.Ceiling(list.Max(i => font.MeasureString(i ?? "").Width));
-            var dropdown = new Dropdown
+            var dropdown = new ScrollingDropdown
             {
                 Parent = row, Width = Math.Min(_width, Math.Max(MinDropdownWidth, widest + 42)), BasicTooltipText = tooltip,
             };
@@ -222,8 +221,8 @@ namespace Bytex.InventoryCleanup.UI
             _building = building;
         }
 
-        /// <summary>A saved search was added, removed, renamed or given an icon: its row is laid out again.</summary>
-        public void SavedChanged() => _savedBar?.Refresh();
+        /// <summary>A saved search was added, removed, renamed or given an icon: the dropdown is filled again.</summary>
+        public void SavedChanged() => _savedChoice?.Refresh();
 
         private void Changed()
         {
@@ -303,10 +302,13 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>The slot a result shows in its place's view: itself, the gear it's in, or a merged result's first; null if it has no view.</summary>
         private Slot Target(Slot slot)
         {
-            if (_shown != null && _shown.Merged.TryGetValue(slot, out var merged)) slot = merged.FirstOrDefault(s => !(s.Parent ?? s).Place.SearchOnly) ?? merged[0];
+            if (_shown != null && _shown.Merged.TryGetValue(slot, out var merged)) slot = merged.FirstOrDefault(s => HasView(s.Parent ?? s)) ?? merged[0];
             slot = slot.Parent ?? slot;
-            return slot.Place.SearchOnly ? null : slot;
+            return HasView(slot) ? slot : null;
         }
+
+        /// <summary>Whether a slot is shown in a place's view: the advised places', and gear a character wears now (under its bags).</summary>
+        private static bool HasView(Slot slot) => !slot.Place.SearchOnly || slot.EquippedNow;
 
         // ---- IGridHost ----
 
@@ -335,10 +337,8 @@ namespace Bytex.InventoryCleanup.UI
                 if (places.Count > 10) lines.Add(new Line { Text = $"and {places.Count - 10} more places", Font = font, Color = Color.LightGray });
                 return lines;
             }
-            if (slot.Parent == null && slot.Tabs == null && slot.Price == null) return null;
+            if (slot.Parent == null && slot.Price == null) return null;
             var single = new List<Line> { new Line { Text = Where(result, slot), Font = font, Color = Color.LightGray } };
-            if (slot.Tabs != null && slot.Tabs.Count > 0)
-                single.Add(new Line { Text = $"Equipment {(slot.Tabs.Count == 1 ? "template" : "templates")} {string.Join(", ", slot.Tabs)}", Font = font, Color = Color.LightGray });
             if (slot.Price is int price)
                 single.Add(new Line { Text = slot.Place.Kind == PlaceKind.BuyOrders ? "Ordered at, each" : "Listed at, each", Coins = price, Font = font, Color = Color.LightGray });
             return single;
@@ -365,138 +365,91 @@ namespace Bytex.InventoryCleanup.UI
                 yield return Add("Show in Place", () => _host.GoTo(target), "Show the item where it is, in its place's view.");
             yield return Add("Copy Name", () => _ = ClipboardUtil.WindowsClipboardService.SetTextAsync(item.Name ?? ""), "Copy the item's name.");
             foreach (var entry in _host.MenuFor(slot)) yield return entry;
-            foreach (var link in _host.Links.All)
-                yield return Add(link.Name, () => ExternalLinks.Open(link, item), "Open the item on this website. Edit the list in external-links.json in the module's folder.");
             if (_host.Saved != null)
                 yield return Add("Set as Search Icon", () => _host.SetSavedIcon(item.Id), "Show this saved search with this item's icon in Saved Searches.");
         }
     }
 
     /// <summary>
-    /// The Search's saved searches, a chip each (its icon and name) after the unsaved search's, wrapping onto as many
-    /// rows as they need; the one shown is lit. Click one to show it; right-click a saved one to remove it.
+    /// The Search's saved searches: "Saved Searches:", the shown search's icon, and a dropdown listing Unsaved Search
+    /// then every saved one by name, filled again whenever one is added, removed, renamed or given an icon. Choosing
+    /// one shows it; Remove Saved Search below takes the shown one out.
     /// </summary>
-    internal sealed class SavedSearchBar : Control
+    internal sealed class SavedSearchChoice : Panel
     {
         private const string Heading = "Saved Searches:", Unsaved = "Unsaved Search";
-        private const int ChipHeight = 26, IconSize = 20, Gap = 6, MaxText = 220;
+        private const int RowHeight = 30, IconSize = 24, Gap = 8, MinWidth = 200, MaxText = 320;
 
         private readonly ISearchHost _host;
-        private readonly ContextMenuStrip _menu;
-        // Null for the unsaved search.
-        private readonly List<(Rectangle bounds, SavedSearch saved, string text)> _chips = new List<(Rectangle, SavedSearch, string)>();
-        private int _headingWidth;
-        private int _laidOutWidth = -1;
-        private SavedSearch _menuSaved;
+        private readonly Image _shownIcon;
+        private readonly Dropdown _dropdown;
+        private readonly int _maxWidth;
+        // Each entry's saved search; null for the unsaved one.
+        private readonly Dictionary<string, SavedSearch> _entries = new Dictionary<string, SavedSearch>();
+        private bool _filling;
 
-        public SavedSearchBar(ISearchHost host)
+        public SavedSearchChoice(ISearchHost host, int width)
         {
             _host = host;
-            _menu = new ContextMenuStrip(MenuItems);
+            Size = new Point(width, RowHeight);
+            var font = GameService.Content.DefaultFont16;
+            int headingWidth = (int)Math.Ceiling(font.MeasureString(Heading).Width) + 4;
+            _ = new Label
+            {
+                Parent = this, Location = Point.Zero, Size = new Point(headingWidth, RowHeight), Text = Heading, Font = font,
+                TextColor = ContentService.Colors.ColonialWhite, VerticalAlignment = VerticalAlignment.Middle,
+            };
+            _shownIcon = new Image { Parent = this, Location = new Point(headingWidth + Gap, (RowHeight - IconSize) / 2), Size = new Point(IconSize, IconSize) };
+            int left = _shownIcon.Right + Gap;
+            _maxWidth = Math.Max(MinWidth, width - left);
+            _dropdown = new ScrollingDropdown
+            {
+                Parent = this, Location = new Point(left, (RowHeight - 27) / 2),
+                BasicTooltipText = "Choose a saved search to show it, or Unsaved Search for the one you're typing. Save Search below adds the shown search to the list.",
+            };
+            _dropdown.ValueChanged += (_, e) =>
+            {
+                if (_filling || !_entries.TryGetValue(e.CurrentValue ?? "", out var saved) || saved == _host.Saved) return;
+                _host.ShowSearch(saved);
+            };
+            Refresh();
         }
 
+        /// <summary>Fills the list again from the saved searches, with the shown one chosen.</summary>
         public void Refresh()
         {
-            _laidOutWidth = -1;
-            Layout();
-        }
-
-        protected override void OnResized(ResizedEventArgs e)
-        {
-            base.OnResized(e);
-            Layout();
-        }
-
-        private void Layout()
-        {
-            if (_laidOutWidth == Width) return;
-            _laidOutWidth = Width;
-            _chips.Clear();
-            var font = GameService.Content.DefaultFont14;
-            _headingWidth = (int)Math.Ceiling(GameService.Content.DefaultFont16.MeasureString(Heading).Width) + 10;
-            int x = _headingWidth, y = 0;
-            foreach (var saved in new SavedSearch[] { null }.Concat(_host.SavedSearches))
+            _filling = true;
+            try
             {
-                string text = saved == null ? Unsaved : Fit(saved.Query.Label, font);
-                int width = 4 + IconSize + 6 + (int)Math.Ceiling(font.MeasureString(text).Width) + 8;
-                if (x > _headingWidth && x + width > Width) { x = _headingWidth; y += ChipHeight + 4; }
-                _chips.Add((new Rectangle(x, y, width, ChipHeight), saved, text));
-                x += width + Gap;
+                _entries.Clear();
+                _dropdown.Items.Clear();
+                var font = GameService.Content.DefaultFont14;
+                string chosen = Unsaved;
+                foreach (var saved in new SavedSearch[] { null }.Concat(_host.SavedSearches))
+                {
+                    string text = saved == null ? Unsaved : Fit(saved.Query.Label, font);
+                    // Two saved searches can have the same name: each entry must be its own.
+                    string entry = text;
+                    for (int n = 2; _entries.ContainsKey(entry); n++) entry = $"{text} ({n})";
+                    _entries[entry] = saved;
+                    _dropdown.Items.Add(entry);
+                    if (saved == _host.Saved) chosen = entry;
+                }
+                // As wide as its longest entry (Blish HUD's cuts off what doesn't fit): 5 px left of the text, its arrow right.
+                int widest = (int)Math.Ceiling(_entries.Keys.Max(k => font.MeasureString(k).Width));
+                _dropdown.Width = Math.Min(_maxWidth, Math.Max(MinWidth, widest + 42));
+                _dropdown.SelectedItem = chosen;
+                _shownIcon.Texture = _host.SearchIconOf(_host.Saved);
             }
-            Height = y + ChipHeight;
+            finally { _filling = false; }
         }
 
-        /// <summary>A name cut with "…" so no chip is wider than <see cref="MaxText"/>.</summary>
+        /// <summary>A name cut with "â€¦" so no entry is wider than <see cref="MaxText"/>.</summary>
         private static string Fit(string text, BitmapFont font)
         {
             if (font.MeasureString(text).Width <= MaxText) return text;
-            while (text.Length > 1 && font.MeasureString(text + "…").Width > MaxText) text = text.Substring(0, text.Length - 1);
-            return text.TrimEnd(' ', ',') + "…";
-        }
-
-        private (Rectangle bounds, SavedSearch saved, string text)? ChipAt(Point point)
-        {
-            foreach (var chip in _chips)
-                if (chip.bounds.Contains(point)) return chip;
-            return null;
-        }
-
-        protected override void OnMouseMoved(MouseEventArgs e)
-        {
-            base.OnMouseMoved(e);
-            var chip = ChipAt(RelativeMousePosition);
-            BasicTooltipText = chip == null ? null
-                : chip.Value.saved == null ? "Show the search you're typing, not saved."
-                : $"Saved search: {chip.Value.saved.Query.Label}. Right-click to remove it.";
-        }
-
-        protected override void OnClick(MouseEventArgs e)
-        {
-            base.OnClick(e);
-            if (ChipAt(RelativeMousePosition) is var chip && chip != null && chip.Value.saved != _host.Saved) _host.ShowSearch(chip.Value.saved);
-        }
-
-        protected override void OnRightMouseButtonReleased(MouseEventArgs e)
-        {
-            base.OnRightMouseButtonReleased(e);
-            _menuSaved = ChipAt(RelativeMousePosition)?.saved;
-            if (_menuSaved != null) _menu.Show(GameService.Input.Mouse.Position);
-        }
-
-        private IEnumerable<ContextMenuStripItem> MenuItems()
-        {
-            var saved = _menuSaved;
-            if (saved == null) yield break;
-            var remove = new ContextMenuStripItem("Remove Saved Search") { BasicTooltipText = "Take this search out of Saved Searches." };
-            remove.Click += (_, __) => GameService.Overlay.QueueMainThreadUpdate(___ => _host.RemoveSaved(saved));
-            yield return remove;
-        }
-
-        protected override void DisposeControl()
-        {
-            _menu.Dispose();
-            base.DisposeControl();
-        }
-
-        protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
-        {
-            Layout();
-            var pixel = ContentService.Textures.Pixel;
-            var font = GameService.Content.DefaultFont14;
-            spriteBatch.DrawStringOnCtrl(this, Heading, GameService.Content.DefaultFont16, new Rectangle(0, 0, _headingWidth, ChipHeight),
-                ContentService.Colors.ColonialWhite, false, HorizontalAlignment.Left, VerticalAlignment.Middle);
-            var mouse = RelativeMousePosition;
-            var shown = _host.Saved;
-            foreach (var (rect, saved, text) in _chips)
-            {
-                bool on = saved == shown;
-                spriteBatch.DrawOnCtrl(this, pixel, rect, on ? new Color(0x3A, 0x34, 0x28) : Color.Black * 0.5f);
-                if (MouseOver && rect.Contains(mouse)) spriteBatch.DrawOnCtrl(this, pixel, rect, Color.White * 0.12f);
-                Overlay.Markers.Frame(rect, on ? ContentService.Colors.ColonialWhite : Color.White * 0.2f, 1, (r, c) => spriteBatch.DrawOnCtrl(this, pixel, r, c));
-                spriteBatch.DrawOnCtrl(this, _host.SearchIconOf(saved), new Rectangle(rect.X + 4, rect.Y + (ChipHeight - IconSize) / 2, IconSize, IconSize));
-                spriteBatch.DrawStringOnCtrl(this, text, font, new Rectangle(rect.X + 4 + IconSize + 6, rect.Y, rect.Width - IconSize - 10, rect.Height),
-                    on ? ContentService.Colors.ColonialWhite : Color.White, false, HorizontalAlignment.Left, VerticalAlignment.Middle);
-            }
+            while (text.Length > 1 && font.MeasureString(text + "â€¦").Width > MaxText) text = text.Substring(0, text.Length - 1);
+            return text.TrimEnd(' ', ',') + "â€¦";
         }
     }
 }

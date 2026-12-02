@@ -7,14 +7,11 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Bytex.InventoryCleanup.Overlay
 {
     /// <summary>
-    /// The Refresh button in the game's inventory, left of its Deposit All Materials button and the same size: reads the
-    /// character's bags from the API again. Placed by <see cref="InventoryOverlay"/> in screen pixels, shown only while
-    /// the inventory is tracked and the deposit button was found.
+    /// The Refresh button in the game's inventory, left of the Display in Inventory toggle and as big as the Deposit All
+    /// Materials button: reads the character's bags from the API again. Shown only while Display in Inventory is on.
     /// </summary>
-    internal sealed class RefreshButton : Control
+    internal sealed class RefreshButton : OverlayButton
     {
-        // The gap to the deposit button, as a share of the button's size.
-        private const float Gap = 0.25f;
         // One turn every this many seconds while a load runs.
         private const float TurnSeconds = 1.2f;
 
@@ -27,30 +24,7 @@ namespace Bytex.InventoryCleanup.Overlay
         {
             _arrows = arrows;
             _loading = loading;
-            Visible = false;
-            ZIndex = -9; // over the markers, under Blish HUD's windows
             BasicTooltipText = "Read this character's bags from the GW2 API again. The API can be a few minutes behind.";
-        }
-
-        protected override CaptureType CapturesInput() => CaptureType.Mouse;
-
-        /// <summary>Shows it left of the deposit button (screen pixels), or hides it if there's none.</summary>
-        public void Place(System.Drawing.Rectangle? deposit)
-        {
-            if (deposit is System.Drawing.Rectangle d && d.Width > 0)
-            {
-                float scale = GameService.Graphics.UIScaleMultiplier;
-                int size = Math.Max(1, (int)Math.Round(d.Width / scale));
-                int right = (int)Math.Round((d.X - d.Width * Gap) / scale);
-                var location = new Point(right - size, (int)Math.Round(d.Y / scale));
-                if (Location != location) Location = location;
-                if (Size.X != size || Size.Y != size) Size = new Point(size, size);
-                if (!Visible) Show();
-            }
-            else if (Visible)
-            {
-                Hide();
-            }
         }
 
         public override void DoUpdate(GameTime gameTime)

@@ -204,7 +204,7 @@ namespace Bytex.InventoryCleanup.UI
         /// </param>
         public static Tooltip Create(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf, IEnumerable<Line> where = null)
         {
-            var tooltip = new Tooltip();
+            var tooltip = new CursorTooltip();
             _ = new LinesControl(Lines(slot, result, iconOf, where?.ToList()), Width) { Parent = tooltip };
             return tooltip;
         }
@@ -229,9 +229,13 @@ namespace Bytex.InventoryCleanup.UI
                 Color = Color.LightGray,
                 SpaceBefore = 2,
             };
+            if (Bindings.Text(slot, item) is string binding)
+                yield return new Line { Text = binding, Color = Color.LightGray };
             if (where != null)
                 foreach (var line in where) yield return line;
             else yield return new Line { Text = slot.WhereText, Color = Color.LightGray, Font = content.DefaultFont12 };
+            if (slot.Tabs != null && slot.Tabs.Count > 0)
+                yield return new Line { Text = $"Equipment {(slot.Tabs.Count == 1 ? "template" : "templates")} {string.Join(", ", slot.Tabs)}", Color = Color.LightGray, Font = content.DefaultFont12 };
 
             if (verdict != null)
             {
@@ -250,7 +254,11 @@ namespace Bytex.InventoryCleanup.UI
                     yield return new Line { Separator = true, SpaceBefore = 4 };
                     if (verdict.TradingPost is int tp) yield return new Line { Text = "Trading Post, after fees", Coins = tp, Color = Color.LightGray };
                     if (verdict.Vendor is int vendor) yield return new Line { Text = "Merchant", Coins = vendor, Color = Color.LightGray };
-                    if (verdict.SalvageEstimate is int salvage) yield return new Line { Text = "Salvage, about", Coins = salvage, Color = Color.LightGray };
+                    if (verdict.SalvageEstimate is int salvage)
+                    {
+                        yield return new Line { Text = "Salvage, about", Coins = salvage, Color = Color.LightGray };
+                        foreach (var line in SalvageLines(verdict.SalvageParts, result, iconOf)) yield return line;
+                    }
                     if (slot.Count > 1 && (verdict.TradingPost ?? verdict.Vendor) is int each)
                         yield return new Line { Text = $"All {slot.Count:N0}", Coins = each * slot.Count, Color = Color.LightGray };
                 }
@@ -275,8 +283,69 @@ namespace Bytex.InventoryCleanup.UI
                 yield return new Line { Text = "Also in: " + string.Join(", ", elsewhere.Take(6)) + (elsewhere.Count > 6 ? ", …" : ""), Font = content.DefaultFont12, Color = Color.LightGray, SpaceBefore = 6 };
         }
 
+        /// <summary>
+        /// What one salvage gives on average, each counted material with its share's value ("0.88 × Glob of
+        /// Ectoplasm"), then what else it can give, not counted.
+        /// </summary>
+        private static IEnumerable<Line> SalvageLines(List<SalvagePart> parts, CleanupResult result, Func<int, AsyncTexture2D> iconOf)
+        {
+            if (parts == null) yield break;
+            var font = GameService.Content.DefaultFont12;
+            foreach (var part in parts.Where(p => p.Each != null))
+                yield return new Line
+                {
+                    Text = $"{part.Amount.ToString("0.##", CultureInfo.CurrentCulture)} × {part.Name}",
+                    Coins = (int)Math.Round(part.Each.Value * part.Amount),
+                    Font = font, Color = Color.LightGray, SpaceBefore = 2,
+                    Icon = part.ItemId > 0 && result.Item(part.ItemId) != null ? iconOf(part.ItemId) : null, IconSize = 18,
+                };
+            var others = parts.Where(p => p.Each == null).Select(p => p.Name).Distinct().ToList();
+            if (others.Count > 0)
+                yield return new Line
+                {
+                    Text = "Can also give: " + string.Join(", ", others.Take(6)) + (others.Count > 6 ? ", …" : ""),
+                    Font = font, Color = Color.LightGray, SpaceBefore = 2,
+                };
+        }
+
         /// <summary>"CraftingMaterial" as "Crafting Material".</summary>
         private static string Spaced(string text) =>
             string.IsNullOrEmpty(text) ? "" : string.Concat(text.Select((c, i) => i > 0 && char.IsUpper(c) && !char.IsUpper(text[i - 1]) ? " " + c : c.ToString()));
+    }
+
+    /// <summary>
+    /// A tooltip kept where Wiki Search's hint goes (below and right of the cursor, flipped at the screen's edges), not
+    /// above it where Blish HUD puts its tooltips, and below any module's hint while one is shown. Blish HUD moves it on
+    /// every mouse move and update; each move is put back at once, so it's never drawn anywhere else.
+    /// </summary>
+    internal sealed class CursorTooltip : Tooltip
+    {
+        private bool _placing;
+
+        private void Place()
+        {
+            if (_placing) return;
+            _placing = true;
+            try { Location = ModuleShared.HintBox.NearCursorAfterHints(Size); }
+            finally { _placing = false; }
+        }
+
+        protected override void OnMoved(MovedEventArgs e)
+        {
+            Place();
+            base.OnMoved(e);
+        }
+
+        protected override void OnResized(ResizedEventArgs e)
+        {
+            base.OnResized(e);
+            Place();
+        }
+
+        public override void UpdateContainer(GameTime gameTime)
+        {
+            base.UpdateContainer(gameTime);
+            if (Visible) Place();
+        }
     }
 }

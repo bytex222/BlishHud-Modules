@@ -17,6 +17,8 @@ namespace Bytex.InventoryCleanup.Advice
         public int ExtractAbove = 5000;
         /// <summary>Materials a salvage of fine or masterwork gear gives on average.</summary>
         public double SalvageYield = 2;
+        /// <summary>Below this (copper, the salvage estimate), salvaging isn't worth the trouble.</summary>
+        public int SalvageFrom;
         /// <summary>How many of each material the storage holds; 0 works it out from what's stored.</summary>
         public int MaterialStorageSize;
         /// <summary>Refine a material once there are this many.</summary>
@@ -35,6 +37,8 @@ namespace Bytex.InventoryCleanup.Advice
         public Dictionary<int, List<RecipeUse>> Recipes;
         public Dictionary<int, WikiItem> Wiki;
         public Func<string, int> WikiPageId;
+        /// <summary>What ordinary gear salvages into, from the wiki; null without it.</summary>
+        public SalvageRules Salvage;
         public Overrides Overrides;
         public AdviceOptions Options;
     }
@@ -100,6 +104,11 @@ namespace Bytex.InventoryCleanup.Advice
                 advisor.AddNotes(slot.Verdict, item, slot);
             }
             advisor.AdviseStacks();
+            // A bound item's reason starts with how it's bound, as that limits what can be done with it.
+            foreach (var slot in input.Account.AllSlots)
+                if (slot.Verdict != null && !slot.Verdict.Chosen && input.Items.TryGetValue(slot.ItemId, out var item)
+                    && Bindings.Bound(slot, item) is string bound)
+                    slot.Verdict.Reason = $"{bound.Replace("Bound", "bound")}. {slot.Verdict.Reason}";
         }
 
         // ---- The rules ----
@@ -329,15 +338,32 @@ namespace Bytex.InventoryCleanup.Advice
                 return new Verdict(AdviceKind.SellOnTradingPost, salvage is int s && salvageable
                     ? $"Sells for {Advices.Coins(tp)} after fees; salvaging gives about {Advices.Coins(s)}."
                     : $"Sells for {Advices.Coins(tp)} after fees.");
-            if (salvageable)
-                return new Verdict(AdviceKind.Salvage, salvage is int s2
-                    ? $"Salvaging gives about {Advices.Coins(s2)} in materials{(tradingPost is int tp2 ? $"; it sells for {Advices.Coins(tp2)}" : "")}."
-                    : "Salvage it for materials.");
+            // Why the Trading Post isn't advised though others like it are traded, said first, as its price would
+            // otherwise make the advice look wrong: this one's bound, or the price is under Sell on Trading Post From.
+            bool cheap = tradingPost is int low && low < _options.SellThreshold;
+            string bound = BoundNote(item, slot) ?? (cheap
+                ? $"It sells for only {Advices.Coins(tradingPost.Value)} after fees, under Sell on Trading Post From ({Advices.Coins(_options.SellThreshold)})."
+                : null);
+            // Salvaged unless a merchant pays more than the materials are worth, or they're worth less than Salvage From.
+            bool worthSalvaging = !(salvage is int under && under < _options.SalvageFrom);
+            if (salvageable && worthSalvaging && !(salvage is int less && less < vendor))
+                return new Verdict(AdviceKind.Salvage, Noted(bound, salvage is int s2
+                    ? $"Salvaging gives about {Advices.Coins(s2)} in materials{(!cheap && tradingPost is int tp2 ? $"; it sells for {Advices.Coins(tp2)}" : "")}."
+                    : "Salvage it for materials."));
             if (tradingPost is int tp3 && tp3 > vendor)
                 return new Verdict(AdviceKind.SellOnTradingPost, $"Sells for {Advices.Coins(tp3)} after fees.");
+            string tooLittle = salvageable && !worthSalvaging
+                ? $"Salvaging gives only about {Advices.Coins(salvage.Value)}, under Salvage From ({Advices.Coins(_options.SalvageFrom)})"
+                : null;
+            if (vendor > 0 && tooLittle != null)
+                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"{tooLittle}; a merchant pays {Advices.Coins(vendor)}."));
+            if (tooLittle != null)
+                return new Verdict(AdviceKind.Delete, Noted(bound, $"{tooLittle}, and it can't be sold."));
+            if (vendor > 0 && salvageable && salvage is int s3)
+                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"A merchant pays {Advices.Coins(vendor)}, more than salvaging gives (about {Advices.Coins(s3)})."));
             if (vendor > 0)
-                return new Verdict(AdviceKind.SellToVendor, $"Can't be salvaged; a merchant pays {Advices.Coins(vendor)}.");
-            return new Verdict(AdviceKind.Keep, "Can't be salvaged or sold.");
+                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"Can't be salvaged; a merchant pays {Advices.Coins(vendor)}."));
+            return new Verdict(AdviceKind.Keep, Noted(bound, "Can't be salvaged or sold."));
         }
 
         private Verdict Refine(ItemInfo item)
@@ -382,7 +408,7 @@ namespace Bytex.InventoryCleanup.Advice
             if (!item.AlwaysBound && slot.Binding == null) return null; // tradeable but unpriced: leave it
             // Account-bound items with a merchant price and no other use the data knows of.
             if (!string.IsNullOrEmpty(Clean(item.Description)) && (item.Type == "Trophy" || item.Type == "Gizmo")) return null;
-            return new Verdict(AdviceKind.SellToVendor, $"Its only use is selling it to a merchant, for {Advices.Coins(item.VendorValue)}.");
+            return new Verdict(AdviceKind.SellToVendor, Noted(BoundNote(item, slot), $"Its only use is selling it to a merchant, for {Advices.Coins(item.VendorValue)}."));
         }
 
         private Verdict CollectionOnly(ItemInfo item)
@@ -416,8 +442,11 @@ namespace Bytex.InventoryCleanup.Advice
             int vendor = CanVendor(item) ? item.VendorValue : 0;
             if (tp is int value && value >= Math.Max(_options.SellThreshold, vendor + 1))
                 return new Verdict(AdviceKind.SellOnTradingPost, $"{why} It sells for {Advices.Coins(value)} after fees.");
+            string bound = BoundNote(item, slot);
+            if (bound != null) why += " " + bound;
             if (vendor > 0) return new Verdict(AdviceKind.SellToVendor, $"{why} A merchant pays {Advices.Coins(vendor)}.");
-            if (item.IsEquipment && CanSalvage(item)) return new Verdict(AdviceKind.Salvage, $"{why} Salvage it for materials.");
+            if (item.IsEquipment && CanSalvage(item) && !(SalvageEstimate(item) is int under && under < _options.SalvageFrom))
+                return new Verdict(AdviceKind.Salvage, $"{why} Salvage it for materials.");
             if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Historical)
                 return new Verdict(AdviceKind.Keep, $"{why} It can't be got again, though, so keep it if you like it.");
             return new Verdict(AdviceKind.Delete, $"{why} It can't be sold or salvaged.");
@@ -432,6 +461,19 @@ namespace Bytex.InventoryCleanup.Advice
 
         private bool Tradeable(ItemInfo item, Slot slot) =>
             !item.AlwaysBound && slot.Binding == null && _in.Prices.ContainsKey(item.Id);
+
+        /// <summary>
+        /// For a bound item whose unbound copies are traded: "It can't go on the Trading Post, where unbound ones sell
+        /// for 1g after fees." (the reason already starts with how it's bound). Null otherwise.
+        /// </summary>
+        private string BoundNote(ItemInfo item, Slot slot)
+        {
+            if (Tradeable(item, slot) || !(Bindings.Bound(slot, item) is string bound)) return null;
+            if (!(TradingPostValue(item.Id) is int value)) return null;
+            return $"It can't go on the Trading Post, where unbound ones sell for {Advices.Coins(value)} after fees.";
+        }
+
+        private static string Noted(string note, string reason) => note == null ? reason : note + " " + reason;
 
         private bool UsedInCrafting(ItemInfo item) =>
             _in.Recipes.TryGetValue(item.Id, out var recipes) && recipes.Count > 0
@@ -449,26 +491,112 @@ namespace Bytex.InventoryCleanup.Advice
 
         /// <summary>
         /// What salvaging one gives, roughly: for rare and exotic gear of level 68 and up, its ectoplasm (gw2stacks'
-        /// reckoning); for others, the wiki's salvage materials at their Trading Post value times Salvage Yield.
+        /// reckoning); for others, the materials it gives (see <see cref="SalvageMaterials"/>) at their Trading Post
+        /// value times Salvage Yield.
         /// </summary>
-        private int? SalvageEstimate(ItemInfo item)
+        private int? SalvageEstimate(ItemInfo item) => SalvageEstimate(item, null);
+
+        /// <param name="parts">Filled with what the estimate counts, each material's share, and what else it can give.</param>
+        private int? SalvageEstimate(ItemInfo item, List<SalvagePart> parts)
         {
             if (!CanSalvage(item)) return null;
+            var materials = SalvageMaterials(item);
             if ((item.Rarity == "Rare" || item.Rarity == "Exotic") && item.Level >= MinEctoLevel && TradingPostValue(Ectoplasm) is int ecto)
+            {
+                if (parts != null)
+                {
+                    parts.Add(new SalvagePart { ItemId = Ectoplasm, Name = NameOf(Ectoplasm, "Glob of Ectoplasm"), Amount = EctoPerSalvage, Each = ecto });
+                    // The rest of what it gives isn't counted: next to the ectoplasm it's worth little.
+                    foreach (var (id, page) in materials.Where(m => m.id != Ectoplasm))
+                        parts.Add(new SalvagePart { ItemId = id, Name = NameOf(id, page) });
+                }
                 return Math.Max(0, (int)Math.Round(ecto * EctoPerSalvage) - SalvageKitCost);
+            }
 
-            if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.SalvagesInto == null) return null;
-            var values = wiki.SalvagesInto.Select(page => _in.WikiPageId(page)).Where(id => id > 0)
-                .Select(TradingPostValue).Where(v => v != null).Select(v => v.Value).ToList();
-            if (values.Count == 0) return null;
-            return Math.Max(0, (int)Math.Round(values.Average() * _options.SalvageYield) - SalvageKitCost);
+            var priced = new List<(int id, string page, int each)>();
+            var unpriced = new List<(int id, string page)>();
+            foreach (var (id, page) in materials)
+            {
+                if (id > 0 && TradingPostValue(id) is int each) priced.Add((id, page, each));
+                else unpriced.Add((id, page));
+            }
+            if (priced.Count == 0) return null;
+            // One of the materials, Salvage Yield times: each listed one's share of that on average.
+            double share = _options.SalvageYield / priced.Count;
+            if (parts != null)
+            {
+                foreach (var (id, page, each) in priced) parts.Add(new SalvagePart { ItemId = id, Name = NameOf(id, page), Amount = share, Each = each });
+                foreach (var (id, page) in unpriced) parts.Add(new SalvagePart { ItemId = id, Name = NameOf(id, page) });
+            }
+            return Math.Max(0, (int)Math.Round(priced.Average(p => p.each) * _options.SalvageYield) - SalvageKitCost);
         }
+
+        /// <summary>
+        /// The materials salvaging the item can give: those its wiki page lists; else, as most gear pages don't say,
+        /// those whose own pages say they're salvaged from gear of its kind and level (<see cref="SalvageRules"/>).
+        /// Game id 0 where the wiki didn't give one.
+        /// </summary>
+        private List<(int id, string page)> SalvageMaterials(ItemInfo item)
+        {
+            if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.SalvagesInto != null && wiki.SalvagesInto.Count > 0)
+                return wiki.SalvagesInto.Select(page => (_in.WikiPageId(page), page)).ToList();
+            var rules = _in.Salvage;
+            if (rules == null) return new List<(int, string)>();
+
+            string kind = item.Type switch
+            {
+                "Weapon" => "weapon",
+                "Back" => "back item",
+                "Trinket" => "trinket",
+                "Armor" => item.Details?.WeightClass switch
+                {
+                    "Light" => "light armor",
+                    "Medium" => "medium armor",
+                    "Heavy" => "heavy armor",
+                    _ => null,
+                },
+                _ => null,
+            };
+            if (kind == null) return new List<(int, string)>();
+            List<SalvageRule> Matching(string k) => rules.Materials.Where(r => r.Kinds.Contains(k) && item.Level >= r.MinLevel && item.Level <= r.MaxLevel).ToList();
+            var found = Matching(kind);
+            // Back items give leather as medium armor does (the wiki's Salvage page); the leathers' pages name them only
+            // at the top levels.
+            if (found.Count == 0 && kind == "back item") found = Matching("medium armor");
+            if (kind == "weapon")
+            {
+                // Logs, ore or either, by weapon type (the Salvage page); a type it doesn't list may give either.
+                string type = (item.Details?.Type ?? "").ToLowerInvariant();
+                if (!rules.Weapons.TryGetValue(type, out string gives) && WeaponAliases.TryGetValue(type, out string alias)) rules.Weapons.TryGetValue(alias, out gives);
+                if (gives == "log") found = found.Where(r => r.Page.EndsWith(" Log", StringComparison.OrdinalIgnoreCase)).ToList();
+                else if (gives == "ore") found = found.Where(r => r.Page.EndsWith(" Ore", StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+            return found.GroupBy(r => r.Id).Select(g => (g.Key, g.First().Page)).ToList();
+        }
+
+        // The API's weapon types the wiki names otherwise.
+        private static readonly Dictionary<string, string> WeaponAliases = new Dictionary<string, string>
+        {
+            ["speargun"] = "harpoongun",
+            ["harpoon"] = "spear",
+        };
+
+        /// <summary>An item's name in the chosen language if its details are loaded, else its wiki page's (English).</summary>
+        private string NameOf(int id, string fallback) =>
+            id > 0 && _in.Items.TryGetValue(id, out var info) && !string.IsNullOrEmpty(info.Name) ? info.Name : fallback;
 
         private void AddValues(Verdict verdict, ItemInfo item, Slot slot)
         {
             verdict.Vendor = CanVendor(item) && item.VendorValue > 0 ? item.VendorValue : (int?)null;
             verdict.TradingPost = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
-            verdict.SalvageEstimate = item.IsEquipment ? SalvageEstimate(item) : null;
+            verdict.SalvageParts = null;
+            if (item.IsEquipment)
+            {
+                var parts = new List<SalvagePart>();
+                verdict.SalvageEstimate = SalvageEstimate(item, parts);
+                if (verdict.SalvageEstimate != null && parts.Count > 0) verdict.SalvageParts = parts;
+            }
+            else verdict.SalvageEstimate = null;
         }
 
         private void AddNotes(Verdict verdict, ItemInfo item, Slot slot)

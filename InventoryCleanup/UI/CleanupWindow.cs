@@ -69,6 +69,15 @@ namespace Bytex.InventoryCleanup.UI
         private readonly AsyncTexture2D _searchIcon;
         // The magnifier with a heart: a saved search without an item's icon.
         private readonly AsyncTexture2D _savedIcon;
+        // The backpack for each character, bundled with the module.
+        private readonly AsyncTexture2D _inventoryIcon;
+        // The bag for material storage, bundled too.
+        private readonly AsyncTexture2D _bagIcon;
+        // The walkthrough's list, the shared slots' key and the bank's chest, bundled for the same reason: from Blish
+        // HUD's asset cache they sometimes never showed (see InventoryCleanupModule.IconOf).
+        private readonly AsyncTexture2D _walkthroughIcon;
+        private readonly AsyncTexture2D _sharedSlotsIcon;
+        private readonly AsyncTexture2D _bankIcon;
         // The unsaved search; a saved one keeps its own query.
         private SearchQuery _query;
         private SearchView _searchView;
@@ -79,11 +88,17 @@ namespace Bytex.InventoryCleanup.UI
 
         public CleanupResult Result => _host.Loader.Current;
 
-        public CleanupWindow(ICleanupHost host, Texture2D emblem, Texture2D searchIcon, Texture2D savedIcon)
+        public CleanupWindow(ICleanupHost host, Texture2D emblem, Texture2D searchIcon, Texture2D savedIcon, Texture2D inventoryIcon, Texture2D bagIcon,
+            Texture2D walkthroughIcon, Texture2D sharedSlotsIcon, Texture2D bankIcon)
         {
             _host = host;
             _searchIcon = searchIcon;
             _savedIcon = savedIcon;
+            _inventoryIcon = inventoryIcon;
+            _bagIcon = bagIcon;
+            _walkthroughIcon = walkthroughIcon;
+            _sharedSlotsIcon = sharedSlotsIcon;
+            _bankIcon = bankIcon;
             _query = new SearchQuery { Grouping = host.DefaultGrouping };
             // Blish HUD's standard window layout (its window guide's regions), on its own bundled background, which is
             // loaded at once: WindowBase2 reads the texture's size when it's built.
@@ -133,13 +148,15 @@ namespace Bytex.InventoryCleanup.UI
                 Parent = _window, Location = new Point(left, 34), Size = new Point(width, 16),
                 Font = GameService.Content.DefaultFont12, WrapText = true, TextColor = Color.LightGray, VerticalAlignment = VerticalAlignment.Top,
             };
-            _chips = new AdviceChips(_hidden) { Parent = _window, Location = new Point(left, 54), Size = new Point(width, 74) };
+            // As tall as its rows of chips (see AdviceChips.Layout); the view below follows it.
+            _chips = new AdviceChips(_hidden) { Parent = _window, Location = new Point(left, 54), Size = new Point(width, AdviceChips.ChipHeight) };
             _chips.Changed += () =>
             {
                 if (IsSearch) QueueSearch();
                 else _content?.Invalidate();
             };
-            _view = new Panel { Parent = _window, Location = new Point(left, 132), Size = new Point(width, area.Height - 132) };
+            _view = new Panel { Parent = _window, Location = new Point(left, _chips.Bottom + 4), Size = new Point(width, area.Height - _chips.Bottom - 4) };
+            _chips.Resized += (_, __) => PlaceView();
 
             _host.Loader.Updated += Loader_Updated;
             _host.Overrides.Changed += OnOverridesChanged;
@@ -213,7 +230,7 @@ namespace Bytex.InventoryCleanup.UI
             var result = Result;
             string problems = result == null ? "" : string.Join(" ", result.Problems);
             SetStatus(result?.FromCache == true
-                    ? $"Saved list from {result.Account.LoadedUtc.ToLocalTime():g}, no advice yet. "
+                    ? $"Saved list from {result.Account.LoadedUtc.ToLocalTime():g}{(result.HasAdvice ? ", with its advice" : ", no advice yet")}. "
                       + (!string.IsNullOrEmpty(_host.Loader.Status) ? _host.Loader.Status : _host.Loader.Loading ? "Reading your items again…" : "Refresh to read your items again.")
                 : !string.IsNullOrEmpty(_host.Loader.Status) ? _host.Loader.Status
                 : result == null ? (_host.Loader.CanRead ? "Loading…" : "Add an API key with the account, characters and inventories permissions in Blish HUD's settings.")
@@ -237,8 +254,16 @@ namespace Bytex.InventoryCleanup.UI
             if (_status.Height == height) return;
             _status.Height = height;
             _chips.Top = _status.Bottom + 4;
-            _view.Top = _chips.Bottom + 4;
-            _view.Height = _window.ContentRegion.Height - _view.Top;
+            PlaceView();
+        }
+
+        /// <summary>Puts the view right below the chips, filling the rest of the window.</summary>
+        private void PlaceView()
+        {
+            int top = _chips.Bottom + 4;
+            if (_view.Top == top) return;
+            _view.Top = top;
+            _view.Height = _window.ContentRegion.Height - top;
             if (_content != null) _content.Size = _view.Size;
         }
 
@@ -248,18 +273,18 @@ namespace Bytex.InventoryCleanup.UI
             // The Search first (its saved searches are in its view), then the walkthrough and the places.
             var search = AddPlace(SearchKey, "Search", _searchIcon, 0);
             search.BasicTooltipText = "Find items anywhere on your account: bags, equipped gear, bank, material storage, Legendary Armory and the Trading Post.";
-            AddPlace(Walkthrough, "Walkthrough", AsyncTexture2D.FromAssetId(SettingsWindow.Icons.List), result == null ? 0 : result.Counts().Where(c => Advices.IsAction(c.Key)).Sum(c => c.Value));
+            AddPlace(Walkthrough, "Walkthrough", _walkthroughIcon, result == null ? 0 : result.Counts().Where(c => Advices.IsAction(c.Key)).Sum(c => c.Value));
             foreach (var place in Ordered(result))
             {
                 int actions = place.Slots.Count(s => s.Verdict != null && Advices.IsAction(s.Verdict.Advice));
-                int icon = place.Kind switch
+                var icon = place.Kind switch
                 {
-                    PlaceKind.SharedSlots => SettingsWindow.Icons.Key,
-                    PlaceKind.Bank => SettingsWindow.Icons.Chest,
-                    PlaceKind.Materials => SettingsWindow.Icons.Bag,
-                    _ => SettingsWindow.Icons.Inventory,
+                    PlaceKind.SharedSlots => _sharedSlotsIcon,
+                    PlaceKind.Bank => _bankIcon,
+                    PlaceKind.Materials => _bagIcon,
+                    _ => _inventoryIcon,
                 };
-                AddPlace(Key(place), place.Name, AsyncTexture2D.FromAssetId(icon), actions);
+                AddPlace(Key(place), place.Name, icon, actions);
             }
         }
 
@@ -334,13 +359,43 @@ namespace Bytex.InventoryCleanup.UI
             if (place.Kind == PlaceKind.Character) BuildViewChoice(place, view, width);
             var sections = view != BagView.Collapsed ? place.Sections
                 : place.Sections.Select(s => new Section { Place = s.Place, Title = s.Title, IconItemId = s.IconItemId, Slots = s.Slots.Where(slot => !slot.IsEmpty).ToList() });
-            var grid = new SlotGrid(this, sections) { Parent = _content, Width = width, Highlight = _highlight, ShowHeadings = view == BagView.ShowBags };
-            grid.SlotClicked += slot => grid.Highlight = grid.Highlight == slot ? null : slot;
+            var grids = new List<SlotGrid> { new SlotGrid(this, sections) { Parent = _content, Width = width, Highlight = _highlight, ShowHeadings = view == BagView.ShowBags } };
+            // Under a character's bags, what it wears now and its bags, as the game's Equipment panel groups them.
+            if (place.Kind == PlaceKind.Character && EquippedSections(place) is List<Section> equipped && equipped.Count > 0)
+                grids.Add(new SlotGrid(this, equipped) { Parent = _content, Width = width, Highlight = _highlight, ShowHeadings = true, ShowSectionCounts = false });
+            foreach (var grid in grids)
+                grid.SlotClicked += slot =>
+                {
+                    var chosen = grid.Highlight == slot ? null : slot;
+                    foreach (var other in grids) other.Highlight = chosen;
+                };
             if (_highlight != null)
+                foreach (var grid in grids)
+                {
+                    var bounds = grid.BoundsOf(_highlight);
+                    if (bounds == Rectangle.Empty) continue;
+                    _content.VerticalScrollOffset = Math.Max(0, grid.Top + bounds.Y - 60);
+                    break;
+                }
+        }
+
+        /// <summary>
+        /// A character's equipped gear (worn now, in the game's slot order) and bags, under headings by kind: "Equipped
+        /// Armor", …, "Equipped Bags". Made for the view only: the slots keep their own section.
+        /// </summary>
+        private static List<Section> EquippedSections(Place place)
+        {
+            if (place.Equipment == null) return null;
+            var sections = new List<Section>();
+            var gear = place.Equipment.Slots.Where(s => !s.IsEmpty && s.EquipSlot != null && s.EquippedNow).ToList();
+            foreach (string group in EquipSlots.Groups)
             {
-                var bounds = grid.BoundsOf(_highlight);
-                if (bounds != Rectangle.Empty) _content.VerticalScrollOffset = Math.Max(0, bounds.Y - 60);
+                var slots = gear.Where(s => EquipSlots.GroupOf(s.EquipSlot) == group).OrderBy(s => EquipSlots.Order(s.EquipSlot)).ToList();
+                if (slots.Count > 0) sections.Add(new Section { Place = place.Equipment, Title = $"Equipped {group}", Slots = slots });
             }
+            var bags = place.Equipment.Sections.FirstOrDefault(s => s.Title == Section.EquippedBags);
+            if (bags != null && bags.Slots.Count > 0) sections.Add(new Section { Place = place.Equipment, Title = Section.EquippedBags, Slots = bags.Slots.ToList() });
+            return sections;
         }
 
         private static readonly Dictionary<BagView, string> ViewLabels = new Dictionary<BagView, string>
@@ -359,7 +414,7 @@ namespace Bytex.InventoryCleanup.UI
                 Parent = row, Location = new Point(0, 0), Size = new Point(60, 30), Text = "View:",
                 Font = GameService.Content.DefaultFont16, VerticalAlignment = VerticalAlignment.Middle,
             };
-            var dropdown = new Dropdown
+            var dropdown = new ScrollingDropdown
             {
                 Parent = row, Location = new Point(64, 3), Width = 160,
                 BasicTooltipText = "Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.",
@@ -397,7 +452,7 @@ namespace Bytex.InventoryCleanup.UI
                 Parent = row, Location = new Point(0, 0), Size = new Point(60, 30), Text = "Show:",
                 Font = GameService.Content.DefaultFont16, VerticalAlignment = VerticalAlignment.Middle,
             };
-            var dropdown = new Dropdown
+            var dropdown = new ScrollingDropdown
             {
                 Parent = row, Location = new Point(64, 3), Width = 260,
                 BasicTooltipText = "Show the steps for every character, the shared slots, the bank and material storage, or for one of them.",
@@ -591,7 +646,7 @@ namespace Bytex.InventoryCleanup.UI
 
         public void SetCounts(Dictionary<AdviceKind, int> counts) => _chips.Counts = counts;
 
-        // A saved search's name or icon changed: the Search's row of saved searches is laid out again, the rest left as it is.
+        // A saved search was added, removed, renamed or given an icon: the Search's dropdown of saved searches is filled again, the rest left as it is.
         private void SavedSearches_Changed() => GameService.Overlay.QueueMainThreadUpdate(_ =>
         {
             if (!ModuleLifetime.Ended && _window.Visible) _searchView?.SavedChanged();
@@ -600,7 +655,8 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>Shows the slot in its place's view, framed.</summary>
         public void GoTo(Slot slot)
         {
-            _selected = Key(slot.Place);
+            // Equipped gear is shown under its character's bags.
+            _selected = slot.Place.Kind == PlaceKind.Equipment ? Key(new Place { Kind = PlaceKind.Character, Name = slot.Place.Name }) : Key(slot.Place);
             _highlight = slot;
             Rebuild();
         }
@@ -651,6 +707,9 @@ namespace Bytex.InventoryCleanup.UI
                 yield return Add("Copy Chat Link", () => _ = ClipboardUtil.WindowsClipboardService.SetTextAsync(item.ChatLink),
                     "Copy the item's chat link, to paste in chat.");
             yield return Add("Open Wiki", () => OpenWiki(item), "Open the item's page on the official wiki in your browser.");
+            // The websites from external-links.json, in every view's menu.
+            foreach (var link in Links.All)
+                yield return Add(link.Name, () => ExternalLinks.Open(link, item), "Open the item on this website. Edit the list in external-links.json in the module's folder.");
         }
 
         private void OpenWiki(ItemInfo item)
@@ -686,8 +745,8 @@ namespace Bytex.InventoryCleanup.UI
     /// </summary>
     internal sealed class AdviceChips : Control
     {
-        private const int ChipHeight = 22;
-        private const int Gap = 6;
+        public const int ChipHeight = 22;
+        private const int Gap = 6, RowGap = 4;
 
         private readonly HashSet<AdviceKind> _hidden;
         private readonly List<(Rectangle bounds, AdviceKind advice)> _chips = new List<(Rectangle, AdviceKind)>();
@@ -719,10 +778,12 @@ namespace Bytex.InventoryCleanup.UI
             {
                 string text = $"{Advices.Label(advice)} {_counts[advice]}";
                 int width = (int)font.MeasureString(text).Width + 16;
-                if (x > 0 && x + width > Width) { x = 0; y += ChipHeight + 4; }
+                if (x > 0 && x + width > Width) { x = 0; y += ChipHeight + RowGap; }
                 _chips.Add((new Rectangle(x, y, width, ChipHeight), advice));
                 x += width + Gap;
             }
+            // Only as tall as its rows, one when there are none ("Nothing to do here.").
+            Height = y + ChipHeight;
         }
 
         private void Apply()
