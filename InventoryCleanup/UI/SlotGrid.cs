@@ -43,7 +43,8 @@ namespace Bytex.InventoryCleanup.UI
         private readonly List<Section> _sections;
         private readonly ContextMenuStrip _menu;
         private readonly List<(Rectangle bounds, Slot slot)> _slots = new List<(Rectangle, Slot)>();
-        private readonly List<(Rectangle bounds, Section section)> _headers = new List<(Rectangle, Section)>();
+        // Each heading's place, section, title and count, worked out in the layout rather than every frame.
+        private readonly List<(Rectangle bounds, Section section, string title, string count)> _headers = new List<(Rectangle, Section, string, string)>();
         private int _laidOutWidth = -1;
         private Slot _hovered;
         private Slot _menuSlot;
@@ -114,7 +115,7 @@ namespace Bytex.InventoryCleanup.UI
             }
             foreach (var section in _sections)
             {
-                _headers.Add((new Rectangle(0, y, Width, HeaderHeight), section));
+                _headers.Add((new Rectangle(0, y, Width, HeaderHeight), section, TitleOf(section), CountOf(section)));
                 y += HeaderHeight;
                 for (int i = 0; i < section.Slots.Count; i++)
                 {
@@ -179,6 +180,18 @@ namespace Bytex.InventoryCleanup.UI
             base.DisposeControl();
         }
 
+        /// <summary>A heading's title: the section's, with its bag's name after it.</summary>
+        private string TitleOf(Section section)
+        {
+            var item = section.IconItemId > 0 ? _host.Result?.Item(section.IconItemId) : null;
+            return item != null ? $"{section.Title}: {item.Name}" : section.Title;
+        }
+
+        /// <summary>"12 of 20 slots used"; for material storage, "37 of 52 stored".</summary>
+        private static string CountOf(Section section) => section.Place.Kind == PlaceKind.Materials
+            ? $"{section.Slots.Count(s => s.Count > 0)} of {section.Slots.Count} stored"
+            : $"{section.Slots.Count(s => !s.IsEmpty)} of {section.Slots.Count} slots used";
+
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
         {
             Layout();
@@ -189,7 +202,7 @@ namespace Bytex.InventoryCleanup.UI
             var visible = VisibleArea();
             visible.Inflate(0, SlotSize + Gap);
 
-            foreach (var (rect, section) in _headers)
+            foreach (var (rect, section, title, count) in _headers)
             {
                 if (!rect.Intersects(visible)) continue;
                 int left = 0;
@@ -198,13 +211,6 @@ namespace Bytex.InventoryCleanup.UI
                     spriteBatch.DrawOnCtrl(this, _host.IconOf(section.IconItemId), new Rectangle(0, rect.Y + 2, 20, 20));
                     left = 26;
                 }
-                string title = section.Title;
-                var item = section.IconItemId > 0 ? _host.Result?.Item(section.IconItemId) : null;
-                if (item != null) title += $": {item.Name}";
-                int used = section.Slots.Count(s => !s.IsEmpty);
-                string count = section.Place.Kind == PlaceKind.Materials
-                    ? $"{section.Slots.Count(s => s.Count > 0)} of {section.Slots.Count} stored"
-                    : $"{used} of {section.Slots.Count} slots used";
                 spriteBatch.DrawStringOnCtrl(this, title, content.DefaultFont16, new Rectangle(left, rect.Y, rect.Width - left, rect.Height - 4),
                     ContentService.Colors.ColonialWhite, false, HorizontalAlignment.Left, VerticalAlignment.Middle);
                 if (ShowSectionCounts) spriteBatch.DrawStringOnCtrl(this, count, content.DefaultFont12, new Rectangle(0, rect.Y, rect.Width - 4, rect.Height - 4),

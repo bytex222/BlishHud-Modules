@@ -222,7 +222,7 @@ namespace Bytex.InventoryCleanup.UI
                 Color = Rarity.ColorOf(item?.Rarity),
                 Icon = iconOf(slot.ItemId),
             };
-            string kind = item == null ? "" : $"{item.Rarity} {Spaced(item.Details?.Type is string d && d != "Default" && d != "None" ? d : item.Type)}";
+            string kind = item == null ? "" : $"{item.Rarity} {ItemSearch.Spaced(item.Details?.Type is string d && d != "Default" && d != "None" ? d : item.Type)}";
             yield return new Line
             {
                 Text = (slot.Count > 1 ? $"{slot.Count:N0} × " : "") + kind + (item?.Level > 0 ? $", level {item.Level}" : ""),
@@ -307,10 +307,6 @@ namespace Bytex.InventoryCleanup.UI
                     Font = font, Color = Color.LightGray, SpaceBefore = 2,
                 };
         }
-
-        /// <summary>"CraftingMaterial" as "Crafting Material".</summary>
-        private static string Spaced(string text) =>
-            string.IsNullOrEmpty(text) ? "" : string.Concat(text.Select((c, i) => i > 0 && char.IsUpper(c) && !char.IsUpper(text[i - 1]) ? " " + c : c.ToString()));
     }
 
     /// <summary>

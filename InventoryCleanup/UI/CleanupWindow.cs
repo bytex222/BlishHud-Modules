@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using Blish_HUD;
 using Blish_HUD.Content;
@@ -49,6 +48,13 @@ namespace Bytex.InventoryCleanup.UI
         private const string SearchKey = "\u0001search"; // the unsaved search's
         private const string SavedPrefix = "\u0001saved:"; // a saved search's, followed by its id
         private const int SideWidth = 200;
+        // The top bar: the search box and its buttons, the status line under them, and the gaps between.
+        private const int SearchBoxWidth = 240, ClearWidth = 70, RefreshWidth = 110, SettingsWidth = 90, BarGap = 5, RowGap = 4;
+        private const int ButtonRowHeight = 32;
+        // A highlighted slot is scrolled to this far below the view's top, so its heading shows.
+        private const int HighlightMargin = 60;
+        // A copy's "Copied" stays on the status line this long.
+        private static readonly TimeSpan CopiedFor = TimeSpan.FromSeconds(3);
 
         private readonly ICleanupHost _host;
         private readonly StandardWindow _window;
@@ -58,8 +64,8 @@ namespace Bytex.InventoryCleanup.UI
         private readonly AdviceChips _chips;
         private readonly Panel _view;
         private readonly HashSet<AdviceKind> _hidden = new HashSet<AdviceKind>();
-        // The walkthrough's steps marked done, for this session.
-        private readonly HashSet<AdviceKind> _done = new HashSet<AdviceKind>();
+        // The walkthrough's steps marked done, for this session: by what it showed (a place's key, or null for all) and the advice.
+        private readonly HashSet<(string place, AdviceKind advice)> _done = new HashSet<(string, AdviceKind)>();
         private string _selected = Walkthrough;
         // The place the walkthrough shows (a character, the shared slots, bank or material storage); null for all.
         private string _walkthroughPlace;
@@ -78,8 +84,14 @@ namespace Bytex.InventoryCleanup.UI
         private readonly AsyncTexture2D _walkthroughIcon;
         private readonly AsyncTexture2D _sharedSlotsIcon;
         private readonly AsyncTexture2D _bankIcon;
-        // The unsaved search; a saved one keeps its own query.
+        // The unsaved search.
         private SearchQuery _query;
+        // While a saved search is shown, a copy of its query, so changing it doesn't change the saved one: the first
+        // change makes it the unsaved search (EditedFrom).
+        private SearchQuery _savedCopy;
+        private SavedSearch _editedFrom;
+        // Where the Search was scrolled to, kept while another view is shown.
+        private int _searchScroll;
         private SearchView _searchView;
         private bool _searchQueued;
         // Set while the window itself puts a search's text in the box, which isn't the player typing.
@@ -120,12 +132,12 @@ namespace Bytex.InventoryCleanup.UI
             _places = new Menu { Parent = side, Width = SideWidth - 10, MenuItemHeight = 30, CanSelect = true };
 
             int left = SideWidth + 12, width = area.Width - left - 4;
-            _search = new TextBox { Parent = _window, Location = new Point(left, 2), Width = 240, PlaceholderText = PlacePlaceholder };
+            _search = new TextBox { Parent = _window, Location = new Point(left, 2), Width = SearchBoxWidth, PlaceholderText = PlacePlaceholder };
             _search.TextChanged += Search_TextChanged;
             _search.EnterPressed += Search_EnterPressed;
             var clear = new StandardButton
             {
-                Parent = _window, Location = new Point(left + 245, 0), Width = 70, Text = "Clear",
+                Parent = _window, Location = new Point(_search.Right + BarGap, 0), Width = ClearWidth, Text = "Clear",
                 BasicTooltipText = "Empty the search box.",
             };
             clear.Click += (_, __) =>
@@ -135,30 +147,32 @@ namespace Bytex.InventoryCleanup.UI
             };
             var refresh = new StandardButton
             {
-                Parent = _window, Location = new Point(left + 320, 0), Width = 110, Text = "Refresh",
+                Parent = _window, Location = new Point(clear.Right + BarGap, 0), Width = RefreshWidth, Text = "Refresh",
                 BasicTooltipText = "Read your bags, bank and material storage again. The GW2 API updates them every few minutes, so very recent changes may not show yet.",
             };
             refresh.Click += (_, __) => _ = _host.Loader.RefreshAsync();
             var settings = new StandardButton
             {
-                Parent = _window, Location = new Point(left + 435, 0), Width = 90, Text = "Settings",
+                Parent = _window, Location = new Point(refresh.Right + BarGap, 0), Width = SettingsWidth, Text = "Settings",
                 BasicTooltipText = "Open Inventory Cleanup's settings: Display in Inventory, prices, and the items you chose to keep.",
             };
             settings.Click += (_, __) => _host.OpenSettings();
             // A line of its own under the search box and buttons, as tall as its text needs (see LayOut).
             _status = new Label
             {
-                Parent = _window, Location = new Point(left, 34), Size = new Point(width, 16),
+                Parent = _window, Location = new Point(left, ButtonRowHeight + 2), Size = new Point(width, 16),
                 Font = GameService.Content.DefaultFont12, WrapText = true, TextColor = Color.LightGray, VerticalAlignment = VerticalAlignment.Top,
             };
             // As tall as its rows of chips (see AdviceChips.Layout); the view below follows it.
-            _chips = new AdviceChips(_hidden) { Parent = _window, Location = new Point(left, 54), Size = new Point(width, AdviceChips.ChipHeight) };
+            _chips = new AdviceChips(_hidden) { Parent = _window, Location = new Point(left, _status.Bottom + RowGap), Size = new Point(width, AdviceChips.ChipHeight) };
             _chips.Changed += () =>
             {
                 if (IsSearch) QueueSearch();
+                // The walkthrough leaves out the steps of advice not shown.
+                else if (_selected == Walkthrough) UiParts.Later(ShowSelected);
                 else _content?.Invalidate();
             };
-            _view = new Panel { Parent = _window, Location = new Point(left, _chips.Bottom + 4), Size = new Point(width, area.Height - _chips.Bottom - 4) };
+            _view = new Panel { Parent = _window, Location = new Point(left, _chips.Bottom + RowGap), Size = new Point(width, area.Height - _chips.Bottom - RowGap) };
             _chips.Resized += (_, __) => PlaceView();
 
             _host.Loader.StatusChanged += Loader_StatusChanged;
@@ -187,8 +201,16 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>Shows the Search (the one last shown, saved or not), with the cursor in the search box, its text selected.</summary>
         public void OpenSearch(string text = null)
         {
-            if (!IsSearch || text != null) _selected = SearchKey;
-            if (text != null) _query.Text = text;
+            if (!IsSearch || text != null)
+            {
+                _selected = SearchKey;
+                _savedCopy = null;
+            }
+            if (text != null)
+            {
+                _query.Text = text;
+                _searchScroll = 0;
+            }
             _highlight = null;
             if (_window.Visible) Rebuild();
             else Open();
@@ -213,6 +235,7 @@ namespace Bytex.InventoryCleanup.UI
         public void Update()
         {
             if (!_window.Visible) return;
+            _host.Links.CheckFile();
             // "Read 3 min ago" kept true while the window stays open.
             if (DateTime.UtcNow - _statusAt >= StatusEvery) SetStatus(StatusText());
             if (_host.Loader.Loading) return;
@@ -275,14 +298,14 @@ namespace Bytex.InventoryCleanup.UI
             _status.BasicTooltipText = text;
             if (_status.Height == height) return;
             _status.Height = height;
-            _chips.Top = _status.Bottom + 4;
+            _chips.Top = _status.Bottom + RowGap;
             PlaceView();
         }
 
         /// <summary>Puts the view right below the chips, filling the rest of the window.</summary>
         private void PlaceView()
         {
-            int top = _chips.Bottom + 4;
+            int top = _chips.Bottom + RowGap;
             if (_view.Top == top) return;
             _view.Top = top;
             _view.Height = _window.ContentRegion.Height - top;
@@ -341,8 +364,11 @@ namespace Bytex.InventoryCleanup.UI
 
         private void ShowSelected()
         {
-            // Rebuilt as the data loads and changes: the same place keeps where it was scrolled to.
-            int scroll = _content != null && _shownKey == _selected ? _content.VerticalScrollOffset : 0;
+            // Rebuilt as the data loads and changes: the same place keeps where it was scrolled to, and the Search
+            // where it was when another view was shown (an item clicked to see it in its place, say).
+            bool wasSearch = _shownKey != null && (_shownKey == SearchKey || _shownKey.StartsWith(SavedPrefix, StringComparison.Ordinal));
+            if (_content != null && wasSearch) _searchScroll = _content.VerticalScrollOffset;
+            int scroll = _content != null && _shownKey == _selected ? _content.VerticalScrollOffset : IsSearch ? _searchScroll : 0;
             _shownKey = _selected;
             _content?.Dispose();
             _content = new FlowPanel
@@ -396,7 +422,7 @@ namespace Bytex.InventoryCleanup.UI
                 {
                     var bounds = grid.BoundsOf(_highlight);
                     if (bounds == Rectangle.Empty) continue;
-                    _content.VerticalScrollOffset = Math.Max(0, grid.Top + bounds.Y - 60);
+                    _content.VerticalScrollOffset = Math.Max(0, grid.Top + bounds.Y - HighlightMargin);
                     break;
                 }
         }
@@ -420,38 +446,25 @@ namespace Bytex.InventoryCleanup.UI
             return sections;
         }
 
-        private static readonly Dictionary<BagView, string> ViewLabels = new Dictionary<BagView, string>
-        {
-            [BagView.ShowBags] = "Show Bags",
-            [BagView.NoBags] = "No Bags",
-            [BagView.Collapsed] = "Collapsed",
-        };
-
-        /// <summary>The View dropdown at the top of a character's view.</summary>
+        /// <summary>The View dropdown at the top of a character's view, its entries the setting's own labels.</summary>
         private void BuildViewChoice(Place place, BagView view, int width)
         {
-            var row = new Panel { Parent = _content, Width = width, Height = 30 };
-            _ = new Label
-            {
-                Parent = row, Location = new Point(0, 0), Size = new Point(60, 30), Text = "View:",
-                Font = GameService.Content.DefaultFont16, VerticalAlignment = VerticalAlignment.Middle,
-            };
-            var dropdown = new ScrollingDropdown
-            {
-                Parent = row, Location = new Point(64, 3), Width = 160,
-                BasicTooltipText = "Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.",
-            };
-            foreach (string label in ViewLabels.Values) dropdown.Items.Add(label);
-            dropdown.SelectedItem = ViewLabels[view];
+            var views = Enum.GetValues(typeof(BagView)).Cast<BagView>().ToList();
+            var dropdown = UiParts.LabelledDropdown(_content, "View:", width, ViewChoiceWidth,
+                "Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.");
+            foreach (var each in views) dropdown.Items.Add(ItemSearch.Describe(each));
+            dropdown.SelectedItem = ItemSearch.Describe(view);
             dropdown.ValueChanged += (_, e) =>
             {
-                var chosen = ViewLabels.FirstOrDefault(v => v.Value == e.CurrentValue).Key;
+                var chosen = views.FirstOrDefault(v => ItemSearch.Describe(v) == e.CurrentValue);
                 if (chosen == _host.BagView) return;
                 _host.BagView = chosen;
                 // Rebuilt after the dropdown's own event is done, as the rebuild disposes it.
-                GameService.Overlay.QueueMainThreadUpdate(_ => { if (_selected == Key(place)) ShowSelected(); });
+                UiParts.Later(() => { if (_selected == Key(place)) ShowSelected(); });
             };
         }
+
+        private const int ViewChoiceWidth = 160, PlaceChoiceWidth = 260;
 
         /// <summary>The slots the walkthrough lists: those to do something with, in the chosen place or everywhere.</summary>
         private IEnumerable<Slot> WalkthroughSlots(CleanupResult result)
@@ -463,22 +476,13 @@ namespace Bytex.InventoryCleanup.UI
                             && (s.Place.Kind != PlaceKind.Materials || s.Verdict.Advice == AdviceKind.Refine));
         }
 
-        private const string AllPlaces = "All Characters";
+        private const string AllPlaces = "Everywhere";
 
-        /// <summary>The dropdown at the walkthrough's top: all characters, or one character or other place.</summary>
+        /// <summary>The dropdown at the walkthrough's top: everywhere, or one character or other place.</summary>
         private void BuildPlaceChoice(CleanupResult result, int width)
         {
-            var row = new Panel { Parent = _content, Width = width, Height = 30 };
-            _ = new Label
-            {
-                Parent = row, Location = new Point(0, 0), Size = new Point(60, 30), Text = "Show:",
-                Font = GameService.Content.DefaultFont16, VerticalAlignment = VerticalAlignment.Middle,
-            };
-            var dropdown = new ScrollingDropdown
-            {
-                Parent = row, Location = new Point(64, 3), Width = 260,
-                BasicTooltipText = "Show the steps for every character, the shared slots, the bank and material storage, or for one of them.",
-            };
+            var dropdown = UiParts.LabelledDropdown(_content, "Show:", width, PlaceChoiceWidth,
+                "Show the steps for every character, the shared slots, the bank and material storage, or for one of them.");
             var keys = new Dictionary<string, string> { [AllPlaces] = null };
             dropdown.Items.Add(AllPlaces);
             foreach (var place in Ordered(result))
@@ -493,7 +497,7 @@ namespace Bytex.InventoryCleanup.UI
                 if (!keys.TryGetValue(e.CurrentValue ?? "", out string key) || key == _walkthroughPlace) return;
                 _walkthroughPlace = key;
                 // Rebuilt after the dropdown's own event is done, as the rebuild disposes it.
-                GameService.Overlay.QueueMainThreadUpdate(_ => { if (_selected == Walkthrough) ShowSelected(); });
+                UiParts.Later(() => { if (_selected == Walkthrough) ShowSelected(); });
             };
         }
 
@@ -502,41 +506,60 @@ namespace Bytex.InventoryCleanup.UI
             int width = _content.ContentRegion.Width - 20;
             int step = 0;
             BuildPlaceChoice(result, width);
+            if (_done.Any(d => d.place == _walkthroughPlace))
+            {
+                var undo = new StandardButton
+                {
+                    Parent = _content, Width = UndoWidth, Text = "Undo Done",
+                    BasicTooltipText = "Show every step again that you marked done here.",
+                };
+                undo.Click += (_, __) =>
+                {
+                    _done.RemoveWhere(d => d.place == _walkthroughPlace);
+                    UiParts.Later(ShowSelected);
+                };
+            }
             var all = WalkthroughSlots(result).ToList();
             foreach (var advice in Advices.Actions)
             {
+                // A chip clicked off leaves its step out.
+                if (_hidden.Contains(advice)) continue;
                 var slots = all.Where(s => s.Verdict.Advice == advice).ToList();
                 if (slots.Count == 0) continue;
                 step++;
-                bool done = _done.Contains(advice);
+                var doneKey = (_walkthroughPlace, advice);
+                bool done = _done.Contains(doneKey);
 
                 var card = new FlowPanel
                 {
                     Parent = _content, Width = width, HeightSizingMode = SizingMode.AutoSize, ShowBorder = true,
                     FlowDirection = ControlFlowDirection.SingleTopToBottom, OuterControlPadding = new Vector2(10, 8), ControlPadding = new Vector2(0, 6),
                 };
-                var header = new Panel { Parent = card, Width = width - 24, Height = 28 };
-                int value = slots.Sum(s => s.Count * (advice == AdviceKind.SellToVendor ? s.Verdict.Vendor ?? 0
-                    : advice == AdviceKind.SellOnTradingPost ? s.Verdict.TradingPost ?? 0 : 0));
+                int inner = width - CardInset;
+                var header = new Panel { Parent = card, Width = inner, Height = CardHeaderHeight };
+                long value = slots.Sum(s => (long)s.Count * StepValue(advice, s.Verdict));
                 _ = new Label
                 {
-                    Parent = header, Location = Point.Zero, Size = new Point(width - 150, 28), Font = GameService.Content.DefaultFont18,
+                    Parent = header, Location = Point.Zero, Size = new Point(width - CardTitleRoom, CardHeaderHeight), Font = GameService.Content.DefaultFont18,
                     TextColor = Advices.ColorOf(advice),
-                    Text = $"{step}. {Advices.Label(advice)}: {slots.Count} {(slots.Count == 1 ? "slot" : "slots")}" + (value > 0 ? $", about {Advices.Coins(value)}" : ""),
+                    Text = $"{step}. {Advices.Label(advice)}: {slots.Count} {(slots.Count == 1 ? "slot" : "slots")}"
+                           + (value > 0 ? $", about {Advices.Coins((int)Math.Min(int.MaxValue, value))}" : ""),
                 };
-                var tick = new Checkbox { Parent = header, Location = new Point(width - 110, 5), Text = "Done", Checked = done };
+                var tick = new Checkbox { Parent = header, Location = new Point(width - CardDoneRoom, 5), Text = "Done", Checked = done };
                 tick.CheckedChanged += (_, e) =>
                 {
-                    if (e.Checked) _done.Add(advice);
-                    else _done.Remove(advice);
-                    ShowSelected();
+                    if (e.Checked) _done.Add(doneKey);
+                    else _done.Remove(doneKey);
+                    // After the tick's own event: the rebuild disposes it.
+                    UiParts.Later(ShowSelected);
                 };
                 if (done) continue;
 
-                _ = new LinesControl(new[] { new Line { Text = Advices.Instruction(advice), Color = Color.LightGray } }, width - 24) { Parent = card };
+                _ = new LinesControl(new[] { new Line { Text = Advices.Instruction(advice), Color = Color.LightGray } }, inner) { Parent = card };
                 var groups = slots.GroupBy(s => s.Place).OrderBy(g => Rank(g.Key.Kind)).Select(g => new Section { Place = g.Key, Title = g.Key.Name, Slots = g.ToList() });
-                var grid = new SlotGrid(this, groups) { Parent = card, Width = width - 24, ShowSectionCounts = false };
-                grid.SlotClicked += GoTo;
+                var grid = new SlotGrid(this, groups) { Parent = card, Width = inner, ShowSectionCounts = false };
+                // After the click: showing the place disposes this grid.
+                grid.SlotClicked += slot => UiParts.Later(() => GoTo(slot));
             }
 
             if (step == 0)
@@ -547,6 +570,18 @@ namespace Bytex.InventoryCleanup.UI
                 };
         }
 
+        // The walkthrough's cards: the room inside a card's border, its header's height, the title's and Done's room.
+        private const int CardInset = 24, CardHeaderHeight = 28, CardTitleRoom = 150, CardDoneRoom = 110, UndoWidth = 160;
+
+        /// <summary>What one of an item gives by the step's advice, in copper, for the card's total; 0 if the step has no price.</summary>
+        private static int StepValue(AdviceKind advice, Verdict verdict) => advice switch
+        {
+            AdviceKind.SellToVendor => verdict.Vendor ?? 0,
+            AdviceKind.SellOnTradingPost => verdict.TradingPost ?? 0,
+            AdviceKind.Salvage => verdict.SalvageEstimate ?? 0,
+            _ => 0,
+        };
+
         // ---- Search ----
 
         private const string PlacePlaceholder = "Search items (Enter: everywhere)";
@@ -555,7 +590,21 @@ namespace Bytex.InventoryCleanup.UI
 
         public SavedSearch Saved => _selected.StartsWith(SavedPrefix, StringComparison.Ordinal) ? _host.SavedSearches.Find(_selected.Substring(SavedPrefix.Length)) : null;
 
-        public SearchQuery Query => Saved?.Query ?? _query;
+        /// <summary>The search shown: the unsaved one, or a copy of the saved one's (see <see cref="QueryChanged"/>).</summary>
+        public SearchQuery Query
+        {
+            get
+            {
+                var saved = Saved;
+                if (saved == null) return _query;
+                if (_savedCopy == null) _savedCopy = saved.Query.Clone();
+                return _savedCopy;
+            }
+        }
+
+        public SavedSearch EditedFrom => _editedFrom != null && _host.SavedSearches.All.Contains(_editedFrom) ? _editedFrom : null;
+
+        public bool Loading => _host.Loader.Loading;
 
         public SearchOptions SearchOptions => _host.SearchOptions;
 
@@ -563,7 +612,11 @@ namespace Bytex.InventoryCleanup.UI
 
         private void ShowSearch()
         {
-            if (_selected != SearchKey && Saved == null) _selected = SearchKey; // removed meanwhile
+            if (_selected != SearchKey && Saved == null)
+            {
+                _selected = SearchKey; // removed meanwhile
+                _savedCopy = null;
+            }
             SetSearchText(Query.Text);
             _searchView = new SearchView(this, _content, _content.ContentRegion.Width - 20);
         }
@@ -587,6 +640,7 @@ namespace Bytex.InventoryCleanup.UI
                 return;
             }
             Query.Text = _search.Text ?? "";
+            QueryChanged();
             QueueSearch();
         }
 
@@ -595,7 +649,7 @@ namespace Bytex.InventoryCleanup.UI
         {
             string text = _search.Text?.Trim();
             if (IsSearch || string.IsNullOrEmpty(text)) return;
-            GameService.Overlay.QueueMainThreadUpdate(_ => OpenSearch(text));
+            UiParts.Later(() => OpenSearch(text));
         }
 
         /// <summary>Runs the search again once this frame, however many keys were typed.</summary>
@@ -603,20 +657,41 @@ namespace Bytex.InventoryCleanup.UI
         {
             if (_searchQueued) return;
             _searchQueued = true;
-            GameService.Overlay.QueueMainThreadUpdate(_ =>
+            UiParts.Later(() =>
             {
                 _searchQueued = false;
-                if (ModuleLifetime.Ended) return;
-                if (Saved is SavedSearch saved) _host.SavedSearches.Update(saved);
                 _searchView?.Refresh();
             });
         }
 
         public bool AdviceShown(Slot slot) => !_hidden.Contains(Advices.Of(slot));
 
+        /// <summary>
+        /// The shown search was changed. A saved one isn't changed by it: its copy becomes the unsaved search, which
+        /// Update Saved Search can save over it, and nothing is written while the player types or picks filters.
+        /// </summary>
         public void QueryChanged()
         {
-            if (Saved is SavedSearch saved) _host.SavedSearches.Update(saved);
+            if (!(Saved is SavedSearch saved) || _savedCopy == null) return;
+            _query = _savedCopy;
+            _savedCopy = null;
+            _editedFrom = saved;
+            _selected = SearchKey;
+            // Its buttons and the Saved Searches dropdown change: rebuilt once the change's own event is done (the
+            // filters' dropdowns are in the view); the search box is the window's, so typing carries on.
+            UiParts.Later(() => { if (IsSearch) ShowSelected(); });
+        }
+
+        public void UpdateSaved()
+        {
+            if (!(EditedFrom is SavedSearch saved)) return;
+            saved.Query = _query.Clone();
+            _host.SavedSearches.Update(saved);
+            _editedFrom = null;
+            _savedCopy = null;
+            _selected = SavedPrefix + saved.Id;
+            // Rebuilt after the button's own event is done, as the rebuild disposes it.
+            UiParts.Later(Rebuild);
         }
 
         public void ToggleSaved()
@@ -629,8 +704,10 @@ namespace Bytex.InventoryCleanup.UI
             if (_query.IsEmpty) return;
             var added = _host.SavedSearches.Add(_query);
             _selected = SavedPrefix + added.Id;
+            _savedCopy = null;
+            _editedFrom = null;
             // Rebuilt after the button's own event is done, as the rebuild disposes it.
-            GameService.Overlay.QueueMainThreadUpdate(_ => Rebuild());
+            UiParts.Later(Rebuild);
         }
 
         public IReadOnlyList<SavedSearch> SavedSearches => _host.SavedSearches.All;
@@ -641,22 +718,26 @@ namespace Bytex.InventoryCleanup.UI
         public void ShowSearch(SavedSearch saved)
         {
             _selected = saved == null ? SearchKey : SavedPrefix + saved.Id;
+            _savedCopy = null;
+            _editedFrom = null;
             _highlight = null;
+            _searchScroll = 0;
             // Shown after the click's own event is done, as showing it disposes the control clicked.
-            GameService.Overlay.QueueMainThreadUpdate(_ => { if (!ModuleLifetime.Ended) ShowSelected(); });
+            UiParts.Later(ShowSelected);
         }
 
         /// <summary>Takes a saved search out of the list; if it was shown, it stays shown as the unsaved search.</summary>
-        public void RemoveSaved(SavedSearch saved)
+        private void RemoveSaved(SavedSearch saved)
         {
             bool shown = Saved == saved;
             _host.SavedSearches.Remove(saved);
             if (shown)
             {
-                _query = saved.Query.Clone();
+                _query = (_savedCopy ?? saved.Query).Clone();
+                _savedCopy = null;
                 _selected = SearchKey;
             }
-            GameService.Overlay.QueueMainThreadUpdate(_ => Rebuild());
+            UiParts.Later(Rebuild);
         }
 
         public void SetSavedIcon(int itemId)
@@ -668,11 +749,20 @@ namespace Bytex.InventoryCleanup.UI
 
         public void SetCounts(Dictionary<AdviceKind, int> counts) => _chips.Counts = counts;
 
-        // A saved search was added, removed, renamed or given an icon: the Search's dropdown of saved searches is filled again, the rest left as it is.
-        private void SavedSearches_Changed() => GameService.Overlay.QueueMainThreadUpdate(_ =>
+        // A saved search was added, removed, changed or given an icon: the Search's dropdown of saved searches is filled again, the rest left as it is.
+        private void SavedSearches_Changed() => UiParts.Later(() =>
         {
-            if (!ModuleLifetime.Ended && _window.Visible) _searchView?.SavedChanged();
+            if (_window.Visible) _searchView?.SavedChanged();
         });
+
+        public void Copied(string what) => Flash($"Copied {what}.");
+
+        /// <summary>A short message on the status line, which goes back to the status after <see cref="CopiedFor"/>.</summary>
+        private void Flash(string text)
+        {
+            SetStatus(text);
+            _statusAt = DateTime.UtcNow - StatusEvery + CopiedFor;
+        }
 
         /// <summary>Shows the slot in its place's view, framed.</summary>
         public void GoTo(Slot slot)
@@ -682,6 +772,11 @@ namespace Bytex.InventoryCleanup.UI
             _highlight = slot;
             Rebuild();
         }
+
+        // The place views' search box: words in any order, ignoring capitals and accents, or an id or chat code, as the
+        // Search matches; worked out again only when the text changes.
+        private string _matcherText;
+        private Func<int, ItemInfo, bool> _matcher;
 
         // ---- IGridHost ----
 
@@ -696,8 +791,12 @@ namespace Bytex.InventoryCleanup.UI
             if (_hidden.Contains(Advices.Of(slot))) return false;
             string search = _search.Text?.Trim();
             if (string.IsNullOrEmpty(search)) return true;
-            var item = Result?.Item(slot.ItemId);
-            return item?.Name != null && item.Name.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) >= 0;
+            if (search != _matcherText)
+            {
+                _matcherText = search;
+                _matcher = ItemSearch.Matcher(search, _host.SearchOptions.Descriptions);
+            }
+            return _matcher(slot.ItemId, Result?.Item(slot.ItemId));
         }
 
         public IEnumerable<ContextMenuStripItem> MenuFor(Slot slot)
@@ -706,13 +805,7 @@ namespace Bytex.InventoryCleanup.UI
             if (item == null) yield break;
             var overrides = _host.Overrides;
             bool chosen = overrides.TryGet(item.Id, out var current);
-
-            ContextMenuStripItem Add(string text, Action action, string tooltip)
-            {
-                var menuItem = new ContextMenuStripItem(text) { BasicTooltipText = tooltip };
-                menuItem.Click += (_, __) => action();
-                return menuItem;
-            }
+            Func<string, Action, string, ContextMenuStripItem> Add = UiParts.MenuItem;
 
             if (!(chosen && current == AdviceKind.Keep))
                 yield return Add("Always Keep", () => overrides.Set(item.Id, item.Name, AdviceKind.Keep),
@@ -726,7 +819,7 @@ namespace Bytex.InventoryCleanup.UI
             if (chosen)
                 yield return Add("Reset Advice", () => overrides.Remove(item.Id), "Go back to the module's own advice for this item.");
             if (!string.IsNullOrEmpty(item.ChatLink))
-                yield return Add("Copy Chat Link", () => _ = ClipboardUtil.WindowsClipboardService.SetTextAsync(item.ChatLink),
+                yield return Add("Copy Chat Link", () => UiParts.Copy(item.ChatLink, () => Copied("its chat link")),
                     "Copy the item's chat link, to paste in chat.");
             yield return Add("Open Wiki", () => OpenWiki(item), "Open the item's page on the official wiki in your browser.");
             // The websites from external-links.json, in every view's menu.
@@ -740,8 +833,7 @@ namespace Bytex.InventoryCleanup.UI
             string url = page != null
                 ? "https://wiki.guildwars2.com/wiki/" + Uri.EscapeDataString(page.Replace(' ', '_'))
                 : "https://wiki.guildwars2.com/index.php?search=" + Uri.EscapeDataString(item.ChatLink ?? item.Name);
-            try { Process.Start(url); }
-            catch (Exception ex) { Notify.Warning(InventoryCleanupModule.ModuleName, "Couldn't open the browser."); Logger.GetLogger<CleanupWindow>().Warn(ex, url); }
+            UiParts.OpenUrl(url);
         }
 
         private static string Ago(DateTime utc)
@@ -772,7 +864,8 @@ namespace Bytex.InventoryCleanup.UI
         private const int Gap = 6, RowGap = 4;
 
         private readonly HashSet<AdviceKind> _hidden;
-        private readonly List<(Rectangle bounds, AdviceKind advice)> _chips = new List<(Rectangle, AdviceKind)>();
+        // Each chip's place, advice and text, worked out in Layout rather than every frame.
+        private readonly List<(Rectangle bounds, AdviceKind advice, string text)> _chips = new List<(Rectangle, AdviceKind, string)>();
         private Dictionary<AdviceKind, int> _counts = new Dictionary<AdviceKind, int>();
         // The advice chosen to show; empty shows them all.
         private readonly HashSet<AdviceKind> _chosen = new HashSet<AdviceKind>();
@@ -802,7 +895,7 @@ namespace Bytex.InventoryCleanup.UI
                 string text = $"{Advices.Label(advice)} {_counts[advice]}";
                 int width = (int)font.MeasureString(text).Width + 16;
                 if (x > 0 && x + width > Width) { x = 0; y += ChipHeight + RowGap; }
-                _chips.Add((new Rectangle(x, y, width, ChipHeight), advice));
+                _chips.Add((new Rectangle(x, y, width, ChipHeight), advice, text));
                 x += width + Gap;
             }
             // Only as tall as its rows, one when there are none ("Nothing to do here.").
@@ -819,7 +912,7 @@ namespace Bytex.InventoryCleanup.UI
         protected override void OnClick(MouseEventArgs e)
         {
             base.OnClick(e);
-            foreach (var (bounds, advice) in _chips)
+            foreach (var (bounds, advice, _) in _chips)
             {
                 if (!bounds.Contains(RelativeMousePosition)) continue;
                 if (!_chosen.Remove(advice)) _chosen.Add(advice);
@@ -834,13 +927,13 @@ namespace Bytex.InventoryCleanup.UI
             var pixel = ContentService.Textures.Pixel;
             var font = GameService.Content.DefaultFont12;
             var mouse = RelativeMousePosition;
-            foreach (var (rect, advice) in _chips)
+            foreach (var (rect, advice, text) in _chips)
             {
                 var color = Advices.ColorOf(advice);
                 bool on = _chosen.Count == 0 || _chosen.Contains(advice);
                 spriteBatch.DrawOnCtrl(this, pixel, rect, color * (on ? 0.85f : 0.25f));
                 if (MouseOver && rect.Contains(mouse)) spriteBatch.DrawOnCtrl(this, pixel, rect, Color.White * 0.2f);
-                spriteBatch.DrawStringOnCtrl(this, $"{Advices.Label(advice)} {_counts[advice]}", font, rect, on ? Color.Black : Color.White,
+                spriteBatch.DrawStringOnCtrl(this, text, font, rect, on ? Color.Black : Color.White,
                     false, HorizontalAlignment.Center, VerticalAlignment.Middle);
             }
             if (_chips.Count == 0)

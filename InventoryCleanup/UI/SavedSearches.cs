@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Blish_HUD;
@@ -106,43 +105,60 @@ namespace Bytex.InventoryCleanup.UI
             new Link { Name = "Open on GW2TP", Url = "https://www.gw2tp.com/item/@@id@@" },
         };
 
+        // The file is looked at for changes at most this often, from the window's Update, never while a menu is built.
+        private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(2);
+
         private readonly string _path;
-        private List<Link> _links;
+        private volatile IReadOnlyList<Link> _links = Defaults;
         private DateTime _readTime;
+        private DateTime _checkedAt = DateTime.MinValue;
 
-        public ExternalLinks(string directory) => _path = Path.Combine(directory, "external-links.json");
-
-        /// <summary>The links, read again whenever the file has changed.</summary>
-        public IReadOnlyList<Link> All
+        /// <summary>Reads the file, writing it with the defaults first if there's none. Call it off the update thread (LoadAsync).</summary>
+        public ExternalLinks(string directory)
         {
-            get
+            _path = Path.Combine(directory, "external-links.json");
+            try
             {
-                try
-                {
-                    if (!File.Exists(_path))
-                    {
-                        File.WriteAllText(_path, JsonConvert.SerializeObject(Defaults, Formatting.Indented));
-                        _links = Defaults;
-                        _readTime = File.GetLastWriteTimeUtc(_path);
-                    }
-                    var written = File.GetLastWriteTimeUtc(_path);
-                    if (_links == null || written != _readTime)
-                    {
-                        _links = (JsonConvert.DeserializeObject<List<Link>>(File.ReadAllText(_path)) ?? new List<Link>())
-                            .Where(l => !string.IsNullOrWhiteSpace(l?.Name) && !string.IsNullOrWhiteSpace(l.Url)).ToList();
-                        _readTime = written;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn(ex, $"Couldn't read {Path.GetFileName(_path)}; using the default links.");
-                    Blocked.Check(ex, _path);
-                    _links = _links ?? Defaults;
-                }
-                return _links;
+                if (!File.Exists(_path)) FileWriter.WriteAtomic(_path, JsonConvert.SerializeObject(Defaults, Formatting.Indented));
             }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, $"Couldn't write {Path.GetFileName(_path)}; using the default links.");
+                Blocked.Check(ex, _path);
+            }
+            Read();
         }
 
+        /// <summary>The links, as last read.</summary>
+        public IReadOnlyList<Link> All => _links;
+
+        /// <summary>Reads the file again if it changed since: at most every couple of seconds, so cheap to call each frame.</summary>
+        public void CheckFile()
+        {
+            var now = DateTime.UtcNow;
+            if (now - _checkedAt < CheckEvery) return;
+            _checkedAt = now;
+            _ = System.Threading.Tasks.Task.Run(Read);
+        }
+
+        private void Read()
+        {
+            try
+            {
+                if (!File.Exists(_path)) return;
+                var written = File.GetLastWriteTimeUtc(_path);
+                if (written == _readTime) return;
+                _links = (JsonConvert.DeserializeObject<List<Link>>(File.ReadAllText(_path)) ?? new List<Link>())
+                    .Where(l => !string.IsNullOrWhiteSpace(l?.Name) && !string.IsNullOrWhiteSpace(l.Url)).ToList();
+                _readTime = written;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, $"Couldn't read {Path.GetFileName(_path)}; keeping the links as they were.");
+                Blocked.Check(ex, _path);
+                _readTime = DateTime.MaxValue; // not warned again until the file changes
+            }
+        }
         public static void Open(Link link, ItemInfo item)
         {
             string url = link.Url
@@ -156,15 +172,7 @@ namespace Bytex.InventoryCleanup.UI
                 Logger.Warn($"Not opening {url}: external-links.json may only list http and https addresses.");
                 return;
             }
-            try
-            {
-                Process.Start(url);
-            }
-            catch (Exception ex)
-            {
-                Notify.Warning(InventoryCleanupModule.ModuleName, "Couldn't open the browser.");
-                Logger.Warn(ex, url);
-            }
+            UiParts.OpenUrl(url);
         }
     }
 }

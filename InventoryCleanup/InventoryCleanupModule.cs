@@ -281,7 +281,7 @@ namespace Bytex.InventoryCleanup
             _settingsWindow.AddTab("Kept Items", SettingsWindow.Icons.Chest, () => new SettingsWithValuesView(
                 new SettingsSection("Kept Items", new SettingEntry[0])
                 {
-                    BuildExtra = panel => KeptItemsList.Build(panel, Overrides, IconOfKept),
+                    BuildExtra = panel => KeptItemsList.Build(panel, Overrides, Loader, IconOfKept),
                 }));
             _settingsWindow.AddTab("Advanced", SettingsWindow.Icons.Wrench, () => new SettingsWithValuesView(
                 new SettingsSection("Advanced", new SettingEntry[] { _saveScreenshots },

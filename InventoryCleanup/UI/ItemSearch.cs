@@ -115,9 +115,11 @@ namespace Bytex.InventoryCleanup.UI
             int places = Hits.Select(s => ItemSearch.GroupName(s.Place)).Distinct().Count();
             string where = places == 1 ? $"in {ItemSearch.GroupName(Hits[0].Place)}" : $"in {places} places";
             var ids = Hits.Select(s => s.ItemId).Distinct().ToList();
+            long value = Hits.Sum(s => (long)ItemSearch.UnitValue(result, s) * Math.Max(1, s.Count));
+            string worth = value > 0 ? $", worth about {Advices.Coins((int)Math.Min(int.MaxValue, value))}" : "";
             if (ids.Count == 1)
-                return $"{Total:N0} {result.Item(ids[0])?.Name ?? $"of item {ids[0]}"} {where}";
-            return $"{Hits.Count:N0} {(Hits.Count == 1 ? "result" : "results")} ({ids.Count:N0} different {(ids.Count == 1 ? "item" : "items")}, {Total:N0} in all) {where}";
+                return $"{Total:N0} {result.Item(ids[0])?.Name ?? $"of item {ids[0]}"} {where}{worth}";
+            return $"{Hits.Count:N0} {(Hits.Count == 1 ? "result" : "results")} ({ids.Count:N0} different {(ids.Count == 1 ? "item" : "items")}, {Total:N0} in all) {where}{worth}";
         }
     }
 
@@ -141,11 +143,16 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>A character's bags and equipment are both under the character's name.</summary>
         public static string GroupName(Place place) => place.Name;
 
-        public static SearchResults Run(CleanupResult result, SearchQuery query, SearchOptions options, Func<Slot, bool> adviceShown)
+        /// <summary>Finds and groups in one go: <see cref="Find"/>, those whose advice is shown, then <see cref="Group"/>.</summary>
+        public static SearchResults Run(CleanupResult result, SearchQuery query, SearchOptions options, Func<Slot, bool> adviceShown) =>
+            Group(result, query, Find(result, query, options).Where(adviceShown).ToList());
+
+        /// <summary>Every slot the query matches, upgrades and infusions in gear each one of their own, in the game's order.</summary>
+        public static List<Slot> Find(CleanupResult result, SearchQuery query, SearchOptions options)
         {
-            var results = new SearchResults();
-            if (result == null || query.IsEmpty) return results;
-            var match = Matcher(result, query.Text, options.Descriptions);
+            var hits = new List<Slot>();
+            if (result == null || query.IsEmpty) return hits;
+            var match = Matcher(query.Text, options.Descriptions);
 
             foreach (var place in Places(result, options))
             {
@@ -158,7 +165,7 @@ namespace Bytex.InventoryCleanup.UI
                     {
                         // Legendary Armory gear a character wears is found in the armory, once.
                         if (slot.IsEmpty || slot.Count == 0 && place.Kind == PlaceKind.Materials || slot.FromArmory) continue;
-                        if (Fits(result, slot, query, match) && adviceShown(slot)) results.Hits.Add(slot);
+                        if (Fits(result, slot, query, match)) hits.Add(slot);
                         // The upgrades and infusions in it, each a result of its own.
                         foreach (int inside in slot.UpgradeIds)
                         {
@@ -167,12 +174,19 @@ namespace Bytex.InventoryCleanup.UI
                                 Place = slot.Place, Section = slot.Section, Index = slot.Index, ItemId = inside, Count = 1,
                                 Binding = slot.Binding, BoundTo = slot.BoundTo, Tabs = slot.Tabs, Parent = slot,
                             };
-                            if (Fits(result, part, query, match) && adviceShown(part)) results.Hits.Add(part);
+                            if (Fits(result, part, query, match)) hits.Add(part);
                         }
                     }
                 }
             }
+            return hits;
+        }
 
+        /// <summary>The hits under their headings, merged and sorted as the query asks.</summary>
+        public static SearchResults Group(CleanupResult result, SearchQuery query, List<Slot> hits)
+        {
+            var results = new SearchResults { Hits = hits };
+            if (result == null) return results;
             if (query.Grouping == SearchGrouping.Merged)
             {
                 var group = new SearchGroup { Title = "Everywhere", Slots = Merge(results.Hits, results) };
@@ -213,7 +227,7 @@ namespace Bytex.InventoryCleanup.UI
         /// Whether an item's name (or description) matches the text: every word in it, in any order, or a "quoted
         /// phrase" as written, ignoring case and accents; a number or #number is also its id; a chat code is its item.
         /// </summary>
-        private static Func<int, ItemInfo, bool> Matcher(CleanupResult result, string text, bool descriptions)
+        public static Func<int, ItemInfo, bool> Matcher(string text, bool descriptions)
         {
             text = (text ?? "").Trim();
             if (text.Length == 0) return (_, __) => true;
@@ -324,12 +338,18 @@ namespace Bytex.InventoryCleanup.UI
             return result.Item(slot.ItemId)?.VendorValue ?? 0;
         }
 
-        /// <summary>The types and subtypes of the account's items, for the filter dropdowns: type → its subtypes.</summary>
-        public static SortedDictionary<string, SortedSet<string>> Types(CleanupResult result)
+        /// <summary>
+        /// The types and subtypes of the items the search looks through (not the other items whose details were fetched,
+        /// such as refined materials), for the filter dropdowns: type → its subtypes.
+        /// </summary>
+        public static SortedDictionary<string, SortedSet<string>> Types(CleanupResult result, SearchOptions options)
         {
             var types = new SortedDictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
             if (result == null) return types;
-            foreach (var item in result.Items.Values)
+            var ids = new HashSet<int>(Places(result, options).SelectMany(p => p.Slots)
+                .Where(s => !s.IsEmpty && !(s.Count == 0 && s.Place.Kind == PlaceKind.Materials))
+                .SelectMany(s => new[] { s.ItemId }.Concat(s.UpgradeIds)));
+            foreach (var item in ids.Select(result.Item).Where(i => i != null))
             {
                 if (string.IsNullOrEmpty(item.Type)) continue;
                 if (!types.TryGetValue(item.Type, out var subtypes)) types[item.Type] = subtypes = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);

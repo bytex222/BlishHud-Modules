@@ -27,8 +27,19 @@ namespace Bytex.InventoryCleanup.UI
         SavedSearch Saved { get; }
         /// <summary>Whether a slot's advice is among those the advice chips show.</summary>
         bool AdviceShown(Slot slot);
-        /// <summary>The query changed (a filter, Group By, Sort): saves it to the chosen saved search.</summary>
+        /// <summary>
+        /// The query shown was changed (a filter, Group By, Sort): a saved search's becomes an unsaved copy, which
+        /// <see cref="UpdateSaved"/> can save over it.
+        /// </summary>
         void QueryChanged();
+        /// <summary>The saved search the shown unsaved one was made from by changing it, while it's still in the list; else null.</summary>
+        SavedSearch EditedFrom { get; }
+        /// <summary>Saves the shown search over <see cref="EditedFrom"/>.</summary>
+        void UpdateSaved();
+        /// <summary>The account is being read (again).</summary>
+        bool Loading { get; }
+        /// <summary>Says on the status line that something was copied.</summary>
+        void Copied(string what);
         /// <summary>Saves the shown search to the list, or removes the chosen saved search.</summary>
         void ToggleSaved();
         /// <summary>The saved searches, in the order saved.</summary>
@@ -37,7 +48,6 @@ namespace Bytex.InventoryCleanup.UI
         AsyncTexture2D SearchIconOf(SavedSearch saved);
         /// <summary>Shows a saved search, or the unsaved one for null.</summary>
         void ShowSearch(SavedSearch saved);
-        void RemoveSaved(SavedSearch saved);
         void SetSavedIcon(int itemId);
         /// <summary>Shows a slot in its place's view.</summary>
         void GoTo(Slot slot);
@@ -89,7 +99,7 @@ namespace Bytex.InventoryCleanup.UI
             _building = true;
             var query = _host.Query;
             var result = _host.Result;
-            var types = ItemSearch.Types(result);
+            var types = ItemSearch.Types(result, _host.SearchOptions);
 
             // The saved searches, a dropdown above the filters, once there are any.
             if (_host.SavedSearches.Count > 0) _savedChoice = new SavedSearchChoice(_host, _width) { Parent = _content };
@@ -108,13 +118,13 @@ namespace Bytex.InventoryCleanup.UI
             var rarity = AddDropdown(row, "Show only items of this rarity.", new[] { AnyRarity }.Concat(ItemSearch.RarityOrder), query.Rarity ?? AnyRarity);
             var places = ItemSearch.PlaceNames(result, _host.SearchOptions);
             if (query.Place != null && !places.Contains(query.Place)) places.Add(query.Place);
-            var place = AddDropdown(row, "Show only items in one place: a character (bags and equipment), the bank, the Trading Postâ€¦",
+            var place = AddDropdown(row, "Show only items in one place: a character (bags and equipment), the bank, the Trading Post…",
                 new[] { Everywhere }.Concat(places), query.Place ?? Everywhere);
             var binding = AddDropdown(row, "Show only items bound to the account, bound to a character, or not bound.",
                 Enum.GetValues(typeof(BindingFilter)).Cast<BindingFilter>().Select(b => ItemSearch.Describe(b)), ItemSearch.Describe(query.Binding));
-            var grouping = AddDropdown(row, "By Place: each place's items under its name. Merged: each item once, its stacks added up, within each place or across them all.",
+            var grouping = AddDropdown(row, "Group by Place: each place's items under its name. Group by Place, Merged: each item once in each place, its stacks added up. Merge Everything: each item once.",
                 GroupingLabels.Values, GroupingLabels[query.Grouping]);
-            var sort = AddDropdown(row, "The order of the items under each heading. Value: Trading Post sell listing (else what a merchant pays) times the count.",
+            var sort = AddDropdown(row, "The order of the items under each heading. Value: the Trading Post's lowest sell listing before fees (else what a merchant pays), times the count.",
                 Enum.GetValues(typeof(SearchSort)).Cast<SearchSort>().Select(s => "Sort by " + ItemSearch.Describe(s)), "Sort by " + ItemSearch.Describe(query.Sort));
 
             var clear = new StandardButton
@@ -130,6 +140,16 @@ namespace Bytex.InventoryCleanup.UI
                     : "Take this search out of Saved Searches.",
             };
             save.Click += (_, __) => _host.ToggleSaved();
+            // A saved search changed here became an unsaved copy: this keeps the change in the saved one instead.
+            if (_host.EditedFrom is SavedSearch from)
+            {
+                var update = new StandardButton
+                {
+                    Parent = row, Width = UiParts.DropdownWidth(new[] { "Update Saved Search" }, 180, _width), Text = "Update Saved Search",
+                    BasicTooltipText = $"Save this search over the saved search \"{from.Query.Label}\" it was changed from.",
+                };
+                update.Click += (_, __) => _host.UpdateSaved();
+            }
             _building = false;
 
             type.ValueChanged += (_, e) =>
@@ -196,12 +216,9 @@ namespace Bytex.InventoryCleanup.UI
         private Dropdown AddDropdown(Container row, string tooltip, IEnumerable<string> items, string selected)
         {
             var list = items.ToList();
-            var font = GameService.Content.DefaultFont14;
-            // Blish HUD's dropdown leaves 5 px left of the text and its arrow (16 px) and margins right of it.
-            int widest = list.Count == 0 ? 0 : (int)Math.Ceiling(list.Max(i => font.MeasureString(i ?? "").Width));
             var dropdown = new ScrollingDropdown
             {
-                Parent = row, Width = Math.Min(_width, Math.Max(MinDropdownWidth, widest + 42)), BasicTooltipText = tooltip,
+                Parent = row, Width = UiParts.DropdownWidth(list, MinDropdownWidth, _width), BasicTooltipText = tooltip,
             };
             foreach (string item in list) dropdown.Items.Add(item);
             dropdown.SelectedItem = selected;
@@ -221,7 +238,7 @@ namespace Bytex.InventoryCleanup.UI
             _building = building;
         }
 
-        /// <summary>A saved search was added, removed, renamed or given an icon: the dropdown is filled again.</summary>
+        /// <summary>A saved search was added, removed, changed or given an icon: the dropdown is filled again.</summary>
         public void SavedChanged() => _savedChoice?.Refresh();
 
         private void Changed()
@@ -244,19 +261,21 @@ namespace Bytex.InventoryCleanup.UI
             if (result == null)
             {
                 _host.SetCounts(null);
+                AddText(_host.Loading ? "Loading your items…" : "Your items haven't been read yet: see the status line above.", Color.LightGray);
                 return;
             }
-            // The chips count every advice the search finds; the results are then those of the advice chosen.
-            var all = ItemSearch.Run(result, query, _host.SearchOptions, _ => true);
-            _host.SetCounts(all.Hits.Where(Advices.Marked).GroupBy(Advices.Of).ToDictionary(g => g.Key, g => g.Count()));
-            _shown = ItemSearch.Run(result, query, _host.SearchOptions, _host.AdviceShown);
+            // Searched once: the chips count every advice found, and the results are those of the advice chosen.
+            var found = ItemSearch.Find(result, query, _host.SearchOptions);
+            _host.SetCounts(found.Where(Advices.Marked).GroupBy(Advices.Of).ToDictionary(g => g.Key, g => g.Count()));
+            _shown = ItemSearch.Group(result, query, found.Where(_host.AdviceShown).ToList());
 
             if (query.IsEmpty)
             {
                 AddText(Tips, Color.LightGray);
                 return;
             }
-            AddText(_shown.Summary(result) + (result.FromCache ? " (from the saved list; reading your items again)" : ""), ContentService.Colors.ColonialWhite);
+            string from = !result.FromCache ? "" : _host.Loading ? " (from the saved list; reading your items again)" : " (from the saved list)";
+            AddText(_shown.Summary(result) + from, ContentService.Colors.ColonialWhite);
             if (_shown.Hits.Count == 0) return;
 
             var sections = _shown.Groups.Where(g => g.Slots.Count > 0).Select(g => new Section
@@ -269,7 +288,8 @@ namespace Bytex.InventoryCleanup.UI
             grid.SlotClicked += slot =>
             {
                 var target = Target(slot);
-                if (target != null) _host.GoTo(target);
+                // After the click: showing the place disposes this grid.
+                if (target != null) UiParts.Later(() => _host.GoTo(target));
             };
             _results.Add(grid);
             _content.VerticalScrollOffset = 0;
@@ -353,32 +373,27 @@ namespace Bytex.InventoryCleanup.UI
             var item = Result?.Item(slot.ItemId);
             if (item == null) yield break;
 
-            ContextMenuStripItem Add(string text, Action action, string tooltip)
-            {
-                var menuItem = new ContextMenuStripItem(text) { BasicTooltipText = tooltip };
-                menuItem.Click += (_, __) => action();
-                return menuItem;
-            }
-
             var target = Target(slot);
             if (target != null)
-                yield return Add("Show in Place", () => _host.GoTo(target), "Show the item where it is, in its place's view.");
-            yield return Add("Copy Name", () => _ = ClipboardUtil.WindowsClipboardService.SetTextAsync(item.Name ?? ""), "Copy the item's name.");
+                yield return UiParts.MenuItem("Show in Place", () => _host.GoTo(target), "Show the item where it is, in its place's view.");
+            yield return UiParts.MenuItem("Copy Name", () => UiParts.Copy(item.Name, () => _host.Copied("its name")), "Copy the item's name.");
             foreach (var entry in _host.MenuFor(slot)) yield return entry;
             if (_host.Saved != null)
-                yield return Add("Set as Search Icon", () => _host.SetSavedIcon(item.Id), "Show this saved search with this item's icon in Saved Searches.");
+                yield return UiParts.MenuItem("Set as Search Icon", () => _host.SetSavedIcon(item.Id), "Show this saved search with this item's icon in Saved Searches.");
         }
     }
 
     /// <summary>
     /// The Search's saved searches: "Saved Searches:", the shown search's icon, and a dropdown listing Unsaved Search
-    /// then every saved one by name, filled again whenever one is added, removed, renamed or given an icon. Choosing
+    /// then every saved one by name, filled again whenever one is added, removed, changed or given an icon. Choosing
     /// one shows it; Remove Saved Search below takes the shown one out.
     /// </summary>
     internal sealed class SavedSearchChoice : Panel
     {
         private const string Heading = "Saved Searches:", Unsaved = "Unsaved Search";
         private const int RowHeight = 30, IconSize = 24, Gap = 8, MinWidth = 200, MaxText = 320;
+        // Blish HUD's dropdown's own height.
+        private const int DropdownHeight = 27;
 
         private readonly ISearchHost _host;
         private readonly Image _shownIcon;
@@ -404,7 +419,7 @@ namespace Bytex.InventoryCleanup.UI
             _maxWidth = Math.Max(MinWidth, width - left);
             _dropdown = new ScrollingDropdown
             {
-                Parent = this, Location = new Point(left, (RowHeight - 27) / 2),
+                Parent = this, Location = new Point(left, (RowHeight - DropdownHeight) / 2),
                 BasicTooltipText = "Choose a saved search to show it, or Unsaved Search for the one you're typing. Save Search below adds the shown search to the list.",
             };
             _dropdown.ValueChanged += (_, e) =>
@@ -435,21 +450,20 @@ namespace Bytex.InventoryCleanup.UI
                     _dropdown.Items.Add(entry);
                     if (saved == _host.Saved) chosen = entry;
                 }
-                // As wide as its longest entry (Blish HUD's cuts off what doesn't fit): 5 px left of the text, its arrow right.
-                int widest = (int)Math.Ceiling(_entries.Keys.Max(k => font.MeasureString(k).Width));
-                _dropdown.Width = Math.Min(_maxWidth, Math.Max(MinWidth, widest + 42));
+                // As wide as its longest entry (Blish HUD's cuts off what doesn't fit).
+                _dropdown.Width = UiParts.DropdownWidth(_entries.Keys, MinWidth, _maxWidth);
                 _dropdown.SelectedItem = chosen;
                 _shownIcon.Texture = _host.SearchIconOf(_host.Saved);
             }
             finally { _filling = false; }
         }
 
-        /// <summary>A name cut with "â€¦" so no entry is wider than <see cref="MaxText"/>.</summary>
+        /// <summary>A name cut with "…" so no entry is wider than <see cref="MaxText"/>.</summary>
         private static string Fit(string text, BitmapFont font)
         {
             if (font.MeasureString(text).Width <= MaxText) return text;
-            while (text.Length > 1 && font.MeasureString(text + "â€¦").Width > MaxText) text = text.Substring(0, text.Length - 1);
-            return text.TrimEnd(' ', ',') + "â€¦";
+            while (text.Length > 1 && font.MeasureString(text + "…").Width > MaxText) text = text.Substring(0, text.Length - 1);
+            return text.TrimEnd(' ', ',') + "…";
         }
     }
 }
