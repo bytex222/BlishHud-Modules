@@ -16,9 +16,9 @@ Its rules follow zwei2stein's [gw2stacks](https://github.com/zwei2stein/gw2stack
 
 1. Add an API key with the **account**, **characters** and **inventories** permissions in Blish HUD's settings (API Keys), and allow Inventory Cleanup to use it. Allow **unlocks** and **progression** too, for advice on unlock items and collection items.
 2. Left-click the Inventory Cleanup icon at the top left (or press **Open Window Hotkey**) to open the window.
-3. **Walkthrough** lists everything to do, a step for each kind of advice, in order: deposit, stack, use to unlock, add to collections, open or use, sell to a merchant, take upgrades out, salvage, sell on the Trading Post, refine, delete, and items used in play. Each step says how, lists the items by where they are and what they're worth, and has a **Done** box. Click an item to see it in its place. Choose **All Characters**, the bank, material storage, shared slots or one character in the **Show** dropdown at the top to see only its steps.
-4. Pick **Bank**, **Material Storage**, **Shared Slots** or a character on the left (in that order, under **Search** and **Walkthrough**) to see it laid out as in the game. For a character, the **View** dropdown shows each bag under its heading (**Show Bags**), every slot in one run as the game shows them with bags hidden (**No Bags**), or only the slots with an item, no empty ones (**Collapsed**, the default). Under the bags are what the character wears now, by armor, weapons, trinkets, gathering tools and Jade Bot, and its equipped bags; hover one to see which slot it's in. Hover an item for its advice, why (a bound item's reason starts with how it's bound), its prices, whether it's account bound or soulbound, and for gear what salvaging it gives on average, each material's share and its value. Click the coloured chips at the top to show only some advice (click again to show all), or type in the search box (**Clear** empties it).
-5. Right-click an item for **Always Keep**, **Set Advice** (choose it yourself), **Reset Advice**, **Copy Chat Link** and **Open Wiki**. Your choice is used for the item wherever you have it, and listed in the settings' **Kept Items** tab.
+3. **Walkthrough** lists everything to do, a step for each kind of advice, in order: deposit, stack, use to unlock, add to collections, open or use, sell to a merchant, take upgrades out, salvage, sell on the Trading Post, refine, delete, and items used in play. Each step says how, lists the items by where they are and what they're worth (selling or salvaging them), and has a **Done** box; **Undo Done** brings the steps back. Click an item to see it in its place. Choose **Everywhere**, the bank, material storage, shared slots or one character in the **Show** dropdown at the top to see only its steps (each keeps its own Done boxes). Click a coloured chip off to leave its step out.
+4. Pick **Bank**, **Material Storage**, **Shared Slots** or a character on the left (in that order, under **Search** and **Walkthrough**) to see it laid out as in the game. For a character, the **View** dropdown shows each bag under its heading (**Show Bags**), every slot in one run as the game shows them with bags hidden (**No Bags**), or only the slots with an item, no empty ones (**Collapsed**, the default). Under the bags are what the character wears now, by armor, weapons, trinkets, gathering tools and Jade Bot, and its equipped bags; hover one to see which slot it's in. Hover an item for its advice, why (a bound item's reason starts with how it's bound), its prices, whether it's account bound or soulbound, and for gear what salvaging it gives on average, each material's share and its value. Click the coloured chips at the top to show only some advice (click again to show all), or type in the search box to dim what doesn't match, the same way the Search matches (**Clear** empties it).
+5. Right-click an item for **Always Keep**, **Set Advice** (choose it yourself), **Reset Advice**, **Copy Chat Link**, **Open Wiki** and the websites from `external-links.json` (see [Search](#search)). Your choice is used for the item wherever you have it, and listed in the settings' **Kept Items** tab. The status line says when something was copied.
 6. **Search** (at the top of the list on the left, or **Search Hotkey**) finds items anywhere on your account. See [Search](#search) below.
 7. Right-click the icon (or press **Toggle Display in Inventory Hotkey**) to turn on **Display in Inventory**, then open your inventory in game with your Inventory key (set **Inventory Key** if it isn't I).
 
@@ -35,12 +35,12 @@ Each advice has its own colour and letter, shown on every item in the window (by
 | Use to Unlock | A recipe sheet, dye, skin, miniature, novelty, outfit, glider, mail carrier or finisher you haven't unlocked; bag slots, bank tabs and other expansions; a legendary for your Legendary Armory. |
 | Add to Collection | An item a collection you haven't finished still needs. |
 | Open or Use | A container, or something you use up in bulk (luck, karma, currencies). |
-| Sell to Vendor | Junk; an account-bound item whose only use is its merchant price; an unlock you already have, or a finished collection's item, worth more to a merchant. |
+| Sell to Vendor | Junk; an account-bound item whose only use is its merchant price; an unlock you already have, or a finished collection's item, worth more to a merchant (unless it's a crafting material or used in crafting: then it's deposited or kept). |
 | Extract Upgrades | Gear whose runes, sigils or infusions sell for more than **Extract Upgrades From**. |
 | Salvage | Gear that salvaging gives more for than the Trading Post, or that can't be sold there, as long as it gives at least **Salvage From**. A bound copy of gear others sell (soulbound once equipped, say) can't go on the Trading Post, and its advice says so, with what unbound ones fetch. |
 | Sell on Trading Post | Gear, upgrades and other tradeable items that sell for at least **Sell on Trading Post From** after fees, and aren't used in crafting. |
-| Refine | At least **Refine From** of a material whose refined form sells for more. |
-| Delete | An item with no use left that can't be sold or salvaged: an unlock you already have, a finished collection's item, or gear that can't be sold whose salvage gives less than **Salvage From**. Never items that can't be got again. |
+| Refine | At least **Refine From** of a material whose refined form sells for more: at least 1 silver and 5 % more than its ingredients each craft, all of them priced on the Trading Post. |
+| Delete | An item with no use left that can't be sold or salvaged: an unlock you already have, a finished collection's item, or gear that can't be sold whose salvage gives less than **Salvage From**. Never items that can't be got again, crafting materials or anything used in crafting. |
 | Play to Use | An account-bound item used in play: at an event, a vendor or a place. The advice is the item's own description. |
 | Keep (K) | Bags, tools, salvage kits, food and utilities, ascended gear, festival items, items for collections (without the progression permission), and anything used in crafting. |
 | No Advice (N) | Nothing in the data says what to do with it. Not marked for what's simply stored in material storage. |
@@ -53,9 +53,9 @@ Salvage values are estimates: for rare and exotic gear of level 68 and up, its G
 
 - Every word must be in the name, in any order, ignoring capitals and accents. Put "words in quotes" to find them together. Type an item's id (or #id), or paste its chat code, to find exactly that item. With **Search Descriptions** on, descriptions count too.
 - The dropdowns filter by **type**, **subtype** (within the type), **rarity**, **place** (a character, the bank, the Trading Post…) and **binding** (account bound, soulbound, not bound). A filter works on its own with the box empty, to list every item of that kind. **Clear Filters** resets them. The coloured advice chips filter too; **Currently Equipped** marks what your characters wear and carry equipped (and the upgrades in it), which is found but never advised on.
-- **Group by Place** shows each place's items under its name, **Group by Place, Merged** each item once per place with its stacks added up, and **Merge Everything** each item once. **Sort by** Place Order (as the game shows them), Name, Count, Rarity or Value (Trading Post sell listing, else merchant price, times the count). Big counts are shortened (12.3K); hover for the whole number and every place it's in.
+- **Group by Place** shows each place's items under its name, **Group by Place, Merged** each item once per place with its stacks added up, and **Merge Everything** each item once. **Sort by** Place Order (as the game shows them), Name, Count, Rarity or Value (Trading Post sell listing before fees, else merchant price, times the count). The line above the results says how many there are and what they're worth together. Big counts are shortened (12.3K); hover for the whole number and every place it's in.
 - Click an item to see it in its place's view; right-click it for **Show in Place**, **Copy Name**, the usual advice entries, **Copy Chat Link**, **Open Wiki** and websites from `external-links.json` (gw2efficiency, GW2BLTC and GW2TP to start with; edit the file to add your own, with `@@name@@`, `@@chat@@` and `@@id@@` for the item's name, chat code and id).
-- **Save Search** keeps the search, its filters, grouping and order in the **Saved Searches** dropdown at the top, to choose again later; right-click a result and choose **Set as Search Icon** to show it with that item's icon. Choose a saved search and press **Remove Saved Search** to take it out.
+- **Save Search** keeps the search, its filters, grouping and order in the **Saved Searches** dropdown at the top, to choose again later; right-click a result and choose **Set as Search Icon** to show it with that item's icon. Choose a saved search and press **Remove Saved Search** to take it out. Changing a saved search (its text or a filter) doesn't change the saved one: it becomes the **Unsaved Search**, and **Update Saved Search** saves it over the one it came from.
 - In a character's, the bank's or material storage's view, the search box dims what doesn't match; press Enter to search everywhere for it.
 
 When Blish HUD starts, the window shows the list saved last time (without advice) until the API has answered, so the Search works at once.
@@ -117,7 +117,7 @@ Corner Icon:
 
 Prices:
 
-- **Trading Post Price** (Sell Listing) – Sell Listing: what listing an item gives once it sells (the lowest sell listing). Instant Sell: what selling to the highest buy order gives now. Both after the Trading Post's 15 % fees.
+- **Trading Post Price** (Sell Listing) – Sell Listing: what listing an item gives once it sells (the lowest sell listing). Instant Sell: what selling to the highest buy order gives now; an item nobody is buying isn't advised for the Trading Post, and its notes say what a listing would give. Both after the Trading Post's 15 % fees.
 - **Sell on Trading Post From (Silver)** (5) – the least an item must bring, after fees, to advise the Trading Post.
 - **Extract Upgrades From (Silver)** (50) – the least a piece of gear's upgrades must bring together, after fees, to advise taking them out first.
 
@@ -134,7 +134,7 @@ Data:
 
 ### Kept Items
 
-The items whose advice you chose, each with **Reset Advice**.
+The items whose advice you chose, each with its advice to change and **Reset Advice**.
 
 ### Advanced
 
@@ -146,6 +146,7 @@ The items whose advice you chose, each with **Reset Advice**.
 - **Advice on unlock or collection items is missing** – allow the unlocks and progression permissions. The window's status line says which are missing.
 - **"The wiki couldn't be reached"** – advice is made from the API alone until the wiki answers again. Some security software blocks Blish HUD's downloads; Blish HUD tells you if so.
 - **An item I just picked up has no advice** – the GW2 API updates bags every few minutes. Press Refresh a bit later.
+- **"Couldn't read … bags"** – the API didn't answer for that character this time; its bags are left out until Refresh reads them.
 - **Display in Inventory shows nothing** – check **Inventory Key** matches your game's key (turn on **Tell Me When the Inventory Isn't Found** to see when a look finds nothing), or press **Toggle Display in Inventory Hotkey** with the inventory open. Keep the bag picture at the inventory's top left on screen, and give the inventory a moment after opening or scrolling. If slots are marked wrongly, turn on **Save Inventory Screenshots**, open the inventory, and send a picture from the screenshots folder with your report.
 - **The Search doesn't find my Trading Post orders** – allow the tradingpost permission. Equipment templates other than the one in use need the builds permission.
 - **Markers are a frame off while I drag the inventory** – they hide while it moves and come back once it's still.
