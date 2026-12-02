@@ -62,12 +62,6 @@ namespace Bytex.QuickItem
         private const double EmblemDrawn = 0.03;
         // A match this close is certainly the item, so the search stops there (real matches score 0.00–0.02).
         private const double GoodEnough = 0.03;
-        // The Deposit All Materials button scores near 0 with the inventory open (only its picture's opaque pixels
-        // count, so the background doesn't); the icons beside it 0.9, and nothing else in its row below 0.4.
-        private const double DepositTolerance = 0.15;
-        // The button is looked for down to this size; a smaller one (a low resolution) is looked for in a doubled
-        // copy. Pixel doubling blurs the match, so it's only for buttons too small otherwise.
-        private const int MinDepositFindSize = 10;
         // The inventory is drawn about 0.45 s after the key; if it isn't at its last place by this time, it's elsewhere.
         private const int LastPlaceGraceMs = 600;
         // Between looks at the game while waiting for something to be drawn: a couple of game frames.
@@ -249,54 +243,17 @@ namespace Bytex.QuickItem
             if (opened && _options.CloseInventory()) await PressInventoryKeyAsync();
         }
 
-        /// <summary>
-        /// Where the Deposit All Materials button is (screen pixels), or null. It's looked for only in a strip right of
-        /// the inventory's emblem, which is quick, and keeps the icons elsewhere on screen out of it.
-        /// </summary>
+        /// <summary>Where the Deposit All Materials button is (screen pixels), or null (<see cref="DepositButton"/>).</summary>
         private (int x, int y)? FindDepositButton(Snapshot shot, InventorySpot spot)
         {
-            var strip = spot.DepositStrip;
-            int size = spot.DepositSize;
-            if (strip.Width < size || strip.Height < size) return null;
-            // A button drawn smaller than the finder can look for (a small interface at a low resolution) is looked for
-            // in a copy of the strip at twice the size.
-            int scale = size < MinDepositFindSize + 2 ? 2 : 1;
-            var image = Crop(shot.Screen, strip, scale);
-
             var watch = Stopwatch.StartNew();
-            var match = IconFinder.Find(image, _options.DepositButton, size * scale, slotMask: false, sizeSpread: 0.1,
-                goodEnough: GoodEnough, minSize: MinDepositFindSize);
-            bool found = match != null && match.Value.Score <= DepositTolerance;
-            Step($"looked for Deposit All Materials in {watch.ElapsedMilliseconds} ms: best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X / scale + strip.X},{match.Value.Y / scale + strip.Y}")} (expected {size} px), {(found ? "found" : "not found")}");
+            var match = DepositButton.Best(shot.Screen, spot, _options.DepositButton);
+            bool found = match != null && match.Value.Score <= DepositButton.Tolerance;
+            Step($"looked for Deposit All Materials in {watch.ElapsedMilliseconds} ms: best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X},{match.Value.Y}")} (expected {spot.DepositSize} px), {(found ? "found" : "not found")}");
 
-            if (_options.SaveScreenshots())
-            {
-                var onScreen = match == null ? (IconMatch?)null
-                    : new IconMatch(match.Value.X / scale + strip.X, match.Value.Y / scale + strip.Y, match.Value.Size / scale, match.Value.Score);
-                SaveScreenshot(shot.Screen, onScreen, BarItem.DepositMaterialsName, found);
-            }
+            if (_options.SaveScreenshots()) SaveScreenshot(shot.Screen, match, BarItem.DepositMaterialsName, found);
             if (!found) return null;
-            return (shot.Area.X + strip.X + match.Value.X / scale, shot.Area.Y + strip.Y + match.Value.Y / scale);
-        }
-
-        /// <summary>A part of an image, optionally enlarged by a whole number (each pixel repeated).</summary>
-        private static BgraImage Crop(BgraImage image, System.Drawing.Rectangle part, int scale)
-        {
-            int width = part.Width * scale, height = part.Height * scale;
-            var pixels = new byte[width * height * 4];
-            for (int y = 0; y < height; y++)
-            {
-                int from = ((part.Y + y / scale) * image.Width + part.X) * 4;
-                int to = y * width * 4;
-                if (scale == 1)
-                {
-                    Buffer.BlockCopy(image.Pixels, from, pixels, to, width * 4);
-                    continue;
-                }
-                for (int x = 0; x < width; x++)
-                    Buffer.BlockCopy(image.Pixels, from + x / scale * 4, pixels, to + x * 4, 4);
-            }
-            return new BgraImage(width, height, pixels);
+            return (shot.Area.X + match.Value.X, shot.Area.Y + match.Value.Y);
         }
 
         /// <summary>Stops a use as soon as the player is in PvP or WvW.</summary>
