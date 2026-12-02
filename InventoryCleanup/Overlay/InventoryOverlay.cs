@@ -12,20 +12,14 @@ using MonoGame.Extended.BitmapFonts;
 
 namespace Bytex.InventoryCleanup.Overlay
 {
-    /// <summary>How a slot's advice is drawn over the game's inventory.</summary>
-    internal enum MarkerStyle
-    {
-        [Description("Border")] Border,
-        [Description("Corner")] Corner,
-        [Description("Tint")] Tint,
-    }
-
     /// <summary>What the overlay shows, from the last look at the game.</summary>
     internal sealed class OverlayState
     {
         public List<Mark> Marks = new List<Mark>();
         /// <summary>The inventory is scrolling or being moved: the markers would be in the wrong place, so none are drawn.</summary>
         public bool Moving;
+        /// <summary>The game's Deposit All Materials button, in screen pixels, if it was found: the Refresh button goes left of it.</summary>
+        public System.Drawing.Rectangle? Deposit;
     }
 
     /// <summary>
@@ -58,6 +52,9 @@ namespace Bytex.InventoryCleanup.Overlay
             }
         }
 
+        /// <summary>The Refresh button shown beside the game's Deposit All Materials button; placed each frame from <see cref="State"/>.</summary>
+        public RefreshButton Button;
+
         public InventoryOverlay(Func<MarkerStyle> style, Func<bool> showLine, Func<bool> hideKeep)
         {
             _style = style;
@@ -78,6 +75,9 @@ namespace Bytex.InventoryCleanup.Overlay
             if (Location != Point.Zero) Location = Point.Zero;
             var mouse = Microsoft.Xna.Framework.Input.Mouse.GetState();
             System.Threading.Interlocked.Exchange(ref _cursor, ((long)mouse.X << 32) | (uint)mouse.Y);
+
+            var state = State;
+            Button?.Place(state == null || state.Moving || HiddenForCapture ? null : state.Deposit);
         }
 
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
@@ -93,28 +93,17 @@ namespace Bytex.InventoryCleanup.Overlay
             foreach (var mark in state.Marks)
             {
                 var advice = mark.Verdict.Advice;
-                if (advice == AdviceKind.NoAdvice || hideKeep && advice == AdviceKind.Keep) continue;
+                if (hideKeep && !Advices.IsAction(advice)) continue;
                 var rect = new Rectangle(mark.Bounds.X, mark.Bounds.Y, mark.Bounds.Width, mark.Bounds.Height);
                 if (rect.Contains(mouse.X, mouse.Y)) hovered = mark;
                 var color = mark.Unsure ? Color.White : Advices.ColorOf(advice);
-                float alpha = advice == AdviceKind.Keep ? 0.45f : 1;
-                int thickness = Math.Max(2, rect.Width / 18);
-
-                switch (style)
-                {
-                    case MarkerStyle.Tint:
-                        spriteBatch.Draw(pixel, rect, color * 0.3f * alpha);
-                        Frame(spriteBatch, pixel, rect, color * alpha, 1);
-                        break;
-                    case MarkerStyle.Corner:
-                        int corner = Math.Max(8, rect.Width / 3);
-                        spriteBatch.Draw(pixel, new Rectangle(rect.X, rect.Bottom - corner, corner, corner), color * alpha);
-                        Frame(spriteBatch, pixel, new Rectangle(rect.X, rect.Bottom - corner, corner, corner), Color.Black * 0.6f, 1);
-                        break;
-                    default:
-                        Frame(spriteBatch, pixel, rect, color * alpha, thickness);
-                        break;
-                }
+                Markers.Draw(style, rect, color, mark.Unsure ? "" : Advices.Glyph(advice),
+                    (r, c) => spriteBatch.Draw(pixel, r, c),
+                    (t, font, box, c) =>
+                    {
+                        var size = font.MeasureString(t);
+                        spriteBatch.DrawString(font, t, new Vector2((int)(box.X + (box.Width - size.Width) / 2), (int)(box.Y + (box.Height - size.Height) / 2)), c);
+                    });
                 if (mark.Unsure) DrawText(spriteBatch, "?", GameService.Content.DefaultFont14, new Vector2(rect.X + 3, rect.Bottom - 18), Color.White);
             }
 
@@ -129,28 +118,40 @@ namespace Bytex.InventoryCleanup.Overlay
             var verdict = mark.Verdict;
             var title = GameService.Content.DefaultFont16;
             var body = GameService.Content.DefaultFont14;
-            string heading = mark.Unsure ? "Check: looks like " + mark.Name : $"{Advices.Label(verdict.Advice)}" + (mark.Name != null ? $": {mark.Name}" : "");
-            var lines = new List<(string text, BitmapFont font, Color color)> { (heading, title, mark.Unsure ? Color.White : Advices.ColorOf(verdict.Advice)) };
-            if (!mark.Unsure)
+            var small = GameService.Content.DefaultFont12;
+            var lines = new List<(string text, BitmapFont font, Color color, int? coins)>();
+            if (mark.Unsure)
             {
-                foreach (string row in LinesControl.Wrap(verdict.Reason, body, LineWidth - 16)) lines.Add((row, body, Color.White));
-                if (mark.Moved) lines.Add(("Moved since the API's last update.", GameService.Content.DefaultFont12, Color.LightGray));
+                lines.Add((mark.Name != null ? "Check: looks like " + mark.Name : "Check", title, Color.White, null));
+                foreach (string row in LinesControl.Wrap("Items that look like this have different advice. Hover it in the Inventory Cleanup window to see which.", small, LineWidth - 16))
+                    lines.Add((row, small, Color.LightGray, null));
             }
-            else lines.Add(("These look alike but have different advice. Hover it in the Inventory Cleanup window to see which.", GameService.Content.DefaultFont12, Color.LightGray));
+            else
+            {
+                lines.Add((Advices.Label(verdict.Advice) + (verdict.Chosen ? " (your choice)" : ""), title, Advices.ColorOf(verdict.Advice), null));
+                foreach (string row in LinesControl.Wrap(verdict.Reason, body, LineWidth - 16)) lines.Add((row, body, Color.White, null));
+                if (verdict.TradingPost is int tp) lines.Add(("Trading Post, after fees", body, Color.LightGray, tp));
+                if (verdict.Vendor is int vendor) lines.Add(("Merchant", body, Color.LightGray, vendor));
+                if (verdict.SalvageEstimate is int salvage) lines.Add(("Salvage, about", body, Color.LightGray, salvage));
+                if (mark.Moved) lines.Add(("Moved since the API's last update.", small, Color.LightGray, null));
+            }
 
-            int width = (int)Math.Min(LineWidth, lines.Max(l => l.font.MeasureString(l.text).Width) + 16);
-            int height = lines.Sum(l => l.font.LineHeight) + 10;
-            var screen = GameService.Graphics.SpriteScreen;
+            int LineHeight((string text, BitmapFont font, Color color, int? coins) l) => l.coins != null ? Math.Max(l.font.LineHeight, 18) : l.font.LineHeight;
+            int width = (int)Math.Min(LineWidth, lines.Max(l => l.font.MeasureString(l.text).Width + (l.coins is int c ? Coins.Measure(l.font, c) + 12 : 0)) + 16);
+            int height = lines.Sum(LineHeight) + 10;
             int x = Math.Max(4, mouseX - width - 18);
             int y = Math.Max(4, mouseY - height - 10);
             var box = new Rectangle(x, y, width, height);
             spriteBatch.Draw(pixel, box, Color.Black * 0.85f);
             Frame(spriteBatch, pixel, box, lines[0].color * 0.8f, 1);
             int top = y + 5;
-            foreach (var (text, font, color) in lines)
+            foreach (var line in lines)
             {
-                DrawText(spriteBatch, text, font, new Vector2(x + 8, top), color);
-                top += font.LineHeight;
+                int lineHeight = LineHeight(line);
+                DrawText(spriteBatch, line.text, line.font, new Vector2(x + 8, top + (lineHeight - line.font.LineHeight) / 2), line.color);
+                if (line.coins is int copper)
+                    Coins.DrawAt(spriteBatch, line.font, copper, new Point(x + width - 8 - Coins.Measure(line.font, copper), top), lineHeight);
+                top += lineHeight;
             }
         }
 

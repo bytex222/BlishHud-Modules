@@ -7,8 +7,11 @@ using Newtonsoft.Json;
 
 namespace Bytex.InventoryCleanup.Data
 {
-    /// <summary>Where items are kept.</summary>
-    internal enum PlaceKind { Character, SharedSlots, Bank, Materials }
+    /// <summary>
+    /// Where items are kept. Everything from <see cref="Equipment"/> on is only searched, never advised on: those places
+    /// are in <see cref="AccountSnapshot.SearchOnly"/>, not <see cref="AccountSnapshot.Places"/>.
+    /// </summary>
+    internal enum PlaceKind { Character, SharedSlots, Bank, Materials, Equipment, LegendaryArmory, TradingPostDelivery, SellOrders, BuyOrders }
 
     /// <summary>One of the account's storage places: a character's bags, the shared slots, the bank or the material storage.</summary>
     internal sealed class Place
@@ -19,8 +22,13 @@ namespace Bytex.InventoryCleanup.Data
         /// <summary>Characters only: their profession ("Necromancer"); null if unknown.</summary>
         public string Profession;
         public List<Section> Sections = new List<Section>();
+        /// <summary>Characters only: what they wear and carry equipped (gear, gathering tools, bags); null if unknown.</summary>
+        public Place Equipment;
 
         public IEnumerable<Slot> Slots => Sections.SelectMany(s => s.Slots);
+
+        /// <summary>Searched only: no advice, no view of its own in the window.</summary>
+        public bool SearchOnly => Kind >= PlaceKind.Equipment;
 
         public override string ToString() => Name;
     }
@@ -28,6 +36,9 @@ namespace Bytex.InventoryCleanup.Data
     /// <summary>A group of slots shown under one heading: a bag, a bank tab or a material category.</summary>
     internal sealed class Section
     {
+        /// <summary>The titles of a character's <see cref="PlaceKind.Equipment"/> sections.</summary>
+        public const string EquippedGear = "Equipped Gear", EquippedBags = "Equipped Bags";
+
         public Place Place;
         public string Title;
         /// <summary>A bag's own item id, for its icon; 0 if none.</summary>
@@ -51,6 +62,12 @@ namespace Bytex.InventoryCleanup.Data
         /// <summary>"Account" or "Character" when the item in this slot is bound; null when it isn't.</summary>
         public string Binding;
         public string BoundTo;
+        /// <summary>Equipment only: the equipment templates it's in (from 1); null if none or unknown.</summary>
+        public List<int> Tabs;
+        /// <summary>Trading Post orders only: the price of each, in copper.</summary>
+        public int? Price;
+        /// <summary>Search results only: the gear this upgrade or infusion is in; null for an item in a slot of its own.</summary>
+        public Slot Parent;
 
         /// <summary>What to do with it, set by <see cref="Advisor"/>; null for empty slots.</summary>
         public Verdict Verdict;
@@ -58,7 +75,7 @@ namespace Bytex.InventoryCleanup.Data
         public bool IsEmpty => ItemId == 0;
 
         /// <summary>Where it is, for tooltips: "Bank, tab 2", "Aria, bag 1".</summary>
-        public string WhereText => Place.Kind == PlaceKind.Character || Place.Kind == PlaceKind.Bank
+        public string WhereText => Place.Kind == PlaceKind.Character || Place.Kind == PlaceKind.Bank || Place.Kind == PlaceKind.Equipment
             ? $"{Place.Name}, {Section.Title}" : Place.Name;
     }
 

@@ -59,6 +59,22 @@ namespace Bytex.InventoryCleanup.UI
             }
         }
 
+        /// <summary>As <see cref="Draw"/>, straight into a sprite batch in its own coordinates (the inventory overlay's screen pixels).</summary>
+        public static void DrawAt(SpriteBatch spriteBatch, BitmapFont font, int copper, Point at, int height)
+        {
+            int x = at.X;
+            foreach (var (amount, icon) in Parts(copper))
+            {
+                var size = font.MeasureString(amount);
+                var textAt = new Vector2(x, at.Y + (int)((height - size.Height) / 2));
+                spriteBatch.DrawString(font, amount, textAt + Vector2.One, Color.Black * 0.8f);
+                spriteBatch.DrawString(font, amount, textAt, Color.White);
+                x += (int)size.Width + 2;
+                spriteBatch.Draw(icon.Texture, new Rectangle(x, at.Y + (height - IconSize) / 2, IconSize, IconSize), Color.White);
+                x += IconSize + 5;
+            }
+        }
+
         private static IEnumerable<(string amount, AsyncTexture2D icon)> Parts(int copper)
         {
             if (copper >= 10000) yield return ((copper / 10000).ToString("N0", CultureInfo.CurrentCulture), Gold);
@@ -182,14 +198,18 @@ namespace Bytex.InventoryCleanup.UI
     {
         public const int Width = 340;
 
-        public static Tooltip Create(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf)
+        /// <param name="where">
+        /// The search's lines saying where the item is (every place of a merged result, the gear an upgrade is in), in
+        /// place of the slot's own place and the "Also in" line; null for those.
+        /// </param>
+        public static Tooltip Create(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf, IEnumerable<Line> where = null)
         {
             var tooltip = new Tooltip();
-            _ = new LinesControl(Lines(slot, result, iconOf), Width) { Parent = tooltip };
+            _ = new LinesControl(Lines(slot, result, iconOf, where?.ToList()), Width) { Parent = tooltip };
             return tooltip;
         }
 
-        public static IEnumerable<Line> Lines(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf)
+        public static IEnumerable<Line> Lines(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf, List<Line> where = null)
         {
             var item = result.Item(slot.ItemId);
             var verdict = slot.Verdict;
@@ -209,7 +229,9 @@ namespace Bytex.InventoryCleanup.UI
                 Color = Color.LightGray,
                 SpaceBefore = 2,
             };
-            yield return new Line { Text = slot.WhereText, Color = Color.LightGray, Font = content.DefaultFont12 };
+            if (where != null)
+                foreach (var line in where) yield return line;
+            else yield return new Line { Text = slot.WhereText, Color = Color.LightGray, Font = content.DefaultFont12 };
 
             if (verdict != null)
             {
@@ -218,7 +240,7 @@ namespace Bytex.InventoryCleanup.UI
                 {
                     Text = Advices.Label(verdict.Advice) + (verdict.Chosen ? " (your choice)" : ""),
                     Font = content.DefaultFont16,
-                    Color = verdict.Advice == AdviceKind.NoAdvice ? Color.LightGray : Advices.ColorOf(verdict.Advice),
+                    Color = Advices.ColorOf(verdict.Advice),
                 };
                 if (!string.IsNullOrEmpty(verdict.Reason)) yield return new Line { Text = verdict.Reason, SpaceBefore = 2 };
                 foreach (string note in verdict.Notes) yield return new Line { Text = note, Color = new Color(0xD0, 0xC8, 0xB0), SpaceBefore = 4 };
@@ -234,6 +256,19 @@ namespace Bytex.InventoryCleanup.UI
                 }
             }
 
+            else if (Advices.IsEquipped(slot))
+            {
+                yield return new Line { Separator = true, SpaceBefore = 4 };
+                yield return new Line { Text = Advices.Label(AdviceKind.Equipped), Font = content.DefaultFont16, Color = Advices.ColorOf(AdviceKind.Equipped) };
+                yield return new Line
+                {
+                    Text = slot.Parent != null ? "It's in gear a character has equipped. Nothing is advised on equipped items."
+                        : "A character has it equipped. Nothing is advised on equipped items.",
+                    SpaceBefore = 2,
+                };
+            }
+
+            if (where != null) yield break;
             var elsewhere = result.Account.AllSlots.Where(s => s.ItemId == slot.ItemId && s != slot && s.Count > 0)
                 .GroupBy(s => s.Place.Name).Select(g => $"{g.Key} ({g.Sum(s => s.Count):N0})").ToList();
             if (elsewhere.Count > 0)

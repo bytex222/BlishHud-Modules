@@ -19,6 +19,8 @@ namespace Bytex.InventoryCleanup.Data
         public Dictionary<int, Price> Prices = new Dictionary<int, Price>();
         /// <summary>What the data couldn't tell, for the status line: missing permissions, the wiki unreachable.</summary>
         public List<string> Problems = new List<string>();
+        /// <summary>The list saved by the last session, shown until the API has answered: no advice, no prices.</summary>
+        public bool FromCache;
 
         public ItemInfo Item(int id) => Items.TryGetValue(id, out var item) ? item : null;
 
@@ -52,6 +54,7 @@ namespace Bytex.InventoryCleanup.Data
         private readonly Overrides _overrides;
         private readonly Func<AdviceOptions> _options;
         private readonly Func<bool> _useWiki;
+        private readonly AccountCache _cache;
         private readonly SemaphoreSlim _one = new SemaphoreSlim(1, 1);
 
         private volatile CleanupResult _current;
@@ -72,6 +75,7 @@ namespace Bytex.InventoryCleanup.Data
             _account = new AccountData(api);
             _game = new GameData(directory, _web);
             _wiki = new WikiData(directory, _web);
+            _cache = new AccountCache(directory);
             _overrides = overrides;
             _options = options;
             _useWiki = useWiki;
@@ -81,6 +85,24 @@ namespace Bytex.InventoryCleanup.Data
 
         /// <summary>The item's English wiki page, if the wiki data has it.</summary>
         public string WikiPageOf(int itemId) => _wikiItems.TryGetValue(itemId, out var wiki) ? wiki.Page : null;
+
+        /// <summary>
+        /// Shows the list saved by the last session, with the item details already cached, until the first load is
+        /// done. Does nothing once something has been loaded.
+        /// </summary>
+        public Task LoadSavedAsync() => RunAsync(ct =>
+        {
+            if (_current != null) return Task.CompletedTask;
+            var account = _cache.Load();
+            if (account == null) return Task.CompletedTask;
+            var ids = new HashSet<int>(account.Everywhere.SelectMany(p => p.Slots).Where(s => !s.IsEmpty)
+                .SelectMany(s => new[] { s.ItemId }.Concat(s.Upgrades ?? new List<int>()).Concat(s.Infusions ?? new List<int>())));
+            foreach (var section in account.Everywhere.SelectMany(p => p.Sections).Where(s => s.IconItemId > 0)) ids.Add(section.IconItemId);
+            var result = new CleanupResult { Account = account, FromCache = true, Items = _game.CachedItems(ids, LanguageCode()) };
+            Logger.Info($"Showing the saved list of {account.AllSlots.Count(s => !s.IsEmpty):N0} items from {account.LoadedUtc.ToLocalTime():g} until the API answers.");
+            Publish(result);
+            return Task.CompletedTask;
+        });
 
         /// <summary>Reads everything again. Does nothing if a load is already running.</summary>
         public Task RefreshAsync() => RunAsync(LoadAllAsync);
@@ -92,7 +114,7 @@ namespace Bytex.InventoryCleanup.Data
         public Task ReadviseAsync() => RunAsync(async ct =>
         {
             var current = _current;
-            if (current == null) return;
+            if (current == null || current.FromCache) return;
             await Task.Run(() => Advise(current), ct);
             Publish(current);
         }, wait: true);
@@ -147,6 +169,7 @@ namespace Bytex.InventoryCleanup.Data
             Logger.Info($"Read {account.Places.Count} places ({account.AllSlots.Count(s => !s.IsEmpty):N0} items) after {watch.Elapsed.TotalSeconds:F1} s; unlocks {(account.HasUnlocks ? "read" : "not allowed")}, progression {(account.HasProgression ? "read" : "not allowed")}.");
             var result = new CleanupResult { Account = account };
             await FillAsync(result, options, language, ct);
+            _cache.Save(account);
             Logger.Info($"Advice ready after {watch.Elapsed.TotalSeconds:F1} s.");
 
             // Collections need every achievement read, which takes a minute the first time: the advice is shown without
@@ -165,7 +188,7 @@ namespace Bytex.InventoryCleanup.Data
         private async Task LoadCharacterAsync(string name, CancellationToken ct)
         {
             var current = _current;
-            if (current == null || string.IsNullOrEmpty(name) || !_account.CanRead) return;
+            if (current == null || current.FromCache || string.IsNullOrEmpty(name) || !_account.CanRead) return;
             var place = await _account.LoadCharacterAsync(name, ct);
             if (place == null) return;
             var old = current.Character(name);
@@ -175,6 +198,10 @@ namespace Bytex.InventoryCleanup.Data
             var account = new AccountSnapshot
             {
                 LoadedUtc = current.Account.LoadedUtc,
+                AccountName = current.Account.AccountName,
+                Extra = current.Account.Extra,
+                HasTradingPost = current.Account.HasTradingPost,
+                DeliveryCoins = current.Account.DeliveryCoins,
                 HasUnlocks = current.Account.HasUnlocks,
                 Unlocks = current.Account.Unlocks,
                 HasProgression = current.Account.HasProgression,
@@ -191,9 +218,11 @@ namespace Bytex.InventoryCleanup.Data
         {
             var account = result.Account;
             var slots = account.AllSlots.Where(s => !s.IsEmpty).ToList();
-            var ids = new HashSet<int>(slots.Select(s => s.ItemId));
+            // Searched-only places (equipment, Legendary Armory, Trading Post) need their items' details too, not advice.
+            var searched = account.SearchOnly.SelectMany(p => p.Slots).Where(s => !s.IsEmpty).ToList();
+            var ids = new HashSet<int>(slots.Concat(searched).Select(s => s.ItemId));
             foreach (var section in account.Places.SelectMany(p => p.Sections).Where(s => s.IconItemId > 0)) ids.Add(section.IconItemId);
-            foreach (var slot in slots)
+            foreach (var slot in slots.Concat(searched))
                 foreach (int upgrade in (slot.Upgrades ?? new List<int>()).Concat(slot.Infusions ?? new List<int>())) ids.Add(upgrade);
 
             if (!quiet) SetStatus($"Getting details of {ids.Count:N0} items…");
@@ -249,6 +278,7 @@ namespace Bytex.InventoryCleanup.Data
             if (!account.HasUnlocks) result.Problems.Add("Allow the unlocks permission to check unlock items.");
             else if (account.Unlocks.Failed.Count > 0) result.Problems.Add($"Couldn't read your {string.Join(", ", account.Unlocks.Failed)}.");
             if (!account.HasProgression) result.Problems.Add("Allow the progression permission to check collection items.");
+            if (!account.HasTradingPost) result.Problems.Add("Allow the tradingpost permission to search your Trading Post orders.");
             if (_useWiki() && !wikiOk) result.Problems.Add("The wiki couldn't be reached, so some advice is missing.");
 
             Publish(result);
@@ -297,6 +327,7 @@ namespace Bytex.InventoryCleanup.Data
 
         public void Dispose()
         {
+            _cache.Flush();
             _web.Dispose();
         }
     }

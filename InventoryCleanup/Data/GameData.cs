@@ -74,6 +74,17 @@ namespace Bytex.InventoryCleanup.Data
             return result;
         }
 
+        /// <summary>Details of the items already in the cache file, fetching nothing: for showing the saved list at once.</summary>
+        public Dictionary<int, ItemInfo> CachedItems(IEnumerable<int> ids, string language)
+        {
+            if (_items == null || _items.Language != language)
+                _items = Load<Dictionary<int, ItemInfo>>($"cache-items-{language}.json", language, ItemsMaxAge, buildMatters: false) ?? New(new Dictionary<int, ItemInfo>(), language);
+            var result = new Dictionary<int, ItemInfo>();
+            foreach (int id in ids)
+                if (_items.Data.TryGetValue(id, out var item)) result[id] = item;
+            return result;
+        }
+
         // ---- Prices ----
 
         /// <summary>Trading Post prices of the items that can be traded; items that can't are left out.</summary>

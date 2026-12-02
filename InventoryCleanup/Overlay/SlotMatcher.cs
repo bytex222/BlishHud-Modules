@@ -62,8 +62,30 @@ namespace Bytex.InventoryCleanup.Overlay
         private readonly Dictionary<long, Candidate> _identified = new Dictionary<long, Candidate>();
         private IReadOnlyList<Candidate> _identifiedFor;
 
+        // What's been worked out about each slot on screen, kept while its pixels stay the same (see SlotMemo).
+        private Dictionary<System.Drawing.Rectangle, SlotMemo> _memos = new Dictionary<System.Drawing.Rectangle, SlotMemo>();
+        private const int PrintCells = 8;
+        // A slot looks the same as last time if no sample moved more than this, and on average less than PrintMeanChange.
+        private const int PrintMaxChange = 16;
+        private const double PrintMeanChange = 4;
+
+        /// <summary>
+        /// One slot's scores against items' icons and what it was identified as, kept between looks while the slot's
+        /// pixels (a few samples of its inside) don't change, so a still inventory isn't scored again.
+        /// </summary>
+        private sealed class SlotMemo
+        {
+            public byte[] Print;
+            public readonly Dictionary<int, double> Scores = new Dictionary<int, double>();
+            public bool Identified;
+            public Candidate Found;
+        }
+
         /// <summary>How many of the last look's slots didn't match what the API says is there.</summary>
         public int LastMismatches { get; private set; }
+
+        /// <summary>How many icon scores the last look worked out (the rest came from slots that hadn't changed).</summary>
+        public int LastScored { get; private set; }
 
         /// <summary>Whether the last look's layout was found: bags shown or hidden, and the first visible row in it.</summary>
         public string LastLayoutText => _lastLayout is var (shown, columns, offset) ? $"bags {(shown ? "shown" : "hidden")}, {columns} columns, from row {offset + 1}" : "no layout";
@@ -75,9 +97,16 @@ namespace Bytex.InventoryCleanup.Overlay
             {
                 _identified.Clear();
                 _identifiedFor = candidates;
+                foreach (var memo in _memos.Values)
+                {
+                    memo.Identified = false;
+                    memo.Found = null;
+                }
             }
 
             if (Math.Abs(_size - iconSize) > SizeSpread) _size = iconSize;
+            LastScored = 0;
+            UpdateMemos(image, grid);
             int columns = grid.Columns;
             var layout = character == null ? null : ChooseLayout(image, grid, iconSize, character, columns, iconOf);
             var marks = new List<Mark>();
@@ -92,9 +121,10 @@ namespace Bytex.InventoryCleanup.Overlay
                     var bounds = grid.SlotBounds(r, c);
                     int cx = bounds.X + bounds.Width / 2, cy = bounds.Y + bounds.Height / 2;
 
+                    var memo = MemoAt(bounds);
                     var predicted = layout?[r]?.ElementAtOrDefault(c);
                     if (predicted != null && !predicted.IsEmpty && iconOf(predicted.ItemId) is BgraImage icon
-                        && Score(image, icon, cx, cy, iconSize) <= Tolerance)
+                        && ScoreSlot(image, memo, predicted.ItemId, icon, cx, cy, iconSize) <= Tolerance)
                     {
                         if (predicted.Verdict != null)
                             marks.Add(new Mark { Bounds = bounds, Verdict = predicted.Verdict, Name = NameOf(candidates, predicted.ItemId) });
@@ -102,7 +132,7 @@ namespace Bytex.InventoryCleanup.Overlay
                     }
 
                     mismatches++;
-                    var found = Identify(image, cx, cy, iconSize, candidates);
+                    var found = Identify(image, memo, cx, cy, iconSize, candidates);
                     if (found?.Verdict == null) continue;
                     var alike = candidates.Where(k => k.AssetId == found.AssetId && k.ItemId != found.ItemId && k.Verdict != null
                                                       && k.Verdict.Advice != found.Verdict.Advice).ToList();
@@ -129,6 +159,18 @@ namespace Bytex.InventoryCleanup.Overlay
         private List<Slot>[] ChooseLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, Place character, int columns,
             Func<int, BgraImage> iconOf)
         {
+            // The last layout first: if it still fits and every slot checked matches, it's the one (the usual case).
+            if (_lastLayout is var (lastShown, lastColumns, lastOffset) && lastColumns == columns)
+            {
+                var model = Model(character, columns, lastShown);
+                if (lastOffset + grid.Rows.Count <= model.Count && Fits(grid, model, lastOffset, lastShown))
+                {
+                    var rows = model.Skip(lastOffset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
+                    var (_, tested, wrong) = ScoreLayout(image, grid, iconSize, rows, iconOf);
+                    if (tested >= 2 && wrong == 0) return rows;
+                }
+            }
+
             List<Slot>[] best = null;
             (bool, int, int)? bestKey = null;
             double bestScore = double.MinValue;
@@ -141,7 +183,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 {
                     if (!Fits(grid, model, offset, shown)) continue;
                     var rows = model.Skip(offset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
-                    var (score, tested) = ScoreLayout(image, grid, iconSize, rows, iconOf);
+                    var (score, tested, _) = ScoreLayout(image, grid, iconSize, rows, iconOf);
                     // The last layout wins a tie: the inventory rarely changes between looks.
                     if (_lastLayout == (shown, columns, offset)) score += 0.5;
                     if (score > bestScore)
@@ -240,7 +282,8 @@ namespace Bytex.InventoryCleanup.Overlay
             }
         }
 
-        private (double score, int tested) ScoreLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, List<Slot>[] rows,
+        /// <returns>The score, how many icons were checked, and how many slots didn't agree with the layout.</returns>
+        private (double score, int tested, int wrong) ScoreLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, List<Slot>[] rows,
             Func<int, BgraImage> iconOf)
         {
             // Slots spread over the visible rows.
@@ -251,7 +294,7 @@ namespace Bytex.InventoryCleanup.Overlay
             int step = Math.Max(1, spots.Count / (LayoutSamples * 2));
 
             double score = 0;
-            int tested = 0;
+            int tested = 0, wrong = 0;
             for (int k = 0; k < spots.Count && tested < LayoutSamples; k += step)
             {
                 var (r, c) = spots[k];
@@ -261,27 +304,43 @@ namespace Bytex.InventoryCleanup.Overlay
                 if (predicted.IsEmpty)
                 {
                     score += empty ? 0.25 : -0.25;
+                    if (!empty) wrong++;
                     continue;
                 }
                 if (empty)
                 {
                     score -= 0.5;
+                    wrong++;
                     continue;
                 }
                 var icon = iconOf(predicted.ItemId);
                 if (icon == null) continue;
                 var bounds = grid.SlotBounds(r, c);
-                double match = Score(image, icon, bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, iconSize);
-                score += match <= Tolerance ? 1 : -1;
+                double match = ScoreSlot(image, MemoAt(bounds), predicted.ItemId, icon, bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, iconSize);
+                bool matches = match <= Tolerance;
+                score += matches ? 1 : -1;
+                if (!matches) wrong++;
                 tested++;
             }
-            return (score, tested);
+            return (score, tested, wrong);
         }
 
         // ---- Identification ----
 
         /// <summary>The account's item the slot's icon is, or null: the few whose summaries are nearest, checked properly.</summary>
-        private Candidate Identify(BgraImage image, int cx, int cy, int iconSize, IReadOnlyList<Candidate> candidates)
+        private Candidate Identify(BgraImage image, SlotMemo memo, int cx, int cy, int iconSize, IReadOnlyList<Candidate> candidates)
+        {
+            if (memo != null && memo.Identified) return memo.Found;
+            var found = IdentifyNow(image, memo, cx, cy, iconSize, candidates);
+            if (memo != null)
+            {
+                memo.Identified = true;
+                memo.Found = found;
+            }
+            return found;
+        }
+
+        private Candidate IdentifyNow(BgraImage image, SlotMemo memo, int cx, int cy, int iconSize, IReadOnlyList<Candidate> candidates)
         {
             if (candidates.Count == 0) return null;
             var signature = SignatureOfSlot(image, cx, cy, iconSize);
@@ -294,7 +353,7 @@ namespace Bytex.InventoryCleanup.Overlay
             foreach (var candidate in candidates.Where(k => k.Signature != null)
                          .OrderBy(k => Distance(k.Signature, signature)).Take(Shortlist))
             {
-                double score = Score(image, candidate.Icon, cx, cy, iconSize);
+                double score = ScoreSlot(image, memo, candidate.ItemId, candidate.Icon, cx, cy, iconSize);
                 if (score <= best)
                 {
                     best = score;
@@ -303,6 +362,71 @@ namespace Bytex.InventoryCleanup.Overlay
             }
             _identified[key] = found;
             return found;
+        }
+
+        // ---- Slots that haven't changed ----
+
+        /// <summary>The icon's score in the slot, from the slot's memo if it was worked out while the slot looked the same.</summary>
+        private double ScoreSlot(BgraImage image, SlotMemo memo, int itemId, BgraImage icon, int cx, int cy, int iconSize)
+        {
+            if (memo != null && memo.Scores.TryGetValue(itemId, out double known)) return known;
+            double score = Score(image, icon, cx, cy, iconSize);
+            LastScored++;
+            if (memo != null && !double.IsNaN(score)) memo.Scores[itemId] = score;
+            return score;
+        }
+
+        private SlotMemo MemoAt(System.Drawing.Rectangle bounds) => _memos.TryGetValue(bounds, out var memo) ? memo : null;
+
+        /// <summary>
+        /// A memo for each seen, filled slot: the last look's, if the slot is at the same place and looks the same, else a
+        /// new one. Memos of slots not on screen now are dropped.
+        /// </summary>
+        private void UpdateMemos(BgraImage image, SlotGridOnScreen grid)
+        {
+            var memos = new Dictionary<System.Drawing.Rectangle, SlotMemo>();
+            for (int r = 0; r < grid.Rows.Count; r++)
+            {
+                var row = grid.Rows[r];
+                for (int c = 0; c < row.Count; c++)
+                {
+                    if (!row.Seen[c] || row.Empty[c]) continue;
+                    var bounds = grid.SlotBounds(r, c);
+                    var print = PrintOf(image, bounds);
+                    if (print == null) continue;
+                    memos[bounds] = _memos.TryGetValue(bounds, out var old) && Same(old.Print, print) ? old : new SlotMemo { Print = print };
+                }
+            }
+            _memos = memos;
+        }
+
+        /// <summary>A slot's inside, as the brightness of a few pixels in a grid; null if it's not wholly in the picture.</summary>
+        private static byte[] PrintOf(BgraImage image, System.Drawing.Rectangle bounds)
+        {
+            int inset = Math.Max(3, bounds.Width / 8);
+            int left = bounds.X + inset, top = bounds.Y + inset, size = bounds.Width - inset * 2;
+            if (size < PrintCells || left < 0 || top < 0 || left + size > image.Width || top + size > image.Height) return null;
+            var print = new byte[PrintCells * PrintCells];
+            var p = image.Pixels;
+            for (int y = 0; y < PrintCells; y++)
+                for (int x = 0; x < PrintCells; x++)
+                {
+                    int i = ((top + y * size / PrintCells) * image.Width + left + x * size / PrintCells) * 4;
+                    print[y * PrintCells + x] = (byte)((p[i] + p[i + 1] + p[i + 2]) / 3);
+                }
+            return print;
+        }
+
+        private static bool Same(byte[] a, byte[] b)
+        {
+            int total = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                int d = Math.Abs(a[i] - b[i]);
+                if (d > PrintMaxChange) return false;
+                total += d;
+            }
+            return total <= PrintMeanChange * a.Length;
         }
 
         private static string NameOf(IReadOnlyList<Candidate> candidates, int itemId) =>

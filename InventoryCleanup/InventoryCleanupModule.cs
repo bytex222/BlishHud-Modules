@@ -19,6 +19,7 @@ using Bytex.ModuleShared;
 using Gw2Sharp.WebApi.V2.Models;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
 
 namespace Bytex.InventoryCleanup
 {
@@ -26,6 +27,7 @@ namespace Bytex.InventoryCleanup
     public enum IconAction
     {
         [Description("Open Inventory Cleanup")] OpenWindow,
+        [Description("Open Search")] OpenSearch,
         [Description("Toggle Display in Inventory")] ToggleDisplayInInventory,
         [Description("Open Settings")] OpenSettings,
         [Description("Nothing")] Nothing,
@@ -38,6 +40,17 @@ namespace Bytex.InventoryCleanup
         [Description("Instant Sell")] InstantSell,
     }
 
+    /// <summary>How the window lays out a character's bags.</summary>
+    public enum BagView
+    {
+        /// <summary>Each bag under its heading, as the game's Show Bags.</summary>
+        [Description("Show Bags")] ShowBags,
+        /// <summary>Every slot in one run, as the game with bags hidden.</summary>
+        [Description("No Bags")] NoBags,
+        /// <summary>Only the slots with an item, in one run.</summary>
+        [Description("Collapsed")] Collapsed,
+    }
+
     [Export(typeof(Module))]
     public class InventoryCleanupModule : Module, ICleanupHost
     {
@@ -45,8 +58,20 @@ namespace Bytex.InventoryCleanup
         public const string ModuleName = "Inventory Cleanup";
 
         private SettingEntry<KeyBinding> _openKey;
+        private SettingEntry<bool> _focusSearch;
+        private SettingEntry<KeyBinding> _searchKey;
+        private SettingEntry<SearchGrouping> _searchGrouping;
+        private SettingEntry<bool> _searchDescriptions;
+        private SettingEntry<bool> _searchEquipped;
+        private SettingEntry<bool> _searchBags;
+        private SettingEntry<bool> _searchArmory;
+        private SettingEntry<bool> _searchTradingPost;
+        private SettingEntry<int> _refreshMinutes;
+        private SettingEntry<MarkerStyle> _windowMarkerStyle;
         private SettingEntry<bool> _display;
         private SettingEntry<KeyBinding> _displayKey;
+        private SettingEntry<KeyBinding> _inventoryKey;
+        private SettingEntry<bool> _notifyNotFound;
         private SettingEntry<MarkerStyle> _markerStyle;
         private SettingEntry<bool> _showLine;
         private SettingEntry<bool> _hideKeep;
@@ -61,16 +86,24 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<int> _storageSize;
         private SettingEntry<bool> _useWiki;
         private SettingEntry<bool> _saveScreenshots;
+        // Hidden: the window's View dropdown for a character, remembered between sessions.
+        private SettingEntry<BagView> _bagView;
 
         private Texture2D _icon;
         private Texture2D _icon32;
         private Texture2D _iconHover32;
+        private Texture2D _refreshArrows;
+        private Texture2D _searchIcon;
+        private Texture2D _savedSearchIcon;
+        private SavedSearches _savedSearches;
+        private ExternalLinks _links;
         private RegisteredCornerIcon _cornerIcon;
         private SettingsWindow _settingsWindow;
         private SettingsUsedWhen _displaySettings;
         private CleanupWindow _window;
         private InventoryOverlay _overlay;
         private InventoryWatcher _watcher;
+        private RefreshButton _refreshButton;
         private IconCache _iconCache;
         private string _directory;
         private readonly Dictionary<int, AsyncTexture2D> _icons = new Dictionary<int, AsyncTexture2D>();
@@ -92,21 +125,58 @@ namespace Bytex.InventoryCleanup
             _openKey = settings.DefineSetting("OpenKey", new KeyBinding(),
                 () => "Open Window Hotkey",
                 () => "Opens or closes the Inventory Cleanup window: every character's bags, the bank and the material storage, with what to do with each item.");
+            _focusSearch = settings.DefineSetting("FocusSearchOnOpen", false,
+                () => "Focus the Search Box When Opened",
+                () => "Put the cursor in the window's search box whenever the window opens, to start typing at once.");
+            _searchKey = settings.DefineSetting("SearchKey", new KeyBinding(),
+                () => "Search Hotkey",
+                () => "Opens the window's Search with the cursor in the search box, to find an item anywhere on your account. Pressed while the Search is shown, closes the window.");
+            _searchGrouping = settings.DefineSetting("SearchGrouping", SearchGrouping.ByPlace,
+                () => "Group By",
+                () => "How a new search groups what it finds. By Place: each place's items under its name. By Place, Merged: each item once in each place, its stacks added up. Merged: each item once, everywhere added up. Each search can change it.");
+            _searchDescriptions = settings.DefineSetting("SearchDescriptions", false,
+                () => "Search Descriptions",
+                () => "Also find items whose description has the words, not only their name.");
+            _searchEquipped = settings.DefineSetting("SearchEquippedGear", true,
+                () => "Search Equipped Gear",
+                () => "Find what your characters wear and wield, in every equipment template, and their gathering tools, with the runes, sigils and infusions in them.");
+            _searchBags = settings.DefineSetting("SearchEquippedBags", true,
+                () => "Search Equipped Bags",
+                () => "Find the bags your characters carry, as well as what's in them.");
+            _searchArmory = settings.DefineSetting("SearchLegendaryArmory", true,
+                () => "Search Legendary Armory",
+                () => "Find the legendary gear in your Legendary Armory. Needs the unlocks permission.");
+            _searchTradingPost = settings.DefineSetting("SearchTradingPost", true,
+                () => "Search Trading Post",
+                () => "Find what's waiting in the Trading Post's delivery box, and your sell and buy orders. Needs the tradingpost permission.");
+            _refreshMinutes = settings.DefineSlider("RefreshWhileOpenMinutes", 10,
+                () => "Refresh While Open (Minutes)",
+                () => "While the window is open, read your items again after this many minutes. The GW2 API updates them every few minutes.",
+                3, 33);
+            _windowMarkerStyle = settings.DefineSetting("WindowMarkerStyle", MarkerStyle.BorderAndMark,
+                () => "Marker Style",
+                () => "How the Inventory Cleanup window marks each item's advice. Border and Mark: a frame and the advice's letter in the bottom left corner. Border: a frame round the slot in the advice's colour. Dot: a circle in the slot's top left corner. Tint: the whole slot shaded.");
             _display = settings.DefineSetting("DisplayInInventory", false,
                 () => "Display in Inventory",
-                () => "Colour the slots of the game's own inventory by what to do with each item, while it's open. Works with bags shown or hidden, and while scrolled.");
+                () => "Colour the slots of the game's own inventory by what to do with each item, while it's open. Works with bags shown or hidden, and while scrolled. The inventory is looked for when you press Inventory Key.");
             _displayKey = settings.DefineSetting("DisplayKey", new KeyBinding(),
                 () => "Toggle Display in Inventory Hotkey",
-                () => "Turns Display in Inventory on or off.");
-            _markerStyle = settings.DefineSetting("MarkerStyle", MarkerStyle.Border,
+                () => "Turns Display in Inventory on, or off while it's showing. Pressed while it's on but not showing (the inventory opened at a merchant or the bank, say), looks for the inventory again.");
+            _inventoryKey = settings.DefineSetting("InventoryKey", new KeyBinding(Keys.I),
+                () => "Inventory Key",
+                () => "Your game's Inventory key. Display in Inventory looks for the inventory for a moment after you press it, and not otherwise.");
+            _notifyNotFound = settings.DefineSetting("NotifyInventoryNotFound", false,
+                () => "Tell Me When the Inventory Isn't Found",
+                () => "After a look for the inventory finds nothing, say so. For checking Inventory Key.");
+            _markerStyle = settings.DefineSetting("MarkerStyle", MarkerStyle.BorderAndMark,
                 () => "Marker Style",
-                () => "Border: a frame round the slot in the advice's colour. Corner: a square in the slot's bottom left corner. Tint: the whole slot shaded.");
+                () => "How the game's inventory slots are marked. Border and Mark: a frame and the advice's letter in the bottom left corner. Border: a frame round the slot in the advice's colour. Dot: a circle in the slot's top left corner. Tint: the whole slot shaded.");
             _showLine = settings.DefineSetting("ShowAdviceLine", true,
                 () => "Show Advice by the Cursor",
                 () => "While the cursor is over a marked slot, show what to do with the item and why, left of the cursor, clear of the game's own tooltip.");
             _hideKeep = settings.DefineSetting("HideKeepMarkers", true,
-                () => "Hide Markers for Keep",
-                () => "Mark only the items to do something with. Off: items to keep get a faint white frame too.");
+                () => "Hide Markers for Keep and No Advice",
+                () => "Mark only the items to do something with. Off: items to keep and items with no advice are marked too, each in its own colour.");
             _registerCornerIcon = settings.DefineSetting("RegisterCornerIcon", true,
                 () => "Register Corner Icon",
                 () => "Whether the module should register a corner icon. Off: open the window with Open Window Hotkey, and the settings with Settings on the module's page in Blish HUD's settings.");
@@ -146,6 +216,9 @@ namespace Bytex.InventoryCleanup
             _saveScreenshots = settings.DefineSetting("SaveInventoryScreenshots", false,
                 () => "Save Inventory Screenshots",
                 () => "While Display in Inventory is on, save a picture of the inventory every few seconds with the slots it found framed, in the module's screenshots folder (the last 10). For reporting slots that are marked wrongly.");
+            _bagView = settings.DefineSetting("WindowBagView", BagView.Collapsed,
+                () => "View",
+                () => "How the Inventory Cleanup window lays out a character's bags. Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.");
         }
 
         public override IView GetSettingsView() => new OpenSettingsView(OpenSettingsWindow);
@@ -154,9 +227,11 @@ namespace Bytex.InventoryCleanup
         private void AddSettingsTabs()
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
-                new SettingsSection("Inventory Cleanup Window", new SettingEntry[] { _openKey },
+                new SettingsSection("Inventory Cleanup Window", new SettingEntry[] { _openKey, _windowMarkerStyle, _focusSearch, _refreshMinutes },
                     ("Open Inventory Cleanup", "Open the window with every character's bags, the bank and the material storage.", () => _window?.Open())),
-                new SettingsSection("Display in Inventory", new SettingEntry[] { _display, _displayKey, _markerStyle, _showLine, _hideKeep }),
+                new SettingsSection("Search", new SettingEntry[] { _searchKey, _searchGrouping, _searchDescriptions, _searchEquipped, _searchBags, _searchArmory, _searchTradingPost },
+                    ("Open Search", "Open the window's Search, to find an item anywhere on your account.", () => _window?.OpenSearch())),
+                new SettingsSection("Display in Inventory", new SettingEntry[] { _display, _displayKey, _inventoryKey, _markerStyle, _showLine, _hideKeep, _notifyNotFound }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _settingsWindow.AddTab("Advice", SettingsWindow.Icons.List, () =>
             {
@@ -189,30 +264,33 @@ namespace Bytex.InventoryCleanup
             _icon = ModuleParameters.ContentsManager.GetTexture(@"textures\InventoryCleanup.png");
             _icon32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InventoryCleanup-32.png");
             _iconHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InventoryCleanupHover-32.png");
+            _refreshArrows = ModuleParameters.ContentsManager.GetTexture(@"textures\RefreshArrows.png");
+            _searchIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Search.png");
+            _savedSearchIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\SearchSaved.png");
 
             Overrides = new Overrides(_directory);
             Loader = new CleanupLoader(ModuleParameters.Gw2ApiManager, _directory, ModuleParameters.Manifest.Version.ToString(), Overrides,
                 AdviceOptions, () => _useWiki.Value);
             _iconCache = new IconCache(_directory);
-            _window = new CleanupWindow(this, _icon);
+            _savedSearches = new SavedSearches(_directory);
+            _links = new ExternalLinks(_directory);
+            _window = new CleanupWindow(this, _icon, _searchIcon, _savedSearchIcon);
 
+            _refreshButton = new RefreshButton(_refreshArrows, () => Loader?.Loading == true) { Parent = GameService.Graphics.SpriteScreen };
+            _refreshButton.Click += RefreshButton_Click;
             _overlay = new InventoryOverlay(() => _markerStyle.Value, () => _showLine.Value, () => _hideKeep.Value)
             {
                 Parent = GameService.Graphics.SpriteScreen,
+                Button = _refreshButton,
             };
-            BgraImage emblem;
-            using (var stream = ModuleParameters.ContentsManager.GetFileStream(@"textures\InventoryEmblem.png"))
-            using (var copy = new MemoryStream())
-            {
-                stream.CopyTo(copy);
-                emblem = IconCache.Decode(copy.ToArray());
-            }
             _watcher = new InventoryWatcher(new WatchOptions
             {
                 Enabled = () => _display.Value,
                 SaveScreenshots = () => _saveScreenshots.Value,
                 ScreenshotDirectory = Path.Combine(_directory, "screenshots"),
-            }, Loader, _iconCache, emblem, _overlay);
+                NotifyNotFound = () => _notifyNotFound.Value,
+                NotFound = () => GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Show(ModuleName, "Couldn't find your inventory window.")),
+            }, Loader, _iconCache, LoadImage(@"textures\InventoryEmblem.png"), LoadImage(@"textures\DepositMaterials.png"), _overlay);
             _watcher.Start();
 
             _cornerIcon = new RegisteredCornerIcon(ModuleParameters.Manifest, _registerCornerIcon, _icon32, _iconHover32,
@@ -221,18 +299,45 @@ namespace Bytex.InventoryCleanup
             _cornerIcon.ShowKeybind(_openKey);
             _settingsWindow = new SettingsWindow(ModuleName, _icon, "bytex.inventorycleanup.settings");
             AddSettingsTabs();
-            _displaySettings = new SettingsUsedWhen(() => _display.Value, _markerStyle, _showLine, _hideKeep, _saveScreenshots).On(_display);
+            _displaySettings = new SettingsUsedWhen(() => _display.Value, _inventoryKey, _markerStyle, _showLine, _hideKeep, _notifyNotFound, _saveScreenshots).On(_display);
 
             _openKey.Value.Enabled = true;
             _openKey.Value.Activated += OpenKey_Activated;
+            _searchKey.Value.Enabled = true;
+            _searchKey.Value.Activated += SearchKey_Activated;
             _displayKey.Value.Enabled = true;
             _displayKey.Value.Activated += DisplayKey_Activated;
+            _inventoryKey.Value.Enabled = true;
+            _inventoryKey.Value.BlockSequenceFromGw2 = false; // the game opens its inventory too
+            _inventoryKey.Value.Activated += InventoryKey_Activated;
+            _display.SettingChanged += Display_SettingChanged;
+            Loader.Updated += Loader_Updated;
             HookAdviceSettings(true);
             _useWiki.SettingChanged += UseWiki_SettingChanged;
             ModuleParameters.Gw2ApiManager.SubtokenUpdated += Api_SubtokenUpdated;
-            // Blish HUD may have given the module its API token before it was listening for it.
-            if (_display.Value && Loader.CanRead) _ = Loader.RefreshAsync();
+            // The last session's list first, so the window and its search show something at once; then, as Blish HUD
+            // may have given the module its API token before it was listening for it, the account itself.
+            _ = StartLoadingAsync();
+            if (_display.Value) _watcher.Scan();
             return Task.CompletedTask;
+        }
+
+        private async Task StartLoadingAsync()
+        {
+            await Task.Run(Loader.LoadSavedAsync);
+            if (_display.Value && Loader.CanRead) await Loader.RefreshAsync();
+        }
+
+        protected override void Update(GameTime gameTime) => _window?.Update();
+
+        private BgraImage LoadImage(string path)
+        {
+            using (var stream = ModuleParameters.ContentsManager.GetFileStream(path))
+            using (var copy = new MemoryStream())
+            {
+                stream.CopyTo(copy);
+                return IconCache.Decode(copy.ToArray());
+            }
         }
 
         /// <summary>Follows (or stops following) the settings the advice is worked out from.</summary>
@@ -264,8 +369,14 @@ namespace Bytex.InventoryCleanup
             ModuleParameters.Gw2ApiManager.SubtokenUpdated -= Api_SubtokenUpdated;
             _openKey.Value.Enabled = false;
             _openKey.Value.Activated -= OpenKey_Activated;
+            _searchKey.Value.Enabled = false;
+            _searchKey.Value.Activated -= SearchKey_Activated;
             _displayKey.Value.Enabled = false;
             _displayKey.Value.Activated -= DisplayKey_Activated;
+            _inventoryKey.Value.Enabled = false;
+            _inventoryKey.Value.Activated -= InventoryKey_Activated;
+            _display.SettingChanged -= Display_SettingChanged;
+            if (Loader != null) Loader.Updated -= Loader_Updated;
             HookAdviceSettings(false);
             _useWiki.SettingChanged -= UseWiki_SettingChanged;
             _displaySettings?.Dispose();
@@ -274,11 +385,16 @@ namespace Bytex.InventoryCleanup
             _window = null;
             _overlay?.Dispose();
             _overlay = null;
+            if (_refreshButton != null) _refreshButton.Click -= RefreshButton_Click;
+            _refreshButton?.Dispose();
+            _refreshButton = null;
             _cornerIcon?.Dispose();
             _cornerIcon = null;
             _settingsWindow?.Dispose();
             _settingsWindow = null;
             Overrides?.Flush();
+            _savedSearches?.Flush();
+            _savedSearches = null;
             Loader?.Dispose();
             Loader = null;
             _iconCache?.Dispose();
@@ -290,6 +406,12 @@ namespace Bytex.InventoryCleanup
             _icon32 = null;
             _iconHover32?.Dispose();
             _iconHover32 = null;
+            _refreshArrows?.Dispose();
+            _refreshArrows = null;
+            _searchIcon?.Dispose();
+            _searchIcon = null;
+            _savedSearchIcon?.Dispose();
+            _savedSearchIcon = null;
         }
 
         // ---- ICleanupHost ----
@@ -310,6 +432,30 @@ namespace Bytex.InventoryCleanup
 
         void ICleanupHost.OpenSettings() => OpenSettingsWindow();
 
+        MarkerStyle ICleanupHost.WindowMarkerStyle => _windowMarkerStyle.Value;
+
+        SavedSearches ICleanupHost.SavedSearches => _savedSearches;
+        ExternalLinks ICleanupHost.Links => _links;
+
+        SearchOptions ICleanupHost.SearchOptions => new SearchOptions
+        {
+            Descriptions = _searchDescriptions.Value,
+            EquippedGear = _searchEquipped.Value,
+            EquippedBags = _searchBags.Value,
+            LegendaryArmory = _searchArmory.Value,
+            TradingPost = _searchTradingPost.Value,
+        };
+
+        SearchGrouping ICleanupHost.DefaultGrouping => _searchGrouping.Value;
+        bool ICleanupHost.FocusSearchOnOpen => _focusSearch.Value;
+        int ICleanupHost.RefreshMinutes => _refreshMinutes.Value;
+
+        BagView ICleanupHost.BagView
+        {
+            get => _bagView.Value;
+            set => _bagView.Value = value;
+        }
+
         // ---- Events ----
 
         private void RunIconAction(IconAction action)
@@ -318,6 +464,9 @@ namespace Bytex.InventoryCleanup
             {
                 case IconAction.OpenWindow:
                     _window.Toggle();
+                    break;
+                case IconAction.OpenSearch:
+                    _window.ToggleSearch();
                     break;
                 case IconAction.ToggleDisplayInInventory:
                     ToggleDisplay();
@@ -337,7 +486,46 @@ namespace Bytex.InventoryCleanup
 
         private void OpenKey_Activated(object sender, EventArgs e) => _window.Toggle();
 
-        private void DisplayKey_Activated(object sender, EventArgs e) => ToggleDisplay();
+        private void SearchKey_Activated(object sender, EventArgs e) => _window.ToggleSearch();
+
+        /// <summary>
+        /// The hotkey turns the display on, or off while it's showing; pressed while it's on but not showing (the
+        /// inventory opened at a merchant, say, which the Inventory Key doesn't see), it looks for the inventory again.
+        /// </summary>
+        private void DisplayKey_Activated(object sender, EventArgs e)
+        {
+            if (!_display.Value || _watcher.Tracking)
+            {
+                ToggleDisplay();
+                return;
+            }
+            if (Loader.Current == null && !Loader.Loading) _ = Loader.RefreshAsync();
+            _watcher.Scan();
+            Notify.Show(ModuleName, "Looking for your inventory.");
+        }
+
+        private void InventoryKey_Activated(object sender, EventArgs e)
+        {
+            if (_display.Value) _watcher.Scan();
+        }
+
+        private void Display_SettingChanged(object sender, ValueChangedEventArgs<bool> e)
+        {
+            if (e.NewValue) _watcher.Scan();
+        }
+
+        private void Loader_Updated()
+        {
+            if (_display.Value) _watcher.DataArrived();
+        }
+
+        private void RefreshButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e)
+        {
+            string name = GameService.Gw2Mumble.PlayerCharacter.Name;
+            if (string.IsNullOrEmpty(name) || Loader == null) return;
+            _watcher.CharacterRefreshed();
+            _ = Loader.RefreshCharacterAsync(name);
+        }
 
         private void AdviceSetting_Changed(object sender, EventArgs e) => _ = Loader.ReadviseAsync();
 

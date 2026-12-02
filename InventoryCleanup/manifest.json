@@ -5,7 +5,7 @@
   "package": "bytex.inventorycleanup.dll",
   "version": "1.0.0",
   "url": "https://github.com/bytex222/BlishHud-Modules",
-  "description": "Tells you what to do with every item in your bags, bank and material storage: deposit, stack, use, sell, salvage, refine or keep. See it in its own window, or as colours on your inventory in game.",
+  "description": "Tells you what to do with every item in your bags, bank and material storage: deposit, stack, use, sell, salvage, refine or keep. See it in its own window, or as colours on your inventory in game, and search for any item on your account.",
   "contributors": [
     { "name": "Bytex" }
   ],
@@ -14,6 +14,8 @@
   },
   "directories": [ "inventorycleanup" ],
   "api_permissions": {
+    "tradingpost": { "optional": true, "details": "To find items in your Trading Post delivery box and orders." },
+    "builds": { "optional": true, "details": "To find gear in every equipment template." },
     "account": { "optional": true, "details": "To read your bank, material storage and shared inventory slots." },
     "characters": { "optional": true, "details": "To read each character's bags." },
     "inventories": { "optional": true, "details": "To read your bags, bank, material storage and shared inventory slots." },

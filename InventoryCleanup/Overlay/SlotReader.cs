@@ -57,6 +57,11 @@ namespace Bytex.InventoryCleanup.Overlay
         // strong edge (a bag heading's end, the window's border: 60 or more) with nothing on the other sides can lift a
         // square's average over MinEdge.
         private const float MinSide = 6;
+        // A frame found along a row or down a column must be a line (a step over CoverLine) along at least MinCover of
+        // each side (Grey.Whole). Measured at Normal interface size, 1080p: frames 0.91–1.00, the world past the
+        // window's edge 0.54–0.63 on its weakest side.
+        private const float CoverLine = 4;
+        private const float MinCover = 0.8f;
         // An empty slot is a flat tile: its inside's brightness varies by 2–8; an icon's, by 40 or more.
         private const double EmptySpread = 14;
         private const int FrameInset = 2;
@@ -67,33 +72,114 @@ namespace Bytex.InventoryCleanup.Overlay
         // Columns not found in a row in a row before giving up on it: covered by a menu or a tooltip.
         private const int MaxMisses = 4;
 
+        // How far from a known grid's places a slot's frame may be found by Check: as far as Read places frames.
+        private const int CheckSlack = 2;
+
+        /// <summary>
+        /// A picture made ready for reading: its brightness worked out once, for <see cref="Read(Picture, int, int, SlotGridOnScreen)"/>
+        /// and <see cref="Check"/> on the same look. Its buffer is reused by the next picture made on the same thread,
+        /// so only the latest one can be read.
+        /// </summary>
+        public sealed class Picture
+        {
+            internal readonly BgraImage Image;
+            internal readonly int IconSize;
+            internal readonly Grey Grey;
+
+            /// <param name="iconSize">The icon's expected size in pixels (<see cref="InventorySpot.ExpectedIconSize"/>).</param>
+            /// <param name="regionLeft">Left of this (and above <paramref name="regionTop"/>) nothing is read: the inventory's
+            /// grid is right of and below its emblem.</param>
+            public Picture(BgraImage image, int iconSize, int regionLeft = 0, int regionTop = 0)
+            {
+                Image = image;
+                IconSize = iconSize;
+                Grey = new Grey(image, Math.Max(1, (int)Math.Round((iconSize + FrameInset * 2) / 33.0)), regionLeft, regionTop);
+            }
+        }
+
         /// <param name="firstX">The first visible slot's centre (<see cref="InventorySpot.X"/>), in the picture.</param>
         /// <param name="iconSize">The icon's expected size in pixels (<see cref="InventorySpot.ExpectedIconSize"/>).</param>
+        /// <param name="previous">The last look's grid, if the window hasn't moved since: its first slot is tried first,
+        /// which saves the search for it when the inventory hasn't scrolled.</param>
+        /// <param name="regionLeft">Left of this (and above <paramref name="regionTop"/>) nothing is read: the inventory's
+        /// grid is right of and below its emblem.</param>
         /// <returns>The grid, or null if no slot frame was found where the first slot should be.</returns>
-        public static SlotGridOnScreen Read(BgraImage image, int firstX, int firstY, int iconSize)
-        {
-            int expected = iconSize + FrameInset * 2;
-            var grey = new Grey(image, Math.Max(1, (int)Math.Round(expected / 33.0)));
+        public static SlotGridOnScreen Read(BgraImage image, int firstX, int firstY, int iconSize,
+            SlotGridOnScreen previous = null, int regionLeft = 0, int regionTop = 0) =>
+            Read(new Picture(image, iconSize, regionLeft, regionTop), firstX, firstY, previous);
 
-            // The first slot: the square of about the frame's size with the clearest sides, at the first slot's place or
-            // a little below it (the top row may be cut off by scrolling, leaving the next row's frame lower down).
-            float best = 0;
-            int left0 = 0, top0 = 0, frame = 0;
+        /// <summary>
+        /// Which of a known grid's slots are still at their places in this picture: each is seen if a whole frame is
+        /// within a couple of pixels of it, and its emptiness is read there. The grid's places, rows and columns are kept
+        /// as they were, so a slot covered by a tooltip or a menu is only unseen, where <see cref="Read(Picture, int, int, SlotGridOnScreen)"/>
+        /// would lose its row or column, or start the grid elsewhere.
+        /// </summary>
+        /// <param name="seen">How many of the grid's slots were seen.</param>
+        public static SlotGridOnScreen Check(Picture picture, SlotGridOnScreen grid, out int seen)
+        {
+            var grey = picture.Grey;
+            var result = new SlotGridOnScreen { Frame = grid.Frame, Pitch = grid.Pitch, ColumnLefts = grid.ColumnLefts };
+            seen = 0;
+            foreach (var old in grid.Rows)
+            {
+                var row = new RowOnScreen { Top = old.Top, Count = old.Count, GapAbove = old.GapAbove, Seen = new bool[old.Count], Empty = new bool[old.Count] };
+                for (int c = 0; c < old.Count && c < grid.ColumnLefts.Count; c++)
+                {
+                    var (spot, _) = grey.BestNear(grid.ColumnLefts[c], old.Top, grid.Frame, CheckSlack);
+                    if (spot == null) continue;
+                    row.Seen[c] = true;
+                    row.Empty[c] = grey.LooksEmpty(spot.Value.x, spot.Value.y, grid.Frame);
+                    seen++;
+                }
+                result.Rows.Add(row);
+            }
+            return result;
+        }
+
+        /// <inheritdoc cref="Read(BgraImage, int, int, int, SlotGridOnScreen, int, int)"/>
+        public static SlotGridOnScreen Read(Picture picture, int firstX, int firstY, SlotGridOnScreen previous = null)
+        {
+            var image = picture.Image;
+            int expected = picture.IconSize + FrameInset * 2;
+            var grey = picture.Grey;
             int searchTop = firstY - (expected + SizeSlack) / 2 - 4;
-            for (int size = expected - SizeSlack; size <= expected + SizeSlack; size++)
-                for (int top = firstY - size / 2 - 4; top <= firstY + size; top++)
-                    for (int left = firstX - size / 2 - 4; left <= firstX - size / 2 + 4; left++)
-                    {
-                        float score = grey.FrameScore(left, top, size);
-                        if (score > best)
+
+            int left0 = 0, top0 = 0, frame = 0;
+            bool seeded = false;
+            if (previous != null && previous.Rows.Count > 0 && Math.Abs(previous.Frame - expected) <= SizeSlack)
+            {
+                var (spot, _) = grey.BestNear(previous.ColumnLefts[0], previous.Rows[0].Top, previous.Frame, 2);
+                if (spot != null)
+                {
+                    (left0, top0) = spot.Value;
+                    frame = previous.Frame;
+                    seeded = true;
+                }
+            }
+
+            if (!seeded)
+            {
+                // The first slot: the square of about the frame's size with the clearest sides, at the first slot's place
+                // or a little below it (the top row may be cut off by scrolling, leaving the next row's frame lower down).
+                // Only whole frames: a square from inside the first row down to the bag heading's edge below it can
+                // outscore the row's own frames (28.4 to 28.2 at 1080p Larger), and the rows, which need whole frames,
+                // then started at the next bag.
+                float best = 0;
+                for (int size = expected - SizeSlack; size <= expected + SizeSlack; size++)
+                    for (int top = firstY - size / 2 - 4; top <= firstY + size; top++)
+                        for (int left = firstX - size / 2 - 4; left <= firstX - size / 2 + 4; left++)
                         {
-                            best = score;
-                            left0 = left;
-                            top0 = top;
-                            frame = size;
+                            float score = grey.FrameScore(left, top, size);
+                            if (score > best && grey.Whole(left, top, size))
+                            {
+                                best = score;
+                                left0 = left;
+                                top0 = top;
+                                frame = size;
+                            }
                         }
-                    }
-            if (best < MinEdge) return null;
+                if (best < MinEdge) return null;
+            }
 
             // The spacing, roughly: where the next frame is, right of the first, or below it in a window one slot wide.
             int step = BestStep(grey, left0, top0, frame, horizontal: true);
@@ -132,10 +218,16 @@ namespace Bytex.InventoryCleanup.Overlay
             // Columns, along each row, each from the last one found, with the spacing worked out as they're found.
             var rowColumns = new List<Dictionary<int, int>>();
             double pitch = step;
+            // The most columns any row has without a gap. A row carries on past a gap (a slot covered by a menu or a
+            // tooltip), but only as far as this: past the window's edge (a bag's last row ends short of it), the world
+            // can pass for frames (cobblestones do), and with the camera moving the count would change from look to
+            // look, which counts as the grid moving and hides the markers.
+            int widest = 1;
             foreach (var (top, _) in tops)
             {
                 var found = new Dictionary<int, int> { [0] = left0 };
                 int lastK = 0, lastX = left0, misses = 0;
+                bool gapless = true;
                 for (int k = 1; k < MaxColumns && misses < MaxMisses; k++)
                 {
                     int guess = (int)Math.Round(lastX + (k - lastK) * pitch);
@@ -144,8 +236,10 @@ namespace Bytex.InventoryCleanup.Overlay
                     if (spot == null)
                     {
                         misses++;
+                        gapless = false;
                         continue;
                     }
+                    if (gapless) widest = Math.Max(widest, k + 1);
                     found[k] = spot.Value.x;
                     lastK = k;
                     lastX = spot.Value.x;
@@ -154,6 +248,11 @@ namespace Bytex.InventoryCleanup.Overlay
                 }
                 rowColumns.Add(found);
             }
+            foreach (var found in rowColumns)
+                foreach (int k in found.Keys.Where(k => k >= widest).ToList()) found.Remove(k);
+            // The spacing from the columns kept, the furthest apart (the last row's may have run on to one left out).
+            int far = rowColumns.Max(r => r.Keys.Max());
+            if (far > 0) pitch = rowColumns.Where(r => r.ContainsKey(far)).Average(r => (double)(r[far] - left0) / far);
 
             var grid = new SlotGridOnScreen { Frame = frame, Pitch = pitch };
             int columns = rowColumns.Max(r => r.Keys.Max()) + 1;
@@ -206,39 +305,58 @@ namespace Bytex.InventoryCleanup.Overlay
             for (int y = from + step * 2 / 5; y <= from + step * 5 / 2 && y + frame < height - 1; y++)
             {
                 if (grey.FrameScore(left, y, frame) < MinEdge) continue;
-                int bestY = y;
+                int bestY = -1;
                 float best = 0;
                 for (int y2 = y; y2 < y + step / 2 && y2 + frame < height - 1; y2++)
                 {
                     float score = grey.FrameScore(left, y2, frame);
-                    if (score > best)
+                    if (score > best && grey.Whole(left, y2, frame))
                     {
                         best = score;
                         bestY = y2;
                     }
                 }
-                return (left, bestY);
+                if (bestY >= 0) return (left, bestY);
+                y += step / 2 - 1; // nothing whole there: the world below the window, say
             }
             return null;
         }
 
-        /// <summary>The picture's brightness, worked out once, with the tests on it.</summary>
-        private sealed class Grey
+        /// <summary>
+        /// The picture's brightness right of and below a corner (the rest isn't read), worked out once, with the tests on
+        /// it. Coordinates are the picture's. The buffer is kept for the next look: the watcher reads one grid at a time.
+        /// </summary>
+        internal sealed class Grey
         {
+            [ThreadStatic] private static float[] _buffer;
+
             private readonly float[] _grey;
-            private readonly int _w, _h;
+            // The part worked out: from (_x0, _y0) to the picture's right and bottom edges.
+            private readonly int _x0, _y0, _w, _h, _right, _bottom;
             // How far either side of a frame's edge the line test looks: the frame lines' width.
             private readonly int _d;
 
-            public Grey(BgraImage image, int lineWidth)
+            public Grey(BgraImage image, int lineWidth, int left = 0, int top = 0)
             {
-                _w = image.Width;
-                _h = image.Height;
+                _x0 = Math.Max(0, Math.Min(left, image.Width - 1));
+                _y0 = Math.Max(0, Math.Min(top, image.Height - 1));
+                _right = image.Width;
+                _bottom = image.Height;
+                _w = _right - _x0;
+                _h = _bottom - _y0;
                 _d = lineWidth;
-                _grey = new float[_w * _h];
+                int length = _w * _h;
+                if (_buffer == null || _buffer.Length < length) _buffer = new float[length];
+                _grey = _buffer;
                 var p = image.Pixels;
-                for (int i = 0; i < _grey.Length; i++) _grey[i] = (p[i * 4] + p[i * 4 + 1] + p[i * 4 + 2]) / 3f;
+                for (int y = 0; y < _h; y++)
+                {
+                    int from = ((_y0 + y) * image.Width + _x0) * 4, to = y * _w;
+                    for (int x = 0; x < _w; x++, from += 4) _grey[to + x] = (p[from] + p[from + 1] + p[from + 2]) / 3f;
+                }
             }
+
+            private float At(int x, int y) => _grey[(y - _y0) * _w + x - _x0];
 
             /// <summary>
             /// How clearly the square's sides are lines, as a slot frame's are (as Shared/Links/IconCapture, but looking a
@@ -250,15 +368,18 @@ namespace Bytex.InventoryCleanup.Overlay
             public float FrameScore(int left, int top, int size)
             {
                 int right = left + size - 1, bottom = top + size - 1, d = _d;
-                if (left < d || top < d || right + d >= _w || bottom + d >= _h) return 0;
+                if (left - d < _x0 || top - d < _y0 || right + d >= _right || bottom + d >= _bottom) return 0;
+                // In the buffer's own coordinates.
+                int bl = left - _x0, br = right - _x0, bt = top - _y0, bb = bottom - _y0, w = _w;
+                var g = _grey;
                 float l = 0, r = 0, t = 0, b = 0;
                 for (int i = 0; i < size; i++)
                 {
-                    int y = top + i, x = left + i;
-                    l += Line(_grey[y * _w + left], _grey[y * _w + left - d], _grey[y * _w + left + d]);
-                    r += Line(_grey[y * _w + right], _grey[y * _w + right + d], _grey[y * _w + right - d]);
-                    t += Line(_grey[top * _w + x], _grey[(top - d) * _w + x], _grey[(top + d) * _w + x]);
-                    b += Line(_grey[bottom * _w + x], _grey[(bottom + d) * _w + x], _grey[(bottom - d) * _w + x]);
+                    int y = (bt + i) * w, x = bl + i;
+                    l += Line(g[y + bl], g[y + bl - d], g[y + bl + d]);
+                    r += Line(g[y + br], g[y + br + d], g[y + br - d]);
+                    t += Line(g[bt * w + x], g[(bt - d) * w + x], g[(bt + d) * w + x]);
+                    b += Line(g[bb * w + x], g[(bb + d) * w + x], g[(bb - d) * w + x]);
                 }
                 l /= size; r /= size; t /= size; b /= size;
                 float weakest = Math.Min(Math.Min(l, r), Math.Min(t, b));
@@ -268,6 +389,30 @@ namespace Bytex.InventoryCleanup.Overlay
 
             private static float Line(float pixel, float outside, float inside) =>
                 Math.Min(Math.Abs(pixel - outside), Math.Abs(pixel - inside));
+
+            /// <summary>
+            /// Whether each side is a line nearly all along: a frame's sides are straight lines from corner to corner
+            /// (at least 91 % of each side's pixels, the corners aside), where the world seen past the window's edge
+            /// (cobblestone cracks, the scrollbar's edge) can score as well on average but is a line along only part of a
+            /// side (63 % at most on its weakest).
+            /// </summary>
+            public bool Whole(int left, int top, int size)
+            {
+                int right = left + size - 1, bottom = top + size - 1, d = _d;
+                if (left - d < _x0 || top - d < _y0 || right + d >= _right || bottom + d >= _bottom) return false;
+                int bl = left - _x0, br = right - _x0, bt = top - _y0, bb = bottom - _y0, w = _w;
+                var g = _grey;
+                int l = 0, r = 0, t = 0, b = 0;
+                for (int i = 0; i < size; i++)
+                {
+                    int y = (bt + i) * w, x = bl + i;
+                    if (Line(g[y + bl], g[y + bl - d], g[y + bl + d]) > CoverLine) l++;
+                    if (Line(g[y + br], g[y + br + d], g[y + br - d]) > CoverLine) r++;
+                    if (Line(g[bt * w + x], g[(bt - d) * w + x], g[(bt + d) * w + x]) > CoverLine) t++;
+                    if (Line(g[bb * w + x], g[(bb + d) * w + x], g[(bb - d) * w + x]) > CoverLine) b++;
+                }
+                return Math.Min(Math.Min(l, r), Math.Min(t, b)) >= size * MinCover;
+            }
 
             /// <summary>The frame with the best score within <paramref name="slack"/> px of x, y (and <paramref name="vertical"/> px up or down), if one passes.</summary>
             public ((int x, int y)? spot, float score) BestNear(int x, int y, int frame, int slack, int vertical = -1)
@@ -279,7 +424,7 @@ namespace Bytex.InventoryCleanup.Overlay
                     for (int xx = x - slack; xx <= x + slack; xx++)
                     {
                         float score = FrameScore(xx, yy, frame);
-                        if (score > best)
+                        if (score > best && Whole(xx, yy, frame))
                         {
                             best = score;
                             found = (xx, yy);
@@ -297,8 +442,8 @@ namespace Bytex.InventoryCleanup.Overlay
                 for (int y = top + inset; y < top + frame - inset; y += 2)
                     for (int x = left + inset; x < left + frame - inset; x += 2)
                     {
-                        if (x < 0 || y < 0 || x >= _w || y >= _h) continue;
-                        float v = _grey[y * _w + x];
+                        if (x < _x0 || y < _y0 || x >= _right || y >= _bottom) continue;
+                        float v = At(x, y);
                         sum += v;
                         squares += v * v;
                         n++;

@@ -28,6 +28,7 @@ namespace Bytex.ModuleShared
             public const int Grid = 440021;      // a grid of dots: bars, icons
             public const int Layouts = 156720;   // stacked plates
             public const int Bag = 156670;
+            public const int Inventory = 157098; // the game's Inventory menu icon, a backpack
             public const int Clock = 496252;
             public const int Hourglass = 156599;
             public const int List = 156909;

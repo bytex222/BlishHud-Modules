@@ -21,12 +21,16 @@ namespace Bytex.InventoryCleanup.UI
         bool Shown(Slot slot);
         /// <summary>The right-click menu's entries for a slot.</summary>
         IEnumerable<ContextMenuStripItem> MenuFor(Slot slot);
+        /// <summary>How advice is marked on the slots.</summary>
+        Overlay.MarkerStyle MarkerStyle { get; }
+        /// <summary>The tooltip of a slot with an item.</summary>
+        Tooltip TooltipFor(Slot slot);
     }
 
     /// <summary>
     /// Slots in sections, as the game's inventory shows them: each bag (or bank tab, or material category) under its
-    /// heading, its slots in rows as wide as the control. Each item has its rarity frame, its count and its advice: a
-    /// border and a corner mark in the advice's colour. Drawn as one control, which sizes its height to fit.
+    /// heading, its slots in rows as wide as the control. Each item has its rarity frame, its count and its advice's
+    /// marker in the chosen style. Drawn as one control, which sizes its height to fit.
     /// </summary>
     internal sealed class SlotGrid : Control
     {
@@ -49,6 +53,23 @@ namespace Bytex.InventoryCleanup.UI
 
         /// <summary>Show how full each section is at the right of its heading (off for the walkthrough's groups).</summary>
         public bool ShowSectionCounts { get; set; } = true;
+
+        /// <summary>
+        /// Each section under its heading; off, every section's slots in one run with no headings, as the game's inventory
+        /// with bags hidden.
+        /// </summary>
+        public bool ShowHeadings
+        {
+            get => _showHeadings;
+            set
+            {
+                if (_showHeadings == value) return;
+                _showHeadings = value;
+                _laidOutWidth = -1; // laid out again
+                Layout();
+            }
+        }
+        private bool _showHeadings = true;
 
         /// <summary>Raised when a slot with an item is clicked.</summary>
         public event Action<Slot> SlotClicked;
@@ -83,6 +104,14 @@ namespace Bytex.InventoryCleanup.UI
             _headers.Clear();
             int columns = Math.Max(1, (Width + Gap) / (SlotSize + Gap));
             int y = 0;
+            if (!ShowHeadings)
+            {
+                var all = _sections.SelectMany(s => s.Slots).ToList();
+                for (int i = 0; i < all.Count; i++)
+                    _slots.Add((new Rectangle(i % columns * (SlotSize + Gap), i / columns * (SlotSize + Gap), SlotSize, SlotSize), all[i]));
+                Height = Math.Max(1, (all.Count + columns - 1) / columns * (SlotSize + Gap));
+                return;
+            }
             foreach (var section in _sections)
             {
                 _headers.Add((new Rectangle(0, y, Width, HeaderHeight), section));
@@ -113,7 +142,7 @@ namespace Bytex.InventoryCleanup.UI
             if (slot == _hovered) return;
             _hovered = slot;
             var old = Tooltip;
-            Tooltip = slot == null || _host.Result == null ? null : ItemTooltip.Create(slot, _host.Result, _host.IconOf);
+            Tooltip = slot == null || _host.Result == null ? null : _host.TooltipFor(slot);
             old?.Dispose();
         }
 
@@ -190,20 +219,19 @@ namespace Bytex.InventoryCleanup.UI
                 var item = _host.Result?.Item(slot.ItemId);
                 DrawFrame(spriteBatch, rect, Rarity.ColorOf(item?.Rarity) * 0.8f, 1);
 
+                // Big stacks shortened as Item Search does ("12.3K"); the tooltip has the whole number.
                 if (slot.Count > 1)
-                    spriteBatch.DrawStringOnCtrl(this, slot.Count.ToString(), content.DefaultFont14,
+                    spriteBatch.DrawStringOnCtrl(this, ItemSearch.Short(slot.Count), content.DefaultFont14,
                         new Rectangle(rect.X, rect.Y + 1, rect.Width - 3, rect.Height), Color.White, false, true, 1,
                         HorizontalAlignment.Right, VerticalAlignment.Top);
 
-                var verdict = slot.Verdict;
-                if (verdict != null && Advices.IsAction(verdict.Advice))
+                // Equipped items have no advice; they're marked as Currently Equipped.
+                if (Advices.Marked(slot))
                 {
-                    var color = Advices.ColorOf(verdict.Advice);
-                    DrawFrame(spriteBatch, rect, color, 2);
-                    var mark = new Rectangle(rect.X, rect.Bottom - 15, 18, 15);
-                    spriteBatch.DrawOnCtrl(this, pixel, mark, color);
-                    spriteBatch.DrawStringOnCtrl(this, Advices.Glyph(verdict.Advice), content.DefaultFont12, mark, Color.Black,
-                        false, HorizontalAlignment.Center, VerticalAlignment.Middle);
+                    var advice = Advices.Of(slot);
+                    Overlay.Markers.Draw(_host.MarkerStyle, rect, Advices.ColorOf(advice), Advices.Glyph(advice),
+                        (r, c) => spriteBatch.DrawOnCtrl(this, pixel, r, c),
+                        (t, font, box, c) => spriteBatch.DrawStringOnCtrl(this, t, font, box, c, false, HorizontalAlignment.Center, VerticalAlignment.Middle));
                 }
                 if (!none && !_host.Shown(slot)) spriteBatch.DrawOnCtrl(this, pixel, rect, Color.Black * 0.7f);
                 if (slot == _hovered) spriteBatch.DrawOnCtrl(this, pixel, rect, Color.White * 0.15f);

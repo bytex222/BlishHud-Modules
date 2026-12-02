@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Blish_HUD;
 using Blish_HUD.Modules.Managers;
+using Gw2Sharp;
 using Gw2Sharp.WebApi.V2.Models;
 
 namespace Bytex.InventoryCleanup.Data
@@ -33,6 +34,14 @@ namespace Bytex.InventoryCleanup.Data
         {
             var client = _api.Gw2ApiClient.V2;
             var snapshot = new AccountSnapshot { LoadedUtc = DateTime.UtcNow };
+            try
+            {
+                snapshot.AccountName = (await client.Account.GetAsync(ct)).Name;
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                Logger.Warn(ex, "Couldn't read the account's name.");
+            }
 
             var names = await client.Characters.IdsAsync(ct);
             var characters = await Task.WhenAll(names.Select(name => LoadCharacterAsync(name, ct)));
@@ -50,34 +59,125 @@ namespace Bytex.InventoryCleanup.Data
 
             snapshot.Places.Add(MaterialStorage(await client.Account.Materials.GetAsync(ct), categories));
 
-            if (CanReadUnlocks) await LoadUnlocksAsync(snapshot, ct);
+            if (CanReadUnlocks)
+            {
+                await LoadUnlocksAsync(snapshot, ct);
+                if (snapshot.Unlocks.Armory.Count > 0) snapshot.Extra.Add(Simple(PlaceKind.LegendaryArmory, "Legendary Armory",
+                    snapshot.Unlocks.Armory.Select(a => (a.Key, a.Value, (int?)null))));
+            }
             if (CanReadProgression)
             {
                 foreach (var achievement in await client.Account.Achievements.GetAsync(ct))
                     snapshot.Achievements[achievement.Id] = (achievement.Done, new HashSet<int>(achievement.Bits ?? Enumerable.Empty<int>()));
                 snapshot.HasProgression = true;
             }
+            if (CanReadTradingPost) await LoadTradingPostAsync(snapshot, ct);
             return snapshot;
+        }
+
+        public bool CanReadTradingPost => _api.HasPermissions(new[] { TokenPermission.Account, TokenPermission.Tradingpost });
+
+        /// <summary>The Trading Post's delivery box, sell orders and buy orders; each that fails is left out.</summary>
+        private async Task LoadTradingPostAsync(AccountSnapshot snapshot, CancellationToken ct)
+        {
+            var commerce = _api.Gw2ApiClient.V2.Commerce;
+            try
+            {
+                var delivery = await commerce.Delivery.GetAsync(ct);
+                snapshot.DeliveryCoins = delivery.Coins;
+                snapshot.Extra.Add(Simple(PlaceKind.TradingPostDelivery, "Delivery Box",
+                    (delivery.Items ?? new List<CommerceDeliveryItem>()).Select(i => (i.Id, i.Count, (int?)null))));
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                Logger.Warn(ex, "Couldn't read the Trading Post's delivery box.");
+            }
+            snapshot.HasTradingPost = true;
+
+            async Task Orders(PlaceKind kind, string name, Func<int, Task<IEnumerable<CommerceTransactionCurrent>>> page)
+            {
+                var orders = new List<CommerceTransactionCurrent>();
+                try
+                {
+                    // 200 orders a page; a page past the last one fails, so a full page may be the last.
+                    for (int number = 0; number < 20; number++)
+                    {
+                        List<CommerceTransactionCurrent> got;
+                        try { got = (await page(number)).ToList(); }
+                        catch (Exception) when (number > 0 && !ct.IsCancellationRequested) { break; }
+                        orders.AddRange(got);
+                        if (got.Count < 200) break;
+                    }
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    Logger.Warn(ex, $"Couldn't read the Trading Post's {name.ToLowerInvariant()}.");
+                    return;
+                }
+                snapshot.Extra.Add(Simple(kind, name, orders.Select(o => (o.ItemId, o.Quantity, (int?)o.Price))));
+            }
+            var current = commerce.Transactions.Current;
+            await Orders(PlaceKind.SellOrders, "Sell Orders", async n => await current.Sells.PageAsync(n, 200, ct));
+            await Orders(PlaceKind.BuyOrders, "Buy Orders", async n => await current.Buys.PageAsync(n, 200, ct));
+        }
+
+        /// <summary>A searched-only place of one section: items with counts and, for orders, prices.</summary>
+        private static Place Simple(PlaceKind kind, string name, IEnumerable<(int id, int count, int? price)> items)
+        {
+            var place = new Place { Kind = kind, Name = name };
+            var section = new Section { Place = place, Title = name };
+            int index = 0;
+            foreach (var (id, count, price) in items)
+                if (id > 0) section.Slots.Add(new Slot { Place = place, Section = section, Index = index++, ItemId = id, Count = count, Price = price });
+            place.Sections.Add(section);
+            return place;
         }
 
         /// <summary>One character's bags again, for Display in Inventory after the player moved things; null if it failed.</summary>
         public Task<Place> LoadCharacterAsync(string name, CancellationToken ct) => LoadCharacterAsync(name, ct, logFailure: true);
 
+        /// <summary>
+        /// A character's bags as a place, with what it has equipped as its <see cref="Place.Equipment"/>: the whole
+        /// character in one request, which also gives its profession.
+        /// </summary>
         private async Task<Place> LoadCharacterAsync(string name, CancellationToken ct, bool logFailure)
         {
             var client = _api.Gw2ApiClient.V2;
             try
             {
-                var place = new Place { Kind = PlaceKind.Character, Name = name };
-                var inventory = await client.Characters[name].Inventory.GetAsync(ct);
+                var character = await client.Characters[name].GetAsync(ct);
+                var place = new Place { Kind = PlaceKind.Character, Name = name, Profession = character.Profession };
+                var equipment = new Place { Kind = PlaceKind.Equipment, Name = name, Profession = character.Profession };
+                var gear = new Section { Place = equipment, Title = Section.EquippedGear };
+                var bags = new Section { Place = equipment, Title = Section.EquippedBags };
                 int number = 0;
-                foreach (var bag in inventory.Bags ?? Enumerable.Empty<CharacterInventoryBag>())
+                foreach (var bag in character.Bags ?? Enumerable.Empty<CharacterInventoryBag>())
                 {
                     number++;
                     // An empty bag slot: no bag, so no slots in the game either.
                     if (bag == null) continue;
                     AddSection(place, $"Bag {number}", bag.Id, bag.Inventory);
+                    bags.Slots.Add(new Slot { Place = equipment, Section = bags, Index = bags.Slots.Count, ItemId = bag.Id, Count = 1 });
                 }
+                foreach (var item in character.Equipment ?? Enumerable.Empty<CharacterEquipmentItem>())
+                {
+                    // Legendary Armory gear is the armory's, listed there.
+                    var location = item?.Location?.Value;
+                    if (item == null || location == ItemEquipmentLocationType.LegendaryArmory || location == ItemEquipmentLocationType.EquippedFromLegendaryArmory) continue;
+                    gear.Slots.Add(new Slot
+                    {
+                        Place = equipment, Section = gear, Index = gear.Slots.Count, ItemId = item.Id, Count = 1,
+                        Skin = item.Skin,
+                        Upgrades = item.Upgrades?.ToList(),
+                        Infusions = item.Infusions?.ToList(),
+                        Binding = item.Binding?.ToString(),
+                        BoundTo = item.BoundTo,
+                        Tabs = item.Tabs?.ToList(),
+                    });
+                }
+                equipment.Sections.Add(gear);
+                equipment.Sections.Add(bags);
+                place.Equipment = equipment;
                 return place;
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
@@ -177,7 +277,16 @@ namespace Bytex.InventoryCleanup.Data
     internal sealed class AccountSnapshot
     {
         public DateTime LoadedUtc;
+        /// <summary>The account's name, to tell whether a saved list is this account's; null if it couldn't be read.</summary>
+        public string AccountName;
+        /// <summary>The places advice is given for: characters' bags, shared slots, bank, material storage.</summary>
         public List<Place> Places = new List<Place>();
+        /// <summary>Searched-only places that aren't a character's: the Legendary Armory, the Trading Post's delivery box and orders.</summary>
+        public List<Place> Extra = new List<Place>();
+        /// <summary>Whether the Trading Post was read (the key allows it).</summary>
+        public bool HasTradingPost;
+        /// <summary>Coins waiting in the Trading Post's delivery box.</summary>
+        public int DeliveryCoins;
         public bool HasUnlocks;
         public AccountUnlocks Unlocks = new AccountUnlocks();
         public bool HasProgression;
@@ -187,6 +296,12 @@ namespace Bytex.InventoryCleanup.Data
         public Place MaterialStorage => Places.FirstOrDefault(p => p.Kind == PlaceKind.Materials);
 
         public IEnumerable<Slot> AllSlots => Places.SelectMany(p => p.Slots);
+
+        /// <summary>The places that are only searched: each character's equipment, then <see cref="Extra"/>.</summary>
+        public IEnumerable<Place> SearchOnly => Places.Where(p => p.Equipment != null).Select(p => p.Equipment).Concat(Extra);
+
+        /// <summary>Every place, in the game's order: each character's bags and then its equipment, then the rest, then <see cref="Extra"/>.</summary>
+        public IEnumerable<Place> Everywhere => Places.SelectMany(p => p.Equipment != null ? new[] { p, p.Equipment } : new[] { p }).Concat(Extra);
     }
 
     internal sealed class AccountUnlocks

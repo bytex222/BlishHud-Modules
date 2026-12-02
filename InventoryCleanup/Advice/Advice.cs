@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
+using System.Linq;
 using Microsoft.Xna.Framework;
 
 namespace Bytex.InventoryCleanup.Advice
@@ -22,6 +23,8 @@ namespace Bytex.InventoryCleanup.Advice
         [Description("Play to Use")] PlayToUse,
         [Description("Keep")] Keep,
         [Description("No Advice")] NoAdvice,
+        /// <summary>Not advice: what a character wears or carries equipped, which the Search finds but nothing is advised on.</summary>
+        [Description("Currently Equipped")] Equipped,
     }
 
     /// <summary>How each advice is shown and explained.</summary>
@@ -35,7 +38,26 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.Refine, AdviceKind.Delete, AdviceKind.PlayToUse,
         };
 
-        public static bool IsAction(AdviceKind advice) => advice != AdviceKind.Keep && advice != AdviceKind.NoAdvice;
+        public static bool IsAction(AdviceKind advice) => advice != AdviceKind.Keep && advice != AdviceKind.NoAdvice && advice != AdviceKind.Equipped;
+
+        /// <summary>Every advice, in walkthrough order, then Keep, No Advice and Currently Equipped.</summary>
+        public static readonly AdviceKind[] All = Actions.Concat(new[] { AdviceKind.Keep, AdviceKind.NoAdvice, AdviceKind.Equipped }).ToArray();
+
+        /// <summary>
+        /// Whether a slot holds equipped gear or a bag a character carries, or is an upgrade or infusion in equipped
+        /// gear (a Search result of its own).
+        /// </summary>
+        public static bool IsEquipped(Data.Slot slot) => !slot.IsEmpty && (slot.Parent ?? slot).Place.Kind == Data.PlaceKind.Equipment;
+
+        /// <summary>A slot's advice; Currently Equipped for equipped items, which have none; else No Advice.</summary>
+        public static AdviceKind Of(Data.Slot slot) => slot.Verdict?.Advice ?? (IsEquipped(slot) ? AdviceKind.Equipped : AdviceKind.NoAdvice);
+
+        /// <summary>
+        /// Whether a slot gets a mark: every item with advice, and equipped items, but not what's simply stored in
+        /// material storage (No Advice there means it's where it belongs).
+        /// </summary>
+        public static bool Marked(Data.Slot slot) =>
+            slot.Verdict != null ? !(slot.Place.Kind == Data.PlaceKind.Materials && slot.Verdict.Advice == AdviceKind.NoAdvice) : IsEquipped(slot);
 
         private static readonly Dictionary<AdviceKind, Color> Colors = new Dictionary<AdviceKind, Color>
         {
@@ -51,8 +73,9 @@ namespace Bytex.InventoryCleanup.Advice
             [AdviceKind.Refine] = new Color(0xC9, 0x95, 0x6B),
             [AdviceKind.Delete] = new Color(0xFF, 0x4A, 0x4A),
             [AdviceKind.PlayToUse] = new Color(0x8A, 0xB4, 0xC8),
-            [AdviceKind.Keep] = new Color(0xFF, 0xFF, 0xFF),
-            [AdviceKind.NoAdvice] = new Color(0x80, 0x80, 0x80),
+            [AdviceKind.Keep] = new Color(0xE8, 0xDC, 0xB0),
+            [AdviceKind.NoAdvice] = new Color(0x6B, 0x7A, 0x8F),
+            [AdviceKind.Equipped] = new Color(0x5B, 0x6C, 0xFF),
         };
 
         public static Color ColorOf(AdviceKind advice) => Colors[advice];
@@ -68,10 +91,11 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.SellOnTradingPost => "Sell on Trading Post",
             AdviceKind.PlayToUse => "Play to Use",
             AdviceKind.NoAdvice => "No Advice",
+            AdviceKind.Equipped => "Currently Equipped",
             _ => advice.ToString(),
         };
 
-        /// <summary>A one-letter mark for the corner of a slot.</summary>
+        /// <summary>A one- or two-letter mark for the corner of a slot.</summary>
         public static string Glyph(AdviceKind advice) => advice switch
         {
             AdviceKind.Deposit => "D",
@@ -86,6 +110,9 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.Refine => "R",
             AdviceKind.Delete => "X",
             AdviceKind.PlayToUse => "P",
+            AdviceKind.Keep => "K",
+            AdviceKind.NoAdvice => "N",
+            AdviceKind.Equipped => "Eq",
             _ => "",
         };
 
