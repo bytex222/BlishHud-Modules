@@ -20,7 +20,7 @@ namespace Bytex.InventoryCleanup.Advice
         // Names, so the Kept Items list can show items the account no longer has.
         private readonly Dictionary<int, string> _names = new Dictionary<int, string>();
 
-        /// <summary>Raised on the thread that made the change, after it's saved.</summary>
+        /// <summary>Raised on the thread that made the change, once the save is queued (the file is written in the background).</summary>
         public event Action Changed;
 
         public Overrides(string directory)

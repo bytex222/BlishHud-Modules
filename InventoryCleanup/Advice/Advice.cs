@@ -80,20 +80,13 @@ namespace Bytex.InventoryCleanup.Advice
 
         public static Color ColorOf(AdviceKind advice) => Colors[advice];
 
-        /// <summary>The advice's Title Case name ("Sell on Trading Post").</summary>
-        public static string Label(AdviceKind advice) => advice switch
-        {
-            AdviceKind.UseToUnlock => "Use to Unlock",
-            AdviceKind.AddToCollection => "Add to Collection",
-            AdviceKind.OpenOrUse => "Open or Use",
-            AdviceKind.SellToVendor => "Sell to Vendor",
-            AdviceKind.ExtractUpgrades => "Extract Upgrades",
-            AdviceKind.SellOnTradingPost => "Sell on Trading Post",
-            AdviceKind.PlayToUse => "Play to Use",
-            AdviceKind.NoAdvice => "No Advice",
-            AdviceKind.Equipped => "Currently Equipped",
-            _ => advice.ToString(),
-        };
+        // The enum's own [Description]s, read once: labels are drawn every frame.
+        private static readonly Dictionary<AdviceKind, string> Labels = System.Enum.GetValues(typeof(AdviceKind)).Cast<AdviceKind>()
+            .ToDictionary(a => a, a => typeof(AdviceKind).GetField(a.ToString())
+                .GetCustomAttributes(typeof(DescriptionAttribute), false).OfType<DescriptionAttribute>().FirstOrDefault()?.Description ?? a.ToString());
+
+        /// <summary>The advice's Title Case name ("Sell on Trading Post"), its <see cref="DescriptionAttribute"/>.</summary>
+        public static string Label(AdviceKind advice) => Labels[advice];
 
         /// <summary>A one- or two-letter mark for the corner of a slot.</summary>
         public static string Glyph(AdviceKind advice) => advice switch
