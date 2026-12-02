@@ -59,10 +59,17 @@ namespace Bytex.InventoryCleanup.Advice
         private const int MinEctoLevel = 68;
         // What one use of a salvage kit costs, in copper, about (a Master's Salvage Kit is 25 uses for 1s 53c).
         private const int SalvageKitCost = 6;
+        // Refining is advised only for a gain of at least this (copper) and this share of the ingredients' worth, a craft.
+        private const int MinRefineGain = 100;
+        private const double MinRefineGainShare = 0.05;
+        // The game's stack size, and the step material storage grows by.
+        private const int StackSize = 250;
         // The game's own words for an item kept only for a collection (gw2stacks' Delete rule); English only.
         private const string CollectionOnlyText = "This item only has value as part of a collection.";
 
         private static readonly Regex Markup = new Regex("<[^>]+>", RegexOptions.Compiled);
+        // How many of a container's contents, and of an item's recipe uses, its notes list.
+        private const int ContentsShown = 8, UsesShown = 4;
 
         private readonly AdviceInput _in;
         private readonly AdviceOptions _options;
@@ -87,7 +94,7 @@ namespace Bytex.InventoryCleanup.Advice
             // a whole 250, stands in for the size (gw2stacks' rule).
             int largest = _stored.Count == 0 ? 0 : _stored.Values.Max();
             _storageSize = _options.MaterialStorageSize > 0 ? _options.MaterialStorageSize
-                : Math.Max(250, (int)Math.Ceiling(largest / 250.0) * 250);
+                : Math.Max(StackSize, (int)Math.Ceiling(largest / (double)StackSize) * StackSize);
         }
 
         /// <summary>
@@ -230,6 +237,9 @@ namespace Bytex.InventoryCleanup.Advice
                 return new Verdict(AdviceKind.UseToUnlock, $"Use it to unlock {what}.{check}");
             }
             if (unlocked == false) return new Verdict(AdviceKind.UseToUnlock, $"Use it to unlock {what}: you haven't unlocked it yet.");
+            // A collection may still want it, unlocked or not.
+            var collection = Collection(item, slot);
+            if (collection?.Advice == AdviceKind.AddToCollection) return collection;
             return Disposal(item, slot, $"You've already unlocked {(what == "skins" ? "these skins" : "this " + what.Substring(what.IndexOf(' ') + 1))}.");
         }
 
@@ -345,7 +355,7 @@ namespace Bytex.InventoryCleanup.Advice
             bool salvageable = CanSalvage(item);
             int vendor = CanVendor(item) ? item.VendorValue : 0;
 
-            if (tradingPost is int tp && tp >= Math.Max(_options.SellThreshold, vendor) && (!salvageable || tp >= (salvage ?? 0)))
+            if (tradingPost is int tp && tp >= Math.Max(_options.SellThreshold, vendor + 1) && (!salvageable || tp >= (salvage ?? 0)))
                 return new Verdict(AdviceKind.SellOnTradingPost, salvage is int s && salvageable
                     ? $"Sells for {Advices.Coins(tp)} after fees; salvaging gives about {Advices.Coins(s)}."
                     : $"Sells for {Advices.Coins(tp)} after fees.");
@@ -388,11 +398,13 @@ namespace Bytex.InventoryCleanup.Advice
             {
                 int output = (TradingPostValue(recipe.OutputItemId) ?? 0) * Math.Max(1, recipe.OutputItemCount);
                 if (output <= 0) continue;
-                int input = 0;
-                foreach (var ingredient in recipe.Ingredients ?? new List<Ingredient>())
-                    input += (TradingPostValue(ingredient.Id) ?? 0) * ingredient.Count;
+                // An ingredient without a price (not traded) would count as free and make the gain look bigger than it is.
+                var ingredients = recipe.Ingredients ?? new List<Ingredient>();
+                if (ingredients.Any(i => TradingPostValue(i.Id) == null)) continue;
+                int input = ingredients.Sum(i => TradingPostValue(i.Id).Value * i.Count);
                 int gain = output - input;
-                if (gain <= bestGain) continue;
+                // A copper or two a craft isn't worth the trip to a crafting station.
+                if (gain < Math.Max(MinRefineGain, (int)(input * MinRefineGainShare)) || gain <= bestGain) continue;
                 bestGain = gain;
                 string name = _in.Items.TryGetValue(recipe.OutputItemId, out var made) ? made.Name : "something";
                 best = new Verdict(AdviceKind.Refine, $"Refine it into {name}: each craft gains about {Advices.Coins(gain)}.");
@@ -449,10 +461,15 @@ namespace Bytex.InventoryCleanup.Advice
         /// </summary>
         private Verdict Disposal(ItemInfo item, Slot slot, string why)
         {
-            int? tp = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
+            var sale = TradingPostSale(item, slot, why);
+            if (sale != null) return sale;
+            // Still useful for crafting, whatever it was for: never a merchant's or the bin's.
+            if (_materials.Contains(item.Id))
+                return Deposit(item) is Verdict deposit
+                    ? new Verdict(AdviceKind.Deposit, $"{why} {deposit.Reason}")
+                    : new Verdict(AdviceKind.Keep, $"{why} It's a crafting material, and material storage is full of it.");
+            if (UsedInCrafting(item)) return new Verdict(AdviceKind.Keep, $"{why} It's still used in crafting.");
             int vendor = CanVendor(item) ? item.VendorValue : 0;
-            if (tp is int value && value >= Math.Max(_options.SellThreshold, vendor + 1))
-                return new Verdict(AdviceKind.SellOnTradingPost, $"{why} It sells for {Advices.Coins(value)} after fees.");
             string bound = BoundNote(item, slot);
             if (bound != null) why += " " + bound;
             if (vendor > 0) return new Verdict(AdviceKind.SellToVendor, $"{why} A merchant pays {Advices.Coins(vendor)}.");
@@ -494,8 +511,9 @@ namespace Bytex.InventoryCleanup.Advice
         private int? TradingPostValue(int id)
         {
             if (!_in.Prices.TryGetValue(id, out var price)) return null;
-            // Selling at once needs a buy order; listing it needs someone else's listing to undercut.
-            int unit = _options.InstantSell ? (price.Buy > 0 ? price.Buy : price.Sell) : (price.Sell > 0 ? price.Sell : price.Buy);
+            // Selling at once needs a buy order (with none, it can't be sold at once: no value); listing it needs someone
+            // else's listing to undercut, else the best buy order is the floor.
+            int unit = _options.InstantSell ? price.Buy : (price.Sell > 0 ? price.Sell : price.Buy);
             if (unit <= 0) return null;
             return (int)Math.Floor(unit * AfterFees);
         }
@@ -614,9 +632,9 @@ namespace Bytex.InventoryCleanup.Advice
         {
             _in.Wiki.TryGetValue(item.Id, out var wiki);
             if (wiki?.Contents != null && wiki.Contents.Count > 0)
-                verdict.Notes.Add("Contains: " + string.Join(", ", wiki.Contents.Take(8)) + (wiki.Contents.Count > 8 ? ", …" : ""));
+                verdict.Notes.Add("Contains: " + string.Join(", ", wiki.Contents.Take(ContentsShown)) + (wiki.Contents.Count > ContentsShown ? ", …" : ""));
             if (wiki?.UsedIn != null && wiki.UsedIn.Count > 0)
-                verdict.Notes.Add("Used in: " + string.Join(", ", wiki.UsedIn.Take(4)) + (wiki.UsedIn.Count > 4 ? ", …" : ""));
+                verdict.Notes.Add("Used in: " + string.Join(", ", wiki.UsedIn.Take(UsesShown)) + (wiki.UsedIn.Count > UsesShown ? ", …" : ""));
             else if (_in.Recipes.TryGetValue(item.Id, out var recipes) && recipes.Count > 0)
                 verdict.Notes.Add($"Used in {recipes.Count} crafting {(recipes.Count == 1 ? "recipe" : "recipes")}.");
             if (wiki?.SeasonalEvent != null && verdict.Advice != AdviceKind.Keep) verdict.Notes.Add($"For {wiki.SeasonalEvent}.");
@@ -624,8 +642,11 @@ namespace Bytex.InventoryCleanup.Advice
             if (item.IsEquipment && item.DefaultSkin is int skin && _in.Account.HasUnlocks && !_in.Account.Unlocks.Skins.Contains(skin)
                 && verdict.Advice != AdviceKind.Salvage)
                 verdict.Notes.Add("Its skin isn't in your wardrobe yet: salvaging or equipping it would unlock it; selling doesn't.");
-            if (_materials.Contains(item.Id) && slot.Place.Kind != PlaceKind.Materials && verdict.Advice != AdviceKind.Deposit)
+            if (_materials.Contains(item.Id) && slot.Place.Kind != PlaceKind.Materials && verdict.Advice != AdviceKind.Deposit
+                && _stored.TryGetValue(item.Id, out int stored) && stored >= _storageSize)
                 verdict.Notes.Add("Material storage is full of it.");
+            if (_options.InstantSell && _in.Prices.TryGetValue(item.Id, out var price) && price.Buy == 0 && price.Sell > 0)
+                verdict.Notes.Add($"No buy orders right now; listed, it would sell for {Advices.Coins((int)Math.Floor(price.Sell * AfterFees))} after fees.");
         }
 
         // ---- Stacks spread over several places ----
@@ -647,8 +668,8 @@ namespace Bytex.InventoryCleanup.Advice
             {
                 var slots = group.ToList();
                 int total = slots.Sum(s => s.Count);
-                int needed = (int)Math.Ceiling(total / 250.0);
-                var partial = slots.Where(s => s.Count < 250).OrderByDescending(s => s.Count).ToList();
+                int needed = (int)Math.Ceiling(total / (double)StackSize);
+                var partial = slots.Where(s => s.Count < StackSize).OrderByDescending(s => s.Count).ToList();
                 if (slots.Count <= needed || partial.Count < 2) continue;
 
                 var keeper = partial[0];
@@ -674,7 +695,7 @@ namespace Bytex.InventoryCleanup.Advice
         // ---- Text ----
 
         /// <summary>A description without the game's markup (colour tags, line breaks).</summary>
-        public static string Clean(string text) =>
+        private static string Clean(string text) =>
             string.IsNullOrEmpty(text) ? text : Markup.Replace(text.Replace("<br>", " "), "").Replace("\n", " ").Trim();
 
         /// <summary>"A", "A and B", "A, B and C".</summary>
