@@ -73,6 +73,7 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<int> _closePause;
         private SettingEntry<KeyBinding> _displayKey;
         private SettingEntry<KeyBinding> _inventoryKey;
+        private SettingEntry<KeyBinding> _interactKey;
         private SettingEntry<bool> _notifyNotFound;
         private SettingEntry<MarkerStyle> _markerStyle;
         private SettingEntry<bool> _showLine;
@@ -183,13 +184,13 @@ namespace Bytex.InventoryCleanup
                 () => "How the Inventory Cleanup window marks each item's advice. Border and Mark: a frame and the advice's letter in the bottom left corner. Border: a frame round the slot in the advice's colour. Dot: a circle in the slot's top left corner. Tint: the whole slot shaded.");
             _display = settings.DefineSetting("DisplayInInventory", false,
                 () => "Display in Inventory",
-                () => "Colour the slots of the game's own inventory by what to do with each item, while it's open. Works with bags shown or hidden, and while scrolled. The bag left of the inventory's Deposit All Materials button turns it on and off, unless Show On and Off Button in the Inventory is off.");
+                () => "Colour the slots of the game's own inventory by what to do with each item, while it's open, and of the Account Vault and crafting stations: your bags, bank and material storage. Works with bags shown or hidden, and while scrolled. The bag left of the inventory's Deposit All Materials button (the vault's close button) turns it on and off, unless Show On and Off Button in the Inventory is off.");
             _showToggle = settings.DefineSetting("ShowDisplayToggle", true,
                 () => "Show On and Off Button in the Inventory",
-                () => "Show a bag left of the inventory's Deposit All Materials button, as big as it, that turns Display in Inventory on and off. Off: turn it on and off with Toggle Display in Inventory Hotkey or the corner icon.");
+                () => "Show a bag left of the inventory's Deposit All Materials button (and the Account Vault's and crafting stations' close button), as big as it, that turns Display in Inventory on and off. Off: turn it on and off with Toggle Display in Inventory Hotkey or the corner icon.");
             _displayKey = settings.DefineSetting("DisplayKey", new KeyBinding(),
                 () => "Toggle Display in Inventory Hotkey",
-                () => "Turns Display in Inventory on, or off while it's showing. Pressed while it's on but not showing (the inventory opened at a merchant or the bank, say), looks for the inventory again.");
+                () => "Turns Display in Inventory on, or off while it's showing. Pressed while it's on but not showing (the inventory opened at a merchant, or the bank opened by a click, say), looks for the inventory, the Account Vault and crafting stations again.");
             _inventoryKey = settings.DefineSetting("InventoryKey", new KeyBinding(Keys.I),
                 () => "Inventory Key",
                 () => "Your game's Inventory key. The inventory is looked for for a moment after you press it, and not otherwise, for Display in Inventory and its on and off button. With both off, it isn't looked for.");
@@ -197,9 +198,12 @@ namespace Bytex.InventoryCleanup
                 () => "Wait After Closing the Inventory (ms)",
                 () => "When Inventory Key is pressed while the inventory's markers or buttons are shown, wait this long before looking for the inventory again, so it isn't found while it fades out. If the key didn't close it (typed into chat, say), it's found again after the wait.",
                 0, 2000);
+            _interactKey = settings.DefineSetting("InteractKey", new KeyBinding(Keys.F),
+                () => "Interact Key",
+                () => "Your game's Interact key. The Account Vault and crafting stations are looked for for a moment after you press it (at a bank or a station), and not otherwise. With Display in Inventory and its on and off button both off, they aren't looked for.");
             _notifyNotFound = settings.DefineSetting("NotifyInventoryNotFound", false,
                 () => "Tell Me When the Inventory Isn't Found",
-                () => "After a look for the inventory finds nothing, say so. For checking Inventory Key.");
+                () => "After a look for the inventory, the Account Vault or a crafting station finds nothing, say so. For checking Inventory Key and Interact Key.");
             _markerStyle = settings.DefineSetting("MarkerStyle", MarkerStyle.BorderAndMark,
                 () => "Marker Style",
                 () => "How the game's inventory slots are marked. Border and Mark: a frame and the advice's letter in the bottom left corner. Border: a frame round the slot in the advice's colour. Dot: a circle in the slot's top left corner. Tint: the whole slot shaded.");
@@ -267,7 +271,7 @@ namespace Bytex.InventoryCleanup
                     ("Open Inventory Cleanup", "Open the window with every character's bags, the bank and the material storage.", () => _window?.Open())),
                 new SettingsSection("Search", new SettingEntry[] { _searchKey, _searchGrouping, _searchDescriptions, _searchEquipped, _searchBags, _searchArmory, _searchTradingPost },
                     ("Open Search", "Open the window's Search, to find an item anywhere on your account.", () => _window?.OpenSearch())),
-                new SettingsSection("Display in Inventory", new SettingEntry[] { _display, _showToggle, _displayKey, _inventoryKey, _closePause, _markerStyle, _showLine, _hideKeep, _notifyNotFound }),
+                new SettingsSection("Display in Inventory", new SettingEntry[] { _display, _showToggle, _displayKey, _inventoryKey, _closePause, _interactKey, _markerStyle, _showLine, _hideKeep, _notifyNotFound }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _settingsWindow.AddTab("Advice", SettingsWindow.Icons.List, () =>
             {
@@ -336,8 +340,10 @@ namespace Bytex.InventoryCleanup
                 SaveScreenshots = () => _saveScreenshots.Value,
                 ScreenshotDirectory = Path.Combine(_directory, "screenshots"),
                 NotifyNotFound = () => _notifyNotFound.Value,
-                NotFound = () => GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Show(ModuleName, "Couldn't find your inventory window.")),
-            }, Loader, _iconCache, LoadImage(@"textures\InventoryEmblem.png"), LoadImage(@"textures\DepositMaterials.png"), _overlay);
+                NotFound = () => GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Show(ModuleName, "Couldn't find your inventory or bank window.")),
+            }, Loader, _iconCache,
+                WindowSpec.All(LoadImage(@"textures\InventoryEmblem.png"), LoadImage(@"textures\VaultEmblem.png"), LoadImage(@"textures\CraftingEmblem.png")),
+                LoadImage(@"textures\DepositMaterials.png"), LoadImage(@"textures\PaneCog.png"), _overlay);
             _overlay.CursorNearGrid += _watcher.CursorCameNear;
             _watcher.Start();
 
@@ -348,7 +354,7 @@ namespace Bytex.InventoryCleanup
             _settingsWindow = new SettingsWindow(ModuleName, _icon, "bytex.inventorycleanup.settings");
             AddSettingsTabs();
             _displaySettings = new SettingsUsedWhen(() => _display.Value, _markerStyle, _showLine, _hideKeep, _notifyNotFound, _saveScreenshots).On(_display);
-            _inventorySettings = new SettingsUsedWhen(InventoryWanted, _inventoryKey, _closePause).On(_display, _showToggle);
+            _inventorySettings = new SettingsUsedWhen(InventoryWanted, _inventoryKey, _closePause, _interactKey).On(_display, _showToggle);
 
             _openKey.Value.Enabled = true;
             _openKey.Value.Activated += OpenKey_Activated;
@@ -359,6 +365,9 @@ namespace Bytex.InventoryCleanup
             _inventoryKey.Value.Enabled = true;
             _inventoryKey.Value.BlockSequenceFromGw2 = false; // the game opens its inventory too
             _inventoryKey.Value.Activated += InventoryKey_Activated;
+            _interactKey.Value.Enabled = true;
+            _interactKey.Value.BlockSequenceFromGw2 = false; // the game interacts too
+            _interactKey.Value.Activated += InteractKey_Activated;
             _display.SettingChanged += Display_SettingChanged;
             _showToggle.SettingChanged += ShowToggle_SettingChanged;
             Loader.ResultChanged += Loader_ResultChanged;
@@ -368,7 +377,7 @@ namespace Bytex.InventoryCleanup
             // The last session's list first, so the window and its search show something at once; then, as Blish HUD
             // may have given the module its API token before it was listening for it, the account itself.
             _ = StartLoadingAsync();
-            if (_display.Value) _watcher.Scan();
+            if (_display.Value) _watcher.Scan(WindowKinds.All);
             return Task.CompletedTask;
         }
 
@@ -440,6 +449,8 @@ namespace Bytex.InventoryCleanup
             _displayKey.Value.Activated -= DisplayKey_Activated;
             _inventoryKey.Value.Enabled = false;
             _inventoryKey.Value.Activated -= InventoryKey_Activated;
+            _interactKey.Value.Enabled = false;
+            _interactKey.Value.Activated -= InteractKey_Activated;
             _display.SettingChanged -= Display_SettingChanged;
             _showToggle.SettingChanged -= ShowToggle_SettingChanged;
             if (Loader != null) Loader.ResultChanged -= Loader_ResultChanged;
@@ -661,14 +672,14 @@ namespace Bytex.InventoryCleanup
         /// </summary>
         private void DisplayKey_Activated(object sender, EventArgs e)
         {
-            if (!_display.Value || _watcher.Tracking)
+            if (!_display.Value || _watcher.TrackingAny)
             {
                 ToggleDisplay();
                 return;
             }
             if (Loader.Current == null && !Loader.Loading) _ = Loader.RefreshAsync();
-            _watcher.Scan();
-            Notify.Show(ModuleName, "Looking for your inventory.");
+            _watcher.Scan(WindowKinds.All);
+            Notify.Show(ModuleName, "Looking for your inventory and bank.");
         }
 
         /// <summary>Whether anything is shown in the game's inventory: the markers, or the on and off button.</summary>
@@ -682,19 +693,29 @@ namespace Bytex.InventoryCleanup
         private void InventoryKey_Activated(object sender, EventArgs e)
         {
             if (!InventoryWanted()) return;
-            if (_watcher.Tracking)
+            if (_watcher.IsTracking(WindowKind.Inventory))
             {
-                _watcher.HideNow();
-                _watcher.Scan(TimeSpan.FromMilliseconds(_closePause.Value));
+                _watcher.HideNow(WindowKind.Inventory);
+                _watcher.Scan(WindowKinds.Inventory, TimeSpan.FromMilliseconds(_closePause.Value));
             }
-            else _watcher.Scan();
+            else _watcher.Scan(WindowKinds.Inventory);
+        }
+
+        /// <summary>
+        /// Looks for the Account Vault and crafting stations, which open on talking to a banker or using a station.
+        /// Pressed again while one is shown, it's looked for again too: it may have closed, or another opened. Not in
+        /// combat, where neither can be used and the key is pressed a lot (looting).
+        /// </summary>
+        private void InteractKey_Activated(object sender, EventArgs e)
+        {
+            if (InventoryWanted() && !GameService.Gw2Mumble.PlayerCharacter.IsInCombat) _watcher.Scan(WindowKinds.Vaults);
         }
 
         /// <summary>Looks again either way: on, the markers come at once if the inventory's open; off, they go and the buttons stay.</summary>
-        private void Display_SettingChanged(object sender, ValueChangedEventArgs<bool> e) => _watcher.Scan();
+        private void Display_SettingChanged(object sender, ValueChangedEventArgs<bool> e) => _watcher.Scan(WindowKinds.All);
 
         /// <summary>Looks again, so the button comes at once if the inventory's open (or, with the display off too, it stops looking).</summary>
-        private void ShowToggle_SettingChanged(object sender, ValueChangedEventArgs<bool> e) => _watcher.Scan();
+        private void ShowToggle_SettingChanged(object sender, ValueChangedEventArgs<bool> e) => _watcher.Scan(WindowKinds.All);
 
         private void ToggleButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e) => ToggleDisplay();
 
@@ -706,7 +727,15 @@ namespace Bytex.InventoryCleanup
         private void RefreshButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e)
         {
             string name = GameService.Gw2Mumble.PlayerCharacter.Name;
-            if (string.IsNullOrEmpty(name) || Loader == null) return;
+            if (Loader == null) return;
+            // In the Account Vault or at a crafting station, the bank and material storage are shown too.
+            if (_overlay.State?.ButtonsFor is WindowKind kind && kind != WindowKind.Inventory)
+            {
+                _watcher.VaultRefreshed();
+                _ = Loader.RefreshVaultAsync(name);
+                return;
+            }
+            if (string.IsNullOrEmpty(name)) return;
             _watcher.CharacterRefreshed();
             _ = Loader.RefreshCharacterAsync(name);
         }

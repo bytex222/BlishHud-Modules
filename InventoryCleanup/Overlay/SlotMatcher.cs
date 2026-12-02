@@ -66,7 +66,8 @@ namespace Bytex.InventoryCleanup.Overlay
         private const int Shortlist = 4;
         private const int SignatureCells = 6;
 
-        private (bool shown, int columns, int offset)? _lastLayout;
+        private (int place, bool shown, int columns, int offset)? _lastLayout;
+        private IReadOnlyList<Place> _lastPlaces;
         // Slots identified by their look, by a summary of their pixels: the same look is the same item.
         private readonly Dictionary<long, Candidate> _identified = new Dictionary<long, Candidate>();
         private IReadOnlyList<Candidate> _identifiedFor;
@@ -97,9 +98,16 @@ namespace Bytex.InventoryCleanup.Overlay
         public int LastScored { get; private set; }
 
         /// <summary>Whether the last look's layout was found: bags shown or hidden, and the first visible row in it.</summary>
-        public string LastLayoutText => _lastLayout is var (shown, columns, offset) ? $"bags {(shown ? "shown" : "hidden")}, {columns} columns, from row {offset + 1}" : "no layout";
+        public string LastLayoutText => _lastLayout is var (place, shown, columns, offset) && _lastPlaces != null && place < _lastPlaces.Count
+            ? $"{_lastPlaces[place].Name}, {(_lastPlaces[place].Kind == PlaceKind.Character ? $"bags {(shown ? "shown" : "hidden")}, " : "")}{columns} columns, from row {offset + 1}"
+            : "no layout";
 
-        public List<Mark> Match(BgraImage image, SlotGridOnScreen grid, int iconSize, Place character,
+        /// <summary>A material storage slot with none stored: the game draws its icon faintly, and it's never marked.</summary>
+        private static bool Ghost(Slot slot) => slot.Place?.Kind == PlaceKind.Materials && slot.Count == 0;
+
+        /// <param name="places">The places the grid may show, each laid out as the game does: a character's bags (shown or
+        /// hidden), the bank's tabs or the material storage's categories (always under their headings).</param>
+        public List<Mark> Match(BgraImage image, SlotGridOnScreen grid, int iconSize, IReadOnlyList<Place> places,
             Func<int, BgraImage> iconOf, IReadOnlyList<Candidate> candidates)
         {
             if (!ReferenceEquals(candidates, _identifiedFor))
@@ -117,7 +125,9 @@ namespace Bytex.InventoryCleanup.Overlay
             LastScored = 0;
             UpdateMemos(image, grid);
             int columns = grid.Columns;
-            var layout = character == null ? null : ChooseLayout(image, grid, iconSize, character, columns, iconOf);
+            if (!SamePlaces(places, _lastPlaces)) _lastLayout = null; // another character's bags
+            _lastPlaces = places;
+            var layout = places.Count == 0 ? null : ChooseLayout(image, grid, iconSize, places, columns, iconOf);
             var marks = new List<Mark>();
             int mismatches = 0;
 
@@ -132,6 +142,7 @@ namespace Bytex.InventoryCleanup.Overlay
 
                     var memo = MemoAt(bounds);
                     var predicted = layout?[r]?.ElementAtOrDefault(c);
+                    if (predicted != null && Ghost(predicted)) continue;
                     var predictedIcon = predicted == null || predicted.IsEmpty ? null : iconOf(predicted.ItemId);
                     if (predictedIcon != null && ScoreSlot(image, memo, predicted.ItemId, predictedIcon, cx, cy, iconSize) <= Tolerance)
                     {
@@ -166,13 +177,13 @@ namespace Bytex.InventoryCleanup.Overlay
         /// The API's slots for each visible row, in the layout and scroll that fit what's on screen best; null if none
         /// fits. Rows must match in slot count and in where the bag headings are; then the icons decide.
         /// </summary>
-        private List<Slot>[] ChooseLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, Place character, int columns,
+        private List<Slot>[] ChooseLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, IReadOnlyList<Place> places, int columns,
             Func<int, BgraImage> iconOf)
         {
             // The last layout first: if it still fits and every slot checked matches, it's the one (the usual case).
-            if (_lastLayout is var (lastShown, lastColumns, lastOffset) && lastColumns == columns)
+            if (_lastLayout is var (lastPlace, lastShown, lastColumns, lastOffset) && lastColumns == columns && lastPlace < places.Count)
             {
-                var model = Model(character, columns, lastShown);
+                var model = Model(places[lastPlace], columns, lastShown);
                 if (lastOffset + grid.Rows.Count <= model.Count && Fits(grid, model, lastOffset, lastShown))
                 {
                     var rows = model.Skip(lastOffset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
@@ -182,36 +193,43 @@ namespace Bytex.InventoryCleanup.Overlay
             }
 
             List<Slot>[] best = null;
-            (bool, int, int)? bestKey = null;
+            (int, bool, int, int)? bestKey = null;
             double bestScore = double.MinValue;
             int bestTested = 0;
 
-            // Every layout that fits, the likeliest first: the last one's bag mode, scrolled the least from it (after a
-            // scroll the inventory is usually a few rows from where it was).
-            var models = new Dictionary<bool, List<ModelRow>> { [true] = Model(character, columns, true), [false] = Model(character, columns, false) };
-            var last = _lastLayout;
-            var tries = models.SelectMany(m => Enumerable.Range(0, Math.Max(0, m.Value.Count - grid.Rows.Count + 1)).Select(offset => (shown: m.Key, offset)))
-                .OrderBy(k => last is var (s, _, _) && s == k.shown ? 0 : 1)
-                .ThenBy(k => last is var (_, _, o) ? Math.Abs(k.offset - o) : k.offset);
-            foreach (var (shown, offset) in tries)
+            // Every layout that fits, the likeliest first: the last one's place and bag mode, scrolled the least from it
+            // (after a scroll the inventory is usually a few rows from where it was). Only a character's bags can be
+            // hidden; the bank's tabs and the material storage's categories always have their headings.
+            var models = new Dictionary<(int place, bool shown), List<ModelRow>>();
+            for (int p = 0; p < places.Count; p++)
             {
-                var model = models[shown];
+                models[(p, true)] = Model(places[p], columns, true);
+                if (places[p].Kind == PlaceKind.Character) models[(p, false)] = Model(places[p], columns, false);
+            }
+            var last = _lastLayout;
+            var tries = models.SelectMany(m => Enumerable.Range(0, Math.Max(0, m.Value.Count - grid.Rows.Count + 1))
+                    .Select(offset => (place: m.Key.place, shown: m.Key.shown, offset)))
+                .OrderBy(k => last is var (p, s, _, _) && p == k.place && s == k.shown ? 0 : 1)
+                .ThenBy(k => last is var (_, _, _, o) ? Math.Abs(k.offset - o) : k.offset);
+            foreach (var (place, shown, offset) in tries)
+            {
+                var model = models[(place, shown)];
                 if (!Fits(grid, model, offset, shown)) continue;
                 var rows = model.Skip(offset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
                 var (score, tested, wrong) = ScoreLayout(image, grid, iconSize, rows, iconOf);
                 // Every slot checked agrees, and enough were: taken without trying the rest.
                 if (tested >= SureLayoutTested && wrong == 0)
                 {
-                    _lastLayout = (shown, columns, offset);
+                    _lastLayout = (place, shown, columns, offset);
                     return rows;
                 }
                 // The last layout wins a tie: the inventory rarely changes between looks.
-                if (_lastLayout == (shown, columns, offset)) score += LastLayoutBonus;
+                if (_lastLayout == (place, shown, columns, offset)) score += LastLayoutBonus;
                 if (score > bestScore)
                 {
                     bestScore = score;
                     best = rows;
-                    bestKey = (shown, columns, offset);
+                    bestKey = (place, shown, columns, offset);
                     bestTested = tested;
                 }
             }
@@ -232,7 +250,8 @@ namespace Bytex.InventoryCleanup.Overlay
             public bool FirstOfBag;
         }
 
-        /// <summary>The character's slots in rows, as the game lays them out at this width.</summary>
+        /// <summary>A place's slots in rows, as the game lays them out at this width: each section (bag, bank tab, material
+        /// category) under its heading, or a character's bags hidden, every slot in one run.</summary>
         private static List<ModelRow> Model(Place character, int columns, bool bagsShown)
         {
             var rows = new List<ModelRow>();
@@ -320,6 +339,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 var (r, c) = spots[k];
                 if (!grid.Rows[r].Seen[c] || c >= rows[r].Count) continue;
                 var predicted = rows[r][c];
+                if (Ghost(predicted)) continue; // drawn faintly: neither for nor against
                 bool empty = grid.Rows[r].Empty[c];
                 if (predicted.IsEmpty)
                 {
@@ -453,6 +473,15 @@ namespace Bytex.InventoryCleanup.Overlay
                 total += d;
             }
             return total <= PrintMeanChange * a.Length;
+        }
+
+        private static bool SamePlaces(IReadOnlyList<Place> a, IReadOnlyList<Place> b)
+        {
+            if (a == null || b == null || a.Count != b.Count) return false;
+            // The same places read again (a refresh) keep the last layout: only another character or kind of place drops it.
+            for (int i = 0; i < a.Count; i++)
+                if (a[i].Kind != b[i].Kind || a[i].Name != b[i].Name) return false;
+            return true;
         }
 
         private static string NameOf(IReadOnlyList<Candidate> candidates, int itemId) =>

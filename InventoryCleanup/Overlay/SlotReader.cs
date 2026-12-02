@@ -173,9 +173,13 @@ namespace Bytex.InventoryCleanup.Overlay
         }
 
         /// <inheritdoc cref="Read(BgraImage, int, int, int, SlotGridOnScreen, int, int)"/>
-        public static SlotGridOnScreen Read(Picture picture, int firstX, int firstY, SlotGridOnScreen previous = null)
+        /// <param name="xSlack">How far either side of <paramref name="firstX"/> the first slot's frame is looked for.</param>
+        /// <param name="maxRight">No frame is read past this x (the next pane of a window with two), or -1 for the picture's edge.</param>
+        public static SlotGridOnScreen Read(Picture picture, int firstX, int firstY, SlotGridOnScreen previous = null,
+            int xSlack = 4, int maxRight = -1)
         {
             var image = picture.Image;
+            int rightEdge = maxRight < 0 ? image.Width - 2 : Math.Min(image.Width - 2, maxRight);
             int expected = picture.IconSize + FrameInset * 2;
             var grey = picture.Grey;
             // The first whole row can be up to a frame above the first slot's place: scrolled so a row is cut off at the
@@ -207,7 +211,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 float best = 0;
                 for (int size = expected - SizeSlack; size <= expected + SizeSlack; size++)
                     for (int top = firstY - size / 2 - 4 - size; top <= firstY + size; top++)
-                        for (int left = firstX - size / 2 - 4; left <= firstX - size / 2 + 4; left++)
+                        for (int left = firstX - size / 2 - xSlack; left <= firstX - size / 2 + xSlack && left + size < rightEdge; left++)
                         {
                             float score = grey.FrameScore(left, top, size);
                             if (score > best && grey.Whole(left, top, size))
@@ -271,7 +275,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 for (int k = 1; k < MaxColumns && misses < MaxMisses; k++)
                 {
                     int guess = (int)Math.Round(lastX + (k - lastK) * pitch);
-                    if (guess + frame >= image.Width - 2) break;
+                    if (guess + frame >= rightEdge) break;
                     var (spot, _) = grey.BestNear(guess, top, frame, 2, vertical: 1);
                     if (spot == null)
                     {

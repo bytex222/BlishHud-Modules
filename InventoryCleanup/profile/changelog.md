@@ -5,5 +5,5 @@
 - **Inventory Cleanup window:** your storage and gear as in the game, every item marked by its advice.
 - **Search:** any item anywhere on your account, gear and Trading Post too, with filters and saved searches.
 - **Walkthrough:** the cleanup step by step, from depositing materials to deleting what's left.
-- **Display in Inventory:** colours on the game's own inventory, bags shown or hidden, scrolled or not, looked for after your Inventory key, with an on/off bag and a Refresh button by Deposit All Materials.
+- **Display in Inventory:** colours on the game's own inventory, Account Vault and crafting stations, bags shown or hidden, scrolled or not, with an on/off bag and a Refresh button.
 - **Your own advice:** Always Keep or choose the advice for any item.

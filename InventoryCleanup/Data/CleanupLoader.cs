@@ -162,6 +162,13 @@ namespace Bytex.InventoryCleanup.Data
         public Task RefreshCharacterAsync(string name) =>
             RunAsync(ct => LoadCharacterAsync(name, ct), fetching: $"Reading {name}'s bags from the GW2 API…");
 
+        /// <summary>
+        /// Reads the bank and material storage again, and the character's bags with them if <paramref name="name"/> is
+        /// given (the vault shows both), keeping the rest.
+        /// </summary>
+        public Task RefreshVaultAsync(string name) =>
+            RunAsync(ct => LoadVaultAsync(name, ct), fetching: "Reading your bank and material storage from the GW2 API…");
+
         /// <summary>Works out the advice again from the data already fetched, after a setting or chosen advice changed.</summary>
         public Task ReadviseAsync() => RunAsync(async ct =>
         {
@@ -290,6 +297,25 @@ namespace Bytex.InventoryCleanup.Data
             // A copy of the account with this character's new bags, so what's shown never changes halfway.
             var result = new CleanupResult { Account = current.Account.WithCharacter(place) };
             await FillAsync(result, _options(), LanguageCode(), ct, quiet: true);
+        }
+
+        private async Task LoadVaultAsync(string name, CancellationToken ct)
+        {
+            var current = _current;
+            var categories = _static?.Materials;
+            if (current == null || current.FromCache || categories == null || !_account.CanRead) return;
+            var characterTask = string.IsNullOrEmpty(name) ? Task.FromResult<Place>(null) : _account.LoadCharacterAsync(name, ct);
+            var vault = await _account.LoadVaultAsync(categories, ct);
+            var character = await characterTask;
+            if (vault == null && character == null) return;
+            var account = current.Account;
+            if (character != null)
+            {
+                character.Profession = character.Profession ?? current.Character(name)?.Profession;
+                account = account.WithCharacter(character);
+            }
+            if (vault != null) account = account.WithPlaces(vault.Value.bank, vault.Value.materials);
+            await FillAsync(new CleanupResult { Account = account }, _options(), LanguageCode(), ct, quiet: true);
         }
 
         // ---- Filling a result ----

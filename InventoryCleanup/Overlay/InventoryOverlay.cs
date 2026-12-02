@@ -15,13 +15,17 @@ namespace Bytex.InventoryCleanup.Overlay
     /// <summary>What the overlay shows, from the last look at the game.</summary>
     internal sealed class OverlayState
     {
+        /// <summary>The markers of every grid shown; none of a grid that's scrolling or being moved, as they'd be in the wrong place.</summary>
         public List<Mark> Marks = new List<Mark>();
-        /// <summary>The inventory is scrolling or being moved: the markers would be in the wrong place, so none are drawn.</summary>
-        public bool Moving;
-        /// <summary>The game's Deposit All Materials button, in screen pixels, if it was found: the Display toggle and Refresh buttons go left of it.</summary>
-        public System.Drawing.Rectangle? Deposit;
-        /// <summary>The grid and a slot around it: the cursor coming in there may scroll, drag or hover, so it's looked at again at once.</summary>
-        public System.Drawing.Rectangle? GridArea;
+        /// <summary>
+        /// Where the Display toggle and Refresh buttons go left of, as big as it, in screen pixels: the inventory's Deposit
+        /// All Materials button, or the vault's close button; null if it wasn't found.
+        /// </summary>
+        public System.Drawing.Rectangle? Buttons;
+        /// <summary>The window the buttons are in.</summary>
+        public WindowKind? ButtonsFor;
+        /// <summary>Each grid and a slot around it: the cursor coming in there may scroll, drag or hover, so it's looked at again at once.</summary>
+        public List<System.Drawing.Rectangle> GridAreas = new List<System.Drawing.Rectangle>();
     }
 
     /// <summary>
@@ -57,14 +61,14 @@ namespace Bytex.InventoryCleanup.Overlay
         private List<(string text, BitmapFont font, Color color, int? coins)> _lines;
         private int _lineWidth, _lineHeight;
 
-        /// <summary>The cursor came over the inventory's grid (<see cref="OverlayState.GridArea"/>). On the update thread.</summary>
+        /// <summary>The cursor came over a window's grid (<see cref="OverlayState.GridAreas"/>). On the update thread.</summary>
         public event Action CursorNearGrid;
 
         /// <summary>
         /// Where the buttons are drawn (screen pixels), for a screen copy to leave them out of: they stay shown, as
         /// hiding them for each copy made them blink.
         /// </summary>
-        public System.Drawing.Rectangle[] Buttons => _buttons;
+        public System.Drawing.Rectangle[] ButtonsPlaced => _buttons;
 
         /// <summary>The cursor in the overlay's pixels (the markers' own), as of the last frame; safe to read off the update thread. Null before the first frame.</summary>
         public System.Drawing.Point? Cursor
@@ -77,8 +81,8 @@ namespace Bytex.InventoryCleanup.Overlay
         }
 
         /// <summary>
-        /// The buttons beside the game's Deposit All Materials button, placed each frame from <see cref="State"/>: the
-        /// Display toggle right by it, whenever it's found and the toggle is wanted; Refresh left of that (or in its
+        /// The buttons beside the game's Deposit All Materials button (or the vault's close button), placed each frame
+        /// from <see cref="State"/>: the Display toggle right by it, whenever it's found and the toggle is wanted; Refresh left of that (or in its
         /// place), while the display is on. All three the same size.
         /// </summary>
         public DisplayToggleButton Toggle;
@@ -109,7 +113,7 @@ namespace Bytex.InventoryCleanup.Overlay
 
             var state = State;
             var placed = new List<System.Drawing.Rectangle>(2);
-            if (state?.Deposit is System.Drawing.Rectangle d && d.Width > 0)
+            if (state?.Buttons is System.Drawing.Rectangle d && d.Width > 0)
             {
                 int gap = (int)Math.Round(d.Width * Gap);
                 var next = new System.Drawing.Rectangle(d.X - gap - d.Width, d.Y, d.Width, d.Height);
@@ -131,7 +135,7 @@ namespace Bytex.InventoryCleanup.Overlay
             }
             _buttons = placed.ToArray();
 
-            bool inGrid = state?.GridArea is System.Drawing.Rectangle area && area.Contains(mouse.X, mouse.Y);
+            bool inGrid = state != null && state.GridAreas.Any(area => area.Contains(mouse.X, mouse.Y));
             if (inGrid && !_cursorInGrid) CursorNearGrid?.Invoke();
             _cursorInGrid = inGrid;
         }
@@ -139,7 +143,7 @@ namespace Bytex.InventoryCleanup.Overlay
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
         {
             var state = State;
-            if (state == null || state.Moving || HiddenForCapture || state.Marks.Count == 0 || !_displayOn()) return;
+            if (state == null || HiddenForCapture || state.Marks.Count == 0 || !_displayOn()) return;
             var pixel = ContentService.Textures.Pixel;
             var style = _style();
             bool hideKeep = _hideKeep();

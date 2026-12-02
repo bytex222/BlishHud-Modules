@@ -17,13 +17,21 @@ namespace Bytex.InventoryCleanup.Overlay
     {
         private static readonly Logger Logger = Logger.GetLogger(typeof(InventoryScreenshot));
 
+        /// <summary>A window in the picture: its emblem and each of its grids, with the slots marked and what was found.</summary>
+        public sealed class Part
+        {
+            public string Name;
+            public Rectangle Emblem;
+            public List<(SlotGridOnScreen grid, HashSet<Rectangle> marked, string what)> Panes;
+        }
+
         /// <summary>
-        /// Saves both pictures in <paramref name="directory"/>, keeping the newest <paramref name="keep"/> files. The
-        /// slots found are framed (red: empty, green: marked, grey: not marked, yellow: unseen), with what was found
-        /// written at the top. Failures are logged. Run it off the update thread: encoding takes a while.
+        /// Saves both pictures in <paramref name="directory"/>, keeping the newest <paramref name="keep"/> files. Each
+        /// window's emblem and the slots found are framed (red: empty, green: marked, grey: not marked, yellow: unseen),
+        /// with what was found written at the top, a line per grid. Failures are logged. Run it off the update thread:
+        /// encoding takes a while.
         /// </summary>
-        public static void Save(string directory, BgraImage image, InventorySpot spot, SlotGridOnScreen grid,
-            HashSet<Rectangle> marked, string what, int keep)
+        public static void Save(string directory, BgraImage image, List<Part> parts, int keep)
         {
             try
             {
@@ -36,21 +44,30 @@ namespace Bytex.InventoryCleanup.Overlay
                     using (var graphics = Graphics.FromImage(bitmap))
                     using (var font = new Font("Arial", 14))
                     {
-                        graphics.DrawRectangle(Pens.Yellow, spot.EmblemX - spot.EmblemSize / 2, spot.EmblemY - spot.EmblemSize / 2, spot.EmblemSize, spot.EmblemSize);
-                        string text = $"{what}; slot {spot.Slot} px, first slot at {spot.X},{spot.Y}";
-                        if (grid != null)
+                        var lines = new List<string>();
+                        foreach (var part in parts)
                         {
-                            text += $"; frame {grid.Frame} px, pitch {grid.Pitch:F2} px, {grid.Rows.Count} rows, {grid.Columns} columns, {marked.Count} marked";
-                            for (int r = 0; r < grid.Rows.Count; r++)
-                                for (int c = 0; c < grid.Rows[r].Count; c++)
+                            graphics.DrawRectangle(Pens.Yellow, part.Emblem);
+                            foreach (var (grid, marked, what) in part.Panes)
+                            {
+                                string text = $"{part.Name}, {what}";
+                                if (grid != null)
                                 {
-                                    var bounds = grid.SlotBounds(r, c);
-                                    var pen = !grid.Rows[r].Seen[c] ? Pens.Yellow : grid.Rows[r].Empty[c] ? Pens.Red : marked.Contains(bounds) ? Pens.Lime : Pens.Gray;
-                                    graphics.DrawRectangle(pen, bounds);
+                                    text += $"; frame {grid.Frame} px, pitch {grid.Pitch:F2} px, {grid.Rows.Count} rows, {grid.Columns} columns";
+                                    for (int r = 0; r < grid.Rows.Count; r++)
+                                        for (int c = 0; c < grid.Rows[r].Count; c++)
+                                        {
+                                            var bounds = grid.SlotBounds(r, c);
+                                            var pen = !grid.Rows[r].Seen[c] ? Pens.Yellow : grid.Rows[r].Empty[c] ? Pens.Red : marked.Contains(bounds) ? Pens.Lime : Pens.Gray;
+                                            graphics.DrawRectangle(pen, bounds);
+                                        }
                                 }
+                                lines.Add(text);
+                            }
                         }
-                        graphics.FillRectangle(Brushes.Black, 0, 0, image.Width, 24);
-                        graphics.DrawString(text, font, Brushes.White, 4, 2);
+                        const int lineHeight = 22;
+                        graphics.FillRectangle(Brushes.Black, 0, 0, image.Width, lines.Count * lineHeight + 2);
+                        for (int i = 0; i < lines.Count; i++) graphics.DrawString(lines[i], font, Brushes.White, 4, 2 + i * lineHeight);
                     }
                     bitmap.Save(Path.Combine(directory, $"{stamp} inventory.png"), ImageFormat.Png);
                 }

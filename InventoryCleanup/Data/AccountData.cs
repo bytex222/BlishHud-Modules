@@ -58,12 +58,7 @@ namespace Bytex.InventoryCleanup.Data
             AddSection(shared, "Shared Slots", 0, await sharedTask);
             snapshot.Places.Add(shared);
 
-            var bank = new Place { Kind = PlaceKind.Bank, Name = "Bank" };
-            var bankSlots = (await bankTask).ToList();
-            for (int tab = 0; tab * BankTabSlots < bankSlots.Count; tab++)
-                AddSection(bank, $"Tab {tab + 1}", 0, bankSlots.Skip(tab * BankTabSlots).Take(BankTabSlots));
-            snapshot.Places.Add(bank);
-
+            snapshot.Places.Add(Bank(await bankTask));
             snapshot.Places.Add(MaterialStorage(await materialsTask, await categories));
 
             await unlocksTask;
@@ -229,6 +224,36 @@ namespace Bytex.InventoryCleanup.Data
             }
         }
 
+        /// <summary>
+        /// The bank and the material storage read again (after the player deposited or took things out at the vault),
+        /// or null if either couldn't be read.
+        /// </summary>
+        public async Task<(Place bank, Place materials)?> LoadVaultAsync(List<MaterialCategory> categories, CancellationToken ct)
+        {
+            var account = _api.Gw2ApiClient.V2.Account;
+            try
+            {
+                var bankTask = account.Bank.GetAsync(ct);
+                var materialsTask = account.Materials.GetAsync(ct);
+                return (Bank(await bankTask), MaterialStorage(await materialsTask, categories));
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Logger.Warn(ex, "Couldn't read the bank and material storage.");
+                return null;
+            }
+        }
+
+        /// <summary>The bank, a section per tab of 30 slots.</summary>
+        private static Place Bank(IEnumerable<AccountItem> items)
+        {
+            var bank = new Place { Kind = PlaceKind.Bank, Name = "Bank" };
+            var slots = (items ?? Enumerable.Empty<AccountItem>()).ToList();
+            for (int tab = 0; tab * BankTabSlots < slots.Count; tab++)
+                AddSection(bank, $"Tab {tab + 1}", 0, slots.Skip(tab * BankTabSlots).Take(BankTabSlots));
+            return bank;
+        }
+
         private static void AddSection(Place place, string title, int iconItemId, IEnumerable<AccountItem> items)
         {
             var section = new Section { Place = place, Title = title, IconItemId = iconItemId };
@@ -364,6 +389,14 @@ namespace Bytex.InventoryCleanup.Data
             copy.Places = Places.Select(p => p == old ? character : p).ToList();
             if (old == null) copy.Places.Insert(0, character);
             copy.FailedCharacters = FailedCharacters.Where(n => n != character.Name).ToList();
+            return copy;
+        }
+
+        /// <summary>A copy with each of these places swapped for the account's place of the same kind (bank, material storage).</summary>
+        public AccountSnapshot WithPlaces(params Place[] places)
+        {
+            var copy = (AccountSnapshot)MemberwiseClone();
+            copy.Places = Places.Select(p => places.FirstOrDefault(n => n.Kind == p.Kind && p.Kind != PlaceKind.Character) ?? p).ToList();
             return copy;
         }
     }
