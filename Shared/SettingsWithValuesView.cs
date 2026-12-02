@@ -697,11 +697,14 @@ namespace Bytex.ModuleShared
             string Text(int value) => named.TryGetValue(value, out string name) ? name : value.ToString();
 
             string tooltip = entry.Description;
+            // Sliders with a step take only its values: "Auto, a value from 250 to 3000 in steps of 250".
+            int step = SliderSettings.StepOf(entry);
+            int Snap(int value) => SliderSettings.Snap(entry, Clamp(value, min, max));
             // Named ends are left out of the number range: "Every Update, a value from 7 to 365, or Never".
-            int low = named.ContainsKey(min) ? min + 1 : min, high = named.ContainsKey(max) ? max - 1 : max;
+            int low = named.ContainsKey(min) ? min + step : min, high = named.ContainsKey(max) ? max - step : max;
             var choices = new List<string>();
             if (named.TryGetValue(min, out string minName)) choices.Add(minName);
-            choices.Add($"a value from {low} to {high}");
+            choices.Add(step > 1 ? $"a value from {low} to {high} in steps of {step}" : $"a value from {low} to {high}");
             choices.AddRange(named.Where(n => n.Key != min && n.Key != max).Select(n => $"{n.Value} ({n.Key})"));
             if (named.TryGetValue(max, out string maxName)) choices.Add(maxName);
             string typeHint = choices.Count == 1 ? $"Type {choices[0]}, then press Enter."
@@ -752,13 +755,15 @@ namespace Bytex.ModuleShared
                 string text = valueBox.Text.Trim();
                 var match = named.FirstOrDefault(n => string.Equals(text, n.Value, StringComparison.OrdinalIgnoreCase));
                 if (match.Value != null) entry.Value = match.Key;
-                else if (int.TryParse(text, out int typed)) entry.Value = Clamp(typed, min, max);
+                else if (int.TryParse(text, out int typed)) entry.Value = Snap(typed);
                 valueBox.Text = Text(entry.Value); // also puts back the old value after invalid input
             }
 
             trackBar.ValueChanged += (_, e) =>
             {
-                int value = (int)Math.Round(e.Value);
+                int value = Snap((int)Math.Round(e.Value));
+                // Held on its step while dragged, so it moves in notches.
+                if (step > 1 && Math.Abs(trackBar.Value - value) > 0.001f) trackBar.Value = value;
                 if (value != entry.Value) entry.Value = value;
             };
             valueBox.EnterPressed += (_, __) => ApplyTyped();
