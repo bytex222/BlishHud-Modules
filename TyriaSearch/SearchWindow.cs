@@ -174,7 +174,7 @@ namespace Bytex.TyriaSearch
         public void Toggle()
         {
             _window.ToggleWindow();
-            if (!_window.Visible) return;
+            if (!_window.Visible || !_module.OpenFocused) return;
             _query.Focused = true;
             _query.SelectionStart = 0;
             _query.SelectionEnd = _query.Length;
@@ -605,6 +605,9 @@ namespace Bytex.TyriaSearch
             }
             if (_module.MapMarkerCount > 0)
                 yield return Add("Clear All Map Markers", _module.ClearMapMarker, "Remove every marker from the world map.");
+            // The player's own websites come last.
+            foreach (var link in _module.Links.For(entry))
+                yield return Add(link.Name, () => _module.OpenLink(link, item), "Open it on this website. Edit the list in external-links.json in the module's folder.");
         }
 
         public void Dispose()

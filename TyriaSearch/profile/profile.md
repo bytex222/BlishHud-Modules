@@ -22,7 +22,7 @@ The first time, the search data is downloaded, which takes a few minutes. You ca
 
 - **Click** a result to copy its chat link. For NPCs, events and other things without a link of their own, that's the nearest waypoint.
 - **Enter** copies the top result and returns you to the game, ready to paste.
-- **Right-click** for everything else: paste into chat, whisper to yourself, show on the map, copy a /wiki command, open the wiki page, or add to favourites.
+- **Right-click** for everything else: paste into chat, whisper to yourself, show on the map, copy a /wiki command, open the wiki page, add to favourites, or open it on a website from `external-links.json` in the module's folder.
 
 What clicking and right-clicking do can be changed in the settings.
 

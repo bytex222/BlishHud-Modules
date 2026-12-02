@@ -91,6 +91,7 @@ namespace Bytex.TyriaSearch
         private SettingEntry<int> _keyDelayMs;
         private SettingEntry<ResultAction> _leftClick;
         private SettingEntry<ResultAction> _rightClick;
+        private SettingEntry<bool> _openFocused;
         private SettingEntry<List<string>> _favourites;
         private SettingEntry<int> _portalPanelX, _portalPanelY; // NoPosition until dragged
         private const int NoPosition = int.MinValue;
@@ -162,6 +163,9 @@ namespace Bytex.TyriaSearch
         internal bool WikiBelowResults => _wikiBelowResults.Value;
         internal ResultAction LeftClick => _leftClick.Value;
         internal ResultAction RightClick => _rightClick.Value;
+        internal bool OpenFocused => _openFocused.Value;
+        /// <summary>The websites in external-links.json, offered at the bottom of a result's menu.</summary>
+        internal ExternalLinks Links { get; private set; }
         internal IReadOnlyList<string> Favourites => _favourites.Value;
         /// <summary>Game-style tooltips for skill, trait, item and effect results.</summary>
         internal GameTooltips Tooltips { get; private set; }
@@ -179,6 +183,9 @@ namespace Bytex.TyriaSearch
             _openKey = settings.DefineSetting("OpenKey", new KeyBinding(),
                 () => "Open Search Hotkey",
                 () => "Shows or hides the search window. You can also right-click the magnifier icon at the top left of the screen.");
+            _openFocused = settings.DefineSetting("OpenFocused", true,
+                () => "Open Focused",
+                () => "Put the cursor in the search box when the search window opens, so you can type straight away. Off: keys go to the game until you click the box.");
             _clearMarkerKey = settings.DefineSetting("ClearMarkerKey", new KeyBinding(),
                 () => "Clear Map Markers Hotkey",
                 () => "Removes all Show on Map markers from the world map. Works with the map open.");
@@ -311,7 +318,7 @@ namespace Bytex.TyriaSearch
         private void AddSettingsTabs()
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
-                new SettingsSection("Search Window", new SettingEntry[] { _openKey, _leftClick, _rightClick }),
+                new SettingsSection("Search Window", new SettingEntry[] { _openKey, _openFocused, _leftClick, _rightClick }),
                 new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _settingsWindow.AddTab("Search", _searchTabIcon, () => new SettingsWithValuesView(
@@ -356,6 +363,7 @@ namespace Bytex.TyriaSearch
             _data = new Gw2Data(directory, ModuleParameters.Manifest.Version.ToString());
             Tooltips = new GameTooltips(_data, () => _indexLanguages[0], IconFor, RenderIcon, BundledIconFor, _unloading.Token);
             _wikiIconDirectory = System.IO.Path.Combine(directory, "wiki-icons");
+            Links = new ExternalLinks(directory);
             _icon = ModuleParameters.ContentsManager.GetTexture(@"textures\TyriaSearch.png");
             _icon32 = ModuleParameters.ContentsManager.GetTexture(@"textures\TyriaSearch-32.png");
             _iconHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\TyriaSearchHover-32.png");
@@ -1258,6 +1266,7 @@ namespace Bytex.TyriaSearch
                 int delay = _keyDelayMs.Value;
                 _window.ReleaseFocus();
                 await ChatActions.FocusGameAsync();
+                if (GameService.Gw2Mumble.UI.IsMapOpen) throw new AbortException(ChatInput.MapOpenMessage);
                 await Task.Delay(delay);
 
                 saved = await SavedClipboard.SaveAsync();
@@ -1410,6 +1419,12 @@ namespace Bytex.TyriaSearch
                 }
             }
             OpenWikiSearch(WikiTerm(item.Entry), "en");
+        }
+
+        internal void OpenLink(ExternalLinks.Link link, SearchItem item)
+        {
+            string problem = ExternalLinks.Open(link, item.Entry);
+            if (problem != null) _window.ShowMessage(problem);
         }
 
         internal void OpenWikiSearch(string term) => OpenWikiSearch(term, _indexLanguages[0]);

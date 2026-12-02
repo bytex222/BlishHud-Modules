@@ -28,7 +28,8 @@ Each result shows what it is and where: "Waypoint · Shaemoor Fields · Queensda
 
 - **Click** a result to copy its chat link. For NPCs, events, hearts and other things without a link of their own, that's the nearest waypoint.
 - **Enter** copies the top result and returns you to the game, ready to paste.
-- **Right-click** for the menu: Copy Chat Link, Paste into Chat, Whisper to Yourself, Show on Map, Copy /wiki Command, Open Wiki Page, Add to Favourites and Clear All Map Markers. **Shift-click** always opens the menu.
+- **Right-click** for the menu: Copy Chat Link, Paste into Chat, Whisper to Yourself, Show on Map, Copy /wiki Command, Open Wiki Page, Add to Favourites and Clear All Map Markers, then any websites from `external-links.json` at the bottom. **Shift-click** always opens the menu.
+- **Websites:** `external-links.json` in `Documents/Guild Wars 2/addons/blishhud/tyriasearch` lists them (gw2efficiency, GW2BLTC and GW2TP for items to start with). Edit it to add your own: each has a `name`, a `url` in which `@@name@@`, `@@chat@@` and `@@id@@` are the result's name, chat code and game id, and optionally `kinds`, the kinds of result it's for (`Item`, `Skill`, `Trait`, `Waypoint`, `PointOfInterest`, `Vista`, `Npc`, `Event`, `Effect`, `Portal`, `RenownHeart`, `HeroChallenge`, `MasteryPoint`, `Adventure`, `WikiPage`). A website is only listed for results that have everything its address uses, and only http and https addresses open.
 
 What clicking and right-clicking do can be changed in the settings.
 
@@ -48,6 +49,7 @@ Left-click the Tyria Search icon at the top left to open the settings, or press 
 Search Window:
 
 - **Open Search Hotkey** (unset) – shows or hides the search window.
+- **Open Focused** (on) – put the cursor in the search box when the window opens, so you can type straight away. Off: keys go to the game until you click the box.
 - **Left-Click a Result** (Copy Chat Link) and **Right-Click a Result** (Show Menu) – also Paste into Chat, Whisper to Yourself, Show on Map, Open Wiki Page, Copy Wiki Command or Toggle Favourite. A result with no chat link or map position opens its wiki page instead.
 
 Chat:

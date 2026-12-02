@@ -1,3 +1,9 @@
+## 1.0.2
+
+- **Paste into Chat and Whisper to Self wait for the map to close,** as chat can't be used there; they stop if the map opens partway through. Show on Map works as before.
+- **Websites in the menu:** `external-links.json` in the module's folder lists sites a result's menu opens, at the bottom (gw2efficiency, GW2BLTC and GW2TP for items to start with). Add your own with `@@name@@`, `@@chat@@` and `@@id@@`.
+- **Open Focused** (on): off leaves the search box unfocused when the window opens.
+
 ## 1.0.1
 
 - **Better ordering:** exact names, then names starting with what you typed; within each, your map first, then nearest.

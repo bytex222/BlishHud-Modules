@@ -3,7 +3,7 @@
   "name": "Tyria Search",
   "namespace": "bytex.tyriasearch",
   "package": "bytex.tyriasearch.dll",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "url": "https://github.com/bytex222/BlishHud-Modules",
   "description": "Search waypoints, points of interest, hearts, NPCs, events, items, skills and traits, then copy, paste or whisper their chat links or mark them on the map.",
   "contributors": [
