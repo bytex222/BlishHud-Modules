@@ -44,17 +44,38 @@ namespace Bytex.ModuleShared
         /// </summary>
         public static byte[] FromWindow(IntPtr window, Rectangle area)
         {
-            var pixels = Picture(window, area);
-            if (pixels != null) Interlocked.Exchange(ref _failuresInARow, 0);
+            if (area.Width <= 0 || area.Height <= 0) return null;
+            var pixels = new byte[area.Width * area.Height * 4];
+            return FromWindowInto(window, area, pixels, area.Width, Point.Empty) ? pixels : null;
+        }
+
+        /// <summary>
+        /// As <see cref="FromWindow"/>, but copied into <paramref name="into"/>, a picture <paramref name="intoWidth"/>
+        /// pixels wide, with the area's top left at <paramref name="at"/>, instead of a new array: for a caller that
+        /// pictures the game several times a second, so the garbage collector isn't kept busy with large arrays. False
+        /// if it failed, with the part of <paramref name="into"/> it would have filled left as it was or partly written.
+        /// </summary>
+        public static bool FromWindowInto(IntPtr window, Rectangle area, byte[] into, int intoWidth, Point at)
+        {
+            bool ok = Picture(window, area, into, intoWidth, at);
+            if (ok) Interlocked.Exchange(ref _failuresInARow, 0);
             else if (Interlocked.Increment(ref _failuresInARow) == MaxFailuresInARow)
                 Log.Info("The game window's own picture keeps coming back blank; copying the screen instead from now on.");
-            return pixels;
+            return ok;
         }
 
         /// <summary>A copy of the screen over the area: everything that's drawn there, Blish HUD included. Null if it failed (the screen is locked, say).</summary>
         public static byte[] FromScreen(Rectangle area)
         {
             if (area.Width <= 0 || area.Height <= 0) return null;
+            var pixels = new byte[area.Width * area.Height * 4];
+            return FromScreenInto(area, pixels, area.Width, Point.Empty) ? pixels : null;
+        }
+
+        /// <summary>As <see cref="FromScreen"/>, copied into a picture of the caller's, as <see cref="FromWindowInto"/>.</summary>
+        public static bool FromScreenInto(Rectangle area, byte[] into, int intoWidth, Point at)
+        {
+            if (area.Width <= 0 || area.Height <= 0 || !Fits(area.Size, into, intoWidth, at)) return false;
             try
             {
                 using (var bitmap = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppArgb))
@@ -64,30 +85,35 @@ namespace Bytex.ModuleShared
                     var data = bitmap.LockBits(new Rectangle(0, 0, area.Width, area.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
                     try
                     {
-                        var pixels = new byte[area.Width * area.Height * 4];
                         for (int row = 0; row < area.Height; row++)
-                            Marshal.Copy(data.Scan0 + row * data.Stride, pixels, row * area.Width * 4, area.Width * 4);
-                        return Opaque(pixels);
+                            Marshal.Copy(data.Scan0 + row * data.Stride, into, ((at.Y + row) * intoWidth + at.X) * 4, area.Width * 4);
                     }
                     finally
                     {
                         bitmap.UnlockBits(data);
                     }
                 }
+                Opaque(into, intoWidth, new Rectangle(at, area.Size));
+                return true;
             }
             catch (Exception)
             {
-                return null;
+                return false;
             }
         }
 
-        private static byte[] Picture(IntPtr window, Rectangle area)
+        /// <summary>Whether an area of this size fits in the picture at that place.</summary>
+        private static bool Fits(Size size, byte[] into, int intoWidth, Point at) =>
+            into != null && intoWidth > 0 && at.X >= 0 && at.Y >= 0 && at.X + size.Width <= intoWidth
+            && (long)((at.Y + size.Height) * intoWidth) * 4 <= into.Length;
+
+        private static bool Picture(IntPtr window, Rectangle area, byte[] into, int intoWidth, Point at)
         {
-            if (area.Width <= 0 || area.Height <= 0) return null;
-            if (window == IntPtr.Zero || !GetWindowRect(window, out var rect)) return null;
-            if (!Gw2Window.TryGetClientArea(window, out var client)) return null;
+            if (area.Width <= 0 || area.Height <= 0 || !Fits(area.Size, into, intoWidth, at)) return false;
+            if (window == IntPtr.Zero || !GetWindowRect(window, out var rect)) return false;
+            if (!Gw2Window.TryGetClientArea(window, out var client)) return false;
             int width = rect.Right - rect.Left, height = rect.Bottom - rect.Top;
-            if (width <= 0 || height <= 0) return null;
+            if (width <= 0 || height <= 0) return false;
             try
             {
                 using (var whole = new Bitmap(width, height, PixelFormat.Format32bppArgb))
@@ -97,7 +123,7 @@ namespace Bytex.ModuleShared
                         IntPtr hdc = graphics.GetHdc();
                         try
                         {
-                            if (!PrintWindow(window, hdc, PwRenderFullContent)) return null;
+                            if (!PrintWindow(window, hdc, PwRenderFullContent)) return false;
                         }
                         finally
                         {
@@ -113,26 +139,30 @@ namespace Bytex.ModuleShared
                         // failed picture can have a frame drawn round a black client area, so that's what's checked.
                         var clientInPicture = Rectangle.Intersect(
                             new Rectangle(client.X - rect.Left, client.Y - rect.Top, client.Width, client.Height), picture);
-                        if (clientInPicture.Width <= 0 || clientInPicture.Height <= 0 || IsBlank(data, clientInPicture)) return null;
+                        if (clientInPicture.Width <= 0 || clientInPicture.Height <= 0 || IsBlank(data, clientInPicture)) return false;
 
-                        // The area in the window's picture, and the part of it that's inside the window.
+                        // The area in the window's picture, and the part of it that's inside the window; outside it
+                        // is black.
                         var wanted = new Rectangle(area.X - rect.Left, area.Y - rect.Top, area.Width, area.Height);
                         var inside = Rectangle.Intersect(wanted, picture);
-                        var pixels = new byte[area.Width * area.Height * 4];
+                        if (inside != wanted)
+                            for (int row = 0; row < area.Height; row++)
+                                Array.Clear(into, ((at.Y + row) * intoWidth + at.X) * 4, area.Width * 4);
                         for (int row = inside.Top; row < inside.Bottom; row++)
-                            Marshal.Copy(data.Scan0 + row * data.Stride + inside.Left * 4, pixels,
-                                ((row - wanted.Top) * area.Width + inside.Left - wanted.Left) * 4, inside.Width * 4);
-                        return Opaque(pixels);
+                            Marshal.Copy(data.Scan0 + row * data.Stride + inside.Left * 4, into,
+                                ((at.Y + row - wanted.Top) * intoWidth + at.X + inside.Left - wanted.Left) * 4, inside.Width * 4);
                     }
                     finally
                     {
                         whole.UnlockBits(data);
                     }
                 }
+                Opaque(into, intoWidth, new Rectangle(at, area.Size));
+                return true;
             }
             catch (Exception)
             {
-                return null; // e.g. the window closed
+                return false; // e.g. the window closed
             }
         }
 
@@ -153,11 +183,14 @@ namespace Bytex.ModuleShared
             return max - min < 24;
         }
 
-        /// <summary>A screen or window picture's alpha isn't meaningful.</summary>
-        private static byte[] Opaque(byte[] pixels)
+        /// <summary>A screen or window picture's alpha isn't meaningful: made opaque over the part written.</summary>
+        private static void Opaque(byte[] pixels, int width, Rectangle part)
         {
-            for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-            return pixels;
+            for (int row = part.Top; row < part.Bottom; row++)
+            {
+                int end = (row * width + part.Right) * 4;
+                for (int i = (row * width + part.Left) * 4 + 3; i < end; i += 4) pixels[i] = 255;
+            }
         }
     }
 }

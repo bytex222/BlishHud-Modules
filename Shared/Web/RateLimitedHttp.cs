@@ -83,6 +83,7 @@ namespace Bytex.ModuleShared
             for (int attempt = 1; ; attempt++)
             {
                 string failure;
+                int? failedStatus = null;
                 await slots.WaitAsync(ct);
                 try
                 {
@@ -97,6 +98,7 @@ namespace Bytex.ModuleShared
                                 return Serializer.Deserialize<T>(reader);
                         }
                         failure = $"HTTP {status}";
+                        failedStatus = status;
                         // 206 is success; a 404 for ids that don't exist, or another 4xx, won't get better by retrying.
                         if (status != 429 && status < 500) attempt = MaxAttempts;
                     }
@@ -111,7 +113,7 @@ namespace Bytex.ModuleShared
                     slots.Release();
                 }
 
-                if (attempt >= MaxAttempts) throw new HttpRequestException($"Request {url} failed: {failure}");
+                if (attempt >= MaxAttempts) throw new HttpStatusException($"Request {url} failed: {failure}", failedStatus);
                 await Task.Delay(TimeSpan.FromSeconds(2 * attempt), ct);
             }
         }
@@ -144,5 +146,13 @@ namespace Bytex.ModuleShared
             _apiSlots.Dispose();
             _wikiSlots.Dispose();
         }
+    }
+
+    /// <summary>A failed request; <see cref="StatusCode"/> is the HTTP status if the server answered, else null.</summary>
+    internal sealed class HttpStatusException : HttpRequestException
+    {
+        public HttpStatusException(string message, int? statusCode) : base(message) => StatusCode = statusCode;
+
+        public int? StatusCode { get; }
     }
 }

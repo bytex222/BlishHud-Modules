@@ -30,11 +30,9 @@ namespace Bytex.ModuleShared
             Directory.CreateDirectory(_directory);
         }
 
+        /// <summary>An item's icon: from memory, Blish HUD's asset cache, the module's icons folder, or downloaded.</summary>
         /// <param name="assetId">The icon's asset id (the number in its render service file name).</param>
         /// <param name="url">The icon's render service URL, from the API.</param>
-        /// <summary>The icon, if it has been read already this session; null if not.</summary>
-        public BgraImage Cached(int assetId) => _decoded.TryGetValue(assetId, out var image) ? image : null;
-
         /// <returns>The icon, and where it came from (for the log).</returns>
         public async Task<(BgraImage image, string source)> GetAsync(int assetId, string url, CancellationToken ct)
         {

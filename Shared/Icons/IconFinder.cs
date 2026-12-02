@@ -20,6 +20,24 @@ namespace Bytex.ModuleShared
             Height = height;
             Pixels = pixels;
         }
+
+        /// <summary>A GDI+ copy of the image, for saving or drawing on; the caller disposes it.</summary>
+        public System.Drawing.Bitmap ToBitmap()
+        {
+            var bitmap = new System.Drawing.Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var data = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, Width, Height),
+                System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
+            {
+                for (int row = 0; row < Height; row++)
+                    System.Runtime.InteropServices.Marshal.Copy(Pixels, row * Width * 4, data.Scan0 + row * data.Stride, Width * 4);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+            return bitmap;
+        }
     }
 
     /// <summary>Where an icon was found: the centre of the slot, in the image's pixels, and how far off the match is (0 is exact).</summary>
@@ -52,6 +70,9 @@ namespace Bytex.ModuleShared
         // Once the position is found at the expected size, other sizes are tried this many pixels around it: a size a
         // few pixels off moves the best position by a pixel or so.
         private const int SizeSearchRadius = 2;
+
+        /// <summary>The smallest size <see cref="ScoreAt"/> scores; anything smaller scores 1 (no match).</summary>
+        public const int MinScoreSize = 16;
 
         // Templates by icon, size and mask: the same icon is searched for again and again during one use.
         private static readonly ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int size, bool mask), Template>> Templates =
@@ -139,7 +160,7 @@ namespace Bytex.ModuleShared
         /// </summary>
         public static double ScoreAt(BgraImage screen, BgraImage icon, int centreX, int centreY, int size, bool slotMask = true)
         {
-            if (size < 16) return 1;
+            if (size < MinScoreSize) return 1;
             int left = centreX - size / 2, top = centreY - size / 2;
             if (left < 0 || top < 0 || left + size > screen.Width || top + size > screen.Height) return 1;
             var template = TemplateFor(icon, size, slotMask);
@@ -277,14 +298,20 @@ namespace Bytex.ModuleShared
         }
 
         /// <summary>
+        /// The slot mask's measurements for an icon <paramref name="size"/> pixels wide: the rarity frame's width all
+        /// round, and the stack count's corner (from <c>countLeft</c> to the right edge, above <c>countBottom</c>).
+        /// </summary>
+        public static (int border, int countLeft, int countBottom) SlotMaskBounds(int size) =>
+            (Math.Max(2, (int)Math.Round(size * 0.07)), (int)Math.Round(size * 0.40), (int)Math.Round(size * 0.32));
+
+        /// <summary>
         /// The part of a slot that shows only the icon: not the rarity frame around the edge, nor the top right,
         /// where the game writes the stack count.
         /// </summary>
         private static bool[] SlotMask(int size)
         {
             var mask = new bool[size * size];
-            int border = Math.Max(2, (int)Math.Round(size * 0.07));
-            int countLeft = (int)Math.Round(size * 0.40), countBottom = (int)Math.Round(size * 0.32);
+            var (border, countLeft, countBottom) = SlotMaskBounds(size);
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                     mask[y * size + x] = x >= border && y >= border && x < size - border && y < size - border

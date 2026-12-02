@@ -449,12 +449,12 @@ namespace Bytex.InventoryCleanup.Overlay
         {
             var sums = new double[SignatureCells * SignatureCells * 3];
             var counts = new int[SignatureCells * SignatureCells];
-            int border = Math.Max(2, size * 7 / 100);
+            var (border, countLeft, countBottom) = IconFinder.SlotMaskBounds(size);
             var p = image.Pixels;
             for (int y = border; y < size - border; y++)
                 for (int x = border; x < size - border; x++)
                 {
-                    if (x >= size * 0.4 && y < size * 0.32) continue; // the stack count
+                    if (x >= countLeft && y < countBottom) continue; // the stack count
                     int i = ((top + y) * image.Width + left + x) * 4;
                     if (requireOpaque && p[i + 3] <= 250) continue;
                     int cell = y * SignatureCells / size * SignatureCells + x * SignatureCells / size;

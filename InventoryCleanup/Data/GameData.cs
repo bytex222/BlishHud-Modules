@@ -265,17 +265,10 @@ namespace Bytex.InventoryCleanup.Data
         private void Save<T>(string name, CacheFile<T> file)
         {
             string path = Path.Combine(_directory, name);
-            string temp = path + ".tmp";
             try
             {
                 file.Build = Build != 0 ? Build : file.Build;
-                File.WriteAllText(temp, JsonConvert.SerializeObject(file, new JsonSerializerSettings
-                {
-                    NullValueHandling = NullValueHandling.Ignore,
-                    DefaultValueHandling = DefaultValueHandling.Ignore,
-                }));
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(temp, path);
+                FileWriter.WriteAtomic(path, JsonConvert.SerializeObject(file, Json.Compact));
             }
             catch (Exception ex)
             {
@@ -302,7 +295,7 @@ namespace Bytex.InventoryCleanup.Data
             {
                 return await _web.GetApiAsync<T>(url, ct);
             }
-            catch (HttpRequestException ex) when (ex.Message.EndsWith("HTTP 404", StringComparison.Ordinal))
+            catch (HttpStatusException ex) when (ex.StatusCode == 404)
             {
                 return null;
             }

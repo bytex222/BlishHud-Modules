@@ -84,13 +84,31 @@ namespace Bytex.ModuleShared
         {
             try
             {
-                File.WriteAllText(_path, text);
+                WriteAtomic(_path, text);
             }
             catch (Exception ex)
             {
                 Logger.Warn(ex, $"Couldn't save {Path.GetFileName(_path)}.");
                 Blocked.Check(ex, _path);
             }
+        }
+
+        /// <summary>
+        /// Writes the text to a temporary file next to <paramref name="path"/>, then puts it in the file's place, so a
+        /// crash or a full disk mid-write leaves the old file whole rather than half written. Throws as File does.
+        /// </summary>
+        public static void WriteAtomic(string path, string text)
+        {
+            string temp = path + ".tmp";
+            File.WriteAllText(temp, text);
+            MoveIntoPlace(temp, path);
+        }
+
+        /// <summary>Puts a finished temporary file in <paramref name="path"/>'s place, never leaving neither of them.</summary>
+        public static void MoveIntoPlace(string temp, string path)
+        {
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
         }
     }
 }

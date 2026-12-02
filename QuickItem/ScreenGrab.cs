@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using Bytex.ModuleShared;
 
 namespace Bytex.QuickItem
@@ -43,13 +42,8 @@ namespace Bytex.QuickItem
         /// <summary>Saves a screenshot as PNG with a box around where the icon was best matched, for Save Search Screenshots.</summary>
         public static void SaveWithMatch(BgraImage image, IconMatch? match, string path)
         {
-            using (var bitmap = new Bitmap(image.Width, image.Height, PixelFormat.Format32bppArgb))
+            using (var bitmap = image.ToBitmap())
             {
-                var data = bitmap.LockBits(new Rectangle(0, 0, image.Width, image.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-                for (int y = 0; y < image.Height; y++)
-                    Marshal.Copy(image.Pixels, y * image.Width * 4, data.Scan0 + y * data.Stride, image.Width * 4);
-                bitmap.UnlockBits(data);
-
                 if (match is IconMatch m)
                 {
                     using (var graphics = Graphics.FromImage(bitmap))

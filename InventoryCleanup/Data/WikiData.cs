@@ -21,7 +21,7 @@ namespace Bytex.InventoryCleanup.Data
     internal sealed class WikiData
     {
         private static readonly Logger Logger = Logger.GetLogger<WikiData>();
-        private const string File = "cache-wiki.json";
+        private const string FileName = "cache-wiki.json";
         private const int CacheVersion = 1;
         private static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
         // Game ids or pages per query: the wiki refuses queries with more than about a dozen conditions.
@@ -39,7 +39,7 @@ namespace Bytex.InventoryCleanup.Data
 
         public WikiData(string directory, RateLimitedHttp web)
         {
-            _path = Path.Combine(directory, File);
+            _path = Path.Combine(directory, FileName);
             _web = web;
         }
 
@@ -312,35 +312,28 @@ namespace Bytex.InventoryCleanup.Data
             _cache = null;
             try
             {
-                if (System.IO.File.Exists(_path))
+                if (File.Exists(_path))
                 {
-                    var file = JsonConvert.DeserializeObject<CacheFile>(System.IO.File.ReadAllText(_path));
+                    var file = JsonConvert.DeserializeObject<CacheFile>(File.ReadAllText(_path));
                     if (file?.Items != null && file.Version == CacheVersion && DateTime.UtcNow - file.SavedUtc <= MaxAge) _cache = file;
                 }
             }
             catch (Exception ex)
             {
-                Logger.Warn(ex, $"Couldn't read {File}; fetching it again.");
+                Logger.Warn(ex, $"Couldn't read {FileName}; fetching it again.");
             }
             _cache = _cache ?? new CacheFile { Version = CacheVersion, SavedUtc = DateTime.UtcNow };
         }
 
         private void SaveCache()
         {
-            string temp = _path + ".tmp";
             try
             {
-                System.IO.File.WriteAllText(temp, JsonConvert.SerializeObject(_cache, new JsonSerializerSettings
-                {
-                    NullValueHandling = NullValueHandling.Ignore,
-                    DefaultValueHandling = DefaultValueHandling.Ignore,
-                }));
-                if (System.IO.File.Exists(_path)) System.IO.File.Delete(_path);
-                System.IO.File.Move(temp, _path);
+                FileWriter.WriteAtomic(_path, JsonConvert.SerializeObject(_cache, Json.Compact));
             }
             catch (Exception ex)
             {
-                Logger.Warn(ex, $"Couldn't save {File}.");
+                Logger.Warn(ex, $"Couldn't save {FileName}.");
                 Blocked.Check(ex, _path);
             }
         }

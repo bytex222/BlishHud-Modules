@@ -370,21 +370,14 @@ namespace Bytex.QuickItem
         {
             var emblem = _options.InventoryEmblem;
             var known = _inventory;
-            if (known != null && known.ClientWidth == shot.Area.Width && known.ClientHeight == shot.Area.Height
-                && IconFinder.ScoreAt(shot.Screen, emblem, known.EmblemX, known.EmblemY, known.EmblemSize, slotMask: false) <= EmblemTolerance)
-                return known;
+            if (known != null && known.StillAt(shot.Screen, emblem, EmblemTolerance)) return known;
             if (!search) return null;
 
-            int expected = InventorySpot.EmblemSizeFor(InventorySpot.ExpectedIconSize());
             var watch = Stopwatch.StartNew();
-            var match = IconFinder.Find(shot.Screen, emblem, expected, slotMask: false, sizeSpread: EmblemSizeSpread, goodEnough: EmblemDrawn);
-            Step($"looked for the inventory everywhere in {watch.ElapsedMilliseconds} ms: best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X},{match.Value.Y}, {match.Value.Size} px")} (expected {expected} px)");
+            var match = InventorySpot.Search(shot.Screen, emblem, EmblemSizeSpread, EmblemDrawn);
+            Step($"looked for the inventory everywhere in {watch.ElapsedMilliseconds} ms: best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X},{match.Value.Y}, {match.Value.Size} px")} (expected {InventorySpot.ExpectedEmblemSize()} px)");
             if (match == null || match.Value.Score > EmblemTolerance) return null;
-            return _inventory = new InventorySpot
-            {
-                EmblemX = match.Value.X, EmblemY = match.Value.Y, EmblemSize = match.Value.Size,
-                ClientWidth = shot.Area.Width, ClientHeight = shot.Area.Height,
-            };
+            return _inventory = InventorySpot.At(match.Value, shot.Screen);
         }
 
         /// <summary>

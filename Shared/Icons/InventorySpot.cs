@@ -38,6 +38,31 @@ namespace Bytex.ModuleShared
         /// <summary>The emblem's size for slots of about this size.</summary>
         public static int EmblemSizeFor(int slot) => (int)Math.Round(slot * EmblemPerSlot);
 
+        /// <summary>The emblem's size for the interface size and DPI scaling now.</summary>
+        public static int ExpectedEmblemSize() => EmblemSizeFor(ExpectedIconSize());
+
+        /// <summary>
+        /// Whether the emblem is still drawn here in <paramref name="image"/> (a picture of a client area of the same
+        /// size), scoring <paramref name="tolerance"/> or better.
+        /// </summary>
+        public bool StillAt(BgraImage image, BgraImage emblem, double tolerance) =>
+            ClientWidth == image.Width && ClientHeight == image.Height
+            && IconFinder.ScoreAt(image, emblem, EmblemX, EmblemY, EmblemSize, slotMask: false) <= tolerance;
+
+        /// <summary>
+        /// The best match for the emblem anywhere in the picture, at about <see cref="ExpectedEmblemSize"/>, whatever
+        /// its score (the caller decides what's good enough); null if nothing looks like it at all.
+        /// </summary>
+        public static IconMatch? Search(BgraImage image, BgraImage emblem, double sizeSpread, double goodEnough) =>
+            IconFinder.Find(image, emblem, ExpectedEmblemSize(), slotMask: false, sizeSpread: sizeSpread, goodEnough: goodEnough);
+
+        /// <summary>The spot for an emblem found in a picture of the whole client area.</summary>
+        public static InventorySpot At(IconMatch match, BgraImage image) => new InventorySpot
+        {
+            EmblemX = match.X, EmblemY = match.Y, EmblemSize = match.Size,
+            ClientWidth = image.Width, ClientHeight = image.Height,
+        };
+
         /// <summary>
         /// The size an item's icon is drawn at in the inventory, in screen pixels, for the interface size and the game's
         /// DPI scaling.

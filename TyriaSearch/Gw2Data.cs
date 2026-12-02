@@ -383,8 +383,7 @@ namespace Bytex.TyriaSearch
                 Directory.CreateDirectory(_cacheDirectory);
                 string temp = path + ".tmp";
                 using (var writer = File.CreateText(temp)) Serializer.Serialize(writer, value);
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(temp, path);
+                FileWriter.MoveIntoPlace(temp, path);
             }
             catch (Exception ex)
             {

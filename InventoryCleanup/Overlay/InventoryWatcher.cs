@@ -52,6 +52,8 @@ namespace Bytex.InventoryCleanup.Overlay
         private const int WaitLookMs = 500;
         // When the game window's own picture can't be had, the screen is copied, with the markers hidden: less often.
         private const int ScreenCopyLookMs = 1000;
+        // Before a screen copy, with the markers hidden: Blish HUD draws a frame or two without them.
+        private const int ScreenCopySettleMs = 60;
         // Looks after a scan is started: two seconds, as the window fades in after the key.
         private const int ScanLooks = 8;
         // Looks in a row without the emblem at its place before the inventory counts as closed (a tooltip over it, say).
@@ -61,6 +63,8 @@ namespace Bytex.InventoryCleanup.Overlay
         // Fully drawn: after the Inventory Key closed the window, only this finds it again, so it isn't found fading out.
         private const double DrawnTolerance = 0.03;
         private const double EmblemSizeSpread = 0.15;
+        // A full search stops at the first spot scoring this well: only the window fully drawn does.
+        private const double EmblemSearchGoodEnough = DrawnTolerance;
         // The character's bags are read again this often while the inventory is open, or sooner once slots stop matching.
         private static readonly TimeSpan CharacterRefreshEvery = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan MismatchRefreshAfter = TimeSpan.FromMinutes(1);
@@ -328,7 +332,7 @@ namespace Bytex.InventoryCleanup.Overlay
             var window = gw2.Gw2WindowHandle;
             if (!Gw2Window.TryGetClientArea(window, out var client)) return WaitLookMs;
             var area = new Rectangle(client.X, client.Y, client.Width, client.Height);
-            var (image, screenCopy) = await CaptureAsync(window, area, PartToCapture(area.Size));
+            var (image, screenCopy) = await CaptureAsync(window, area, PartToCapture(area.Size), ct);
             if (image == null) return WaitLookMs;
 
             var spot = FindInventory(image, fullSearch: !_tracking && Volatile.Read(ref _scanLeft) % 2 == 0,
@@ -656,36 +660,31 @@ namespace Bytex.InventoryCleanup.Overlay
 
         /// <param name="part">The part to picture, in client pixels. The picture returned is always the whole client
         /// area's size; outside a part, it holds what an earlier picture left there.</param>
-        private async Task<(BgraImage image, bool screenCopy)> CaptureAsync(IntPtr window, Rectangle area, Rectangle part)
+        private async Task<(BgraImage image, bool screenCopy)> CaptureAsync(IntPtr window, Rectangle area, Rectangle part, CancellationToken ct)
         {
             if (area.Width <= 0 || area.Height <= 0 || part.Width <= 0 || part.Height <= 0) return (null, false);
             var onScreen = new Rectangle(area.X + part.X, area.Y + part.Y, part.Width, part.Height);
-            byte[] pixels = null;
+            // Pictured straight into one reused whole-client buffer: no new array of many megabytes each look.
+            int length = area.Width * area.Height * 4;
+            if (_frame == null || _frame.Length != length) _frame = new byte[length];
+            bool captured = WindowCapture.UseWindow && WindowCapture.FromWindowInto(window, onScreen, _frame, area.Width, part.Location);
             bool screenCopy = false;
-            if (WindowCapture.UseWindow) pixels = WindowCapture.FromWindow(window, onScreen);
-            if (pixels == null)
+            if (!captured)
             {
                 // The screen has the markers on it: hidden for the copy.
                 screenCopy = true;
                 _overlay.HiddenForCapture = true;
                 try
                 {
-                    await Task.Delay(60); // Blish HUD draws a frame or two without them
-                    pixels = WindowCapture.FromScreen(onScreen);
+                    await Task.Delay(ScreenCopySettleMs, ct); // Blish HUD draws a frame or two without them
+                    captured = WindowCapture.FromScreenInto(onScreen, _frame, area.Width, part.Location);
                 }
                 finally
                 {
                     _overlay.HiddenForCapture = false;
                 }
             }
-            if (pixels == null) return (null, screenCopy);
-            if (part.Size == area.Size) return (new BgraImage(area.Width, area.Height, pixels), screenCopy);
-
-            int length = area.Width * area.Height * 4;
-            if (_frame == null || _frame.Length != length) _frame = new byte[length];
-            for (int row = 0; row < part.Height; row++)
-                Buffer.BlockCopy(pixels, row * part.Width * 4, _frame, ((part.Y + row) * area.Width + part.X) * 4, part.Width * 4);
-            return (new BgraImage(area.Width, area.Height, _frame), screenCopy);
+            return (captured ? new BgraImage(area.Width, area.Height, _frame) : null, screenCopy);
         }
 
         /// <summary>
@@ -695,20 +694,13 @@ namespace Bytex.InventoryCleanup.Overlay
         private InventorySpot FindInventory(BgraImage image, bool fullSearch, double tolerance)
         {
             var known = _spot;
-            if (known != null && known.ClientWidth == image.Width && known.ClientHeight == image.Height
-                && IconFinder.ScoreAt(image, _emblem, known.EmblemX, known.EmblemY, known.EmblemSize, slotMask: false) <= tolerance)
-                return known;
+            if (known != null && known.StillAt(image, _emblem, tolerance)) return known;
             if (!fullSearch) return null;
 
-            int expected = InventorySpot.EmblemSizeFor(InventorySpot.ExpectedIconSize());
-            var match = IconFinder.Find(image, _emblem, expected, slotMask: false, sizeSpread: EmblemSizeSpread, goodEnough: 0.03);
+            var match = InventorySpot.Search(image, _emblem, EmblemSizeSpread, goodEnough: EmblemSearchGoodEnough);
             if (match == null || match.Value.Score > tolerance) return null;
             _grid.Reset(); // somewhere else: the last grid says nothing about this one
-            return _spot = new InventorySpot
-            {
-                EmblemX = match.Value.X, EmblemY = match.Value.Y, EmblemSize = match.Value.Size,
-                ClientWidth = image.Width, ClientHeight = image.Height,
-            };
+            return _spot = InventorySpot.At(match.Value, image);
         }
 
         // ---- Candidates and their icons ----
@@ -805,12 +797,8 @@ namespace Bytex.InventoryCleanup.Overlay
                 try
                 {
                     Directory.CreateDirectory(directory);
-                    using (var bitmap = new Bitmap(image.Width, image.Height, PixelFormat.Format32bppArgb))
+                    using (var bitmap = image.ToBitmap())
                     {
-                        var data = bitmap.LockBits(new Rectangle(0, 0, image.Width, image.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-                        for (int y = 0; y < image.Height; y++)
-                            Marshal.Copy(image.Pixels, y * image.Width * 4, data.Scan0 + y * data.Stride, image.Width * 4);
-                        bitmap.UnlockBits(data);
                         // The picture as captured too, so the reading can be tried again on it without the frames drawn here.
                         string stamp = $"{DateTime.Now:yyyy-MM-dd HH-mm-ss}";
                         bitmap.Save(Path.Combine(directory, $"{stamp} inventory raw.png"), ImageFormat.Png);
