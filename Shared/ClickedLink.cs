@@ -70,12 +70,12 @@ namespace Bytex.ModuleShared
         public static async Task<(string link, string otherText)> TakeAsync(int delay)
         {
             // Shift+Home selects from the cursor to the start. Stroke would lift Shift, so the keys are sent directly.
-            EnsureSafe(chatOpen: true);
+            EnsureChatUsable(chatOpen: true);
             Keyboard.Press(VirtualKeyShort.LSHIFT, true);
             try
             {
                 await Task.Delay(delay);
-                EnsureSafe(chatOpen: true);
+                EnsureChatUsable(chatOpen: true);
                 Keyboard.Stroke(VirtualKeyShort.HOME, true);
                 await Task.Delay(delay);
             }

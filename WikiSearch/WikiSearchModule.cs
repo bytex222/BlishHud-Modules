@@ -49,7 +49,6 @@ namespace Bytex.WikiSearch
         private SettingEntry<bool> _enabled;
         private SettingEntry<bool> _turnOffOnRightClick;
         private SettingEntry<bool> _overwriteUnsentText;
-        private SettingEntry<bool> _workWithMapOpen;
         private SettingEntry<bool> _returnFocusToGame;
         private SettingEntry<int> _keyDelayMs;
         private SettingEntry<bool> _waitForShiftRelease;
@@ -101,9 +100,6 @@ namespace Bytex.WikiSearch
             _overwriteUnsentText = settings.DefineSetting("OverwriteUnsentText", false,
                 () => "Overwrite Unsent Chat Text",
                 () => "Also search when chat was already open before the click: if chat still holds text you typed but didn't send, delete it and search the item. The deleted text can't be recovered. Off: with chat already open, shift-click links items into your message as usual.");
-            _workWithMapOpen = settings.DefineSetting("WorkWithMapOpen", true,
-                () => "Work While the Map Is Open",
-                () => "Also search when shift-clicking on the world map (for example waypoints). Off: shift-click links map points as usual.");
             _returnFocusToGame = settings.DefineSetting("ReturnFocusToGame", false,
                 () => "Return to the Game After Searching",
                 () => "Switch back to Guild Wars 2 after the wiki opens in your browser.");
@@ -131,7 +127,7 @@ namespace Bytex.WikiSearch
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
                 new SettingsSection("Turning On and Off", new SettingEntry[] { _enabled, _toggleKey, _turnOffOnRightClick }),
-                new SettingsSection("Searching", new SettingEntry[] { _language, _workWithMapOpen, _returnFocusToGame }),
+                new SettingsSection("Searching", new SettingEntry[] { _language, _returnFocusToGame }),
                 new SettingsSection("Hint", new SettingEntry[] { _showHint, _hideHintOverWindows }),
                 new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _waitForShiftRelease, _keyDelayMs }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
@@ -323,7 +319,7 @@ namespace Bytex.WikiSearch
                    && !ShiftClickClaim.TakenByOther("Wiki Search") // Copy Item Name or Item Destruction is waiting for the click
                    && gw2.IsInGame // not on character select or a loading screen
                    && gw2.Gw2HasFocus
-                   && (_workWithMapOpen.Value || !ui.IsMapOpen)
+                   && !ui.IsMapOpen // chat can't be used over the map
                    && (_overwriteUnsentText.Value || !ui.IsTextInputFocused);
         }
 

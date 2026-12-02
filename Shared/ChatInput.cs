@@ -19,15 +19,30 @@ namespace Bytex.ModuleShared
 
     /// <summary>
     /// Simulated typing into GW2 chat. Keys are sent system-wide, so every key first checks that GW2 still has focus
-    /// (they'd go to another app) and that chat is open or closed as expected (otherwise V, Tab and Enter act as game keys).
+    /// (they'd go to another app), that the map is closed (chat can't be used over it) and that chat is open or closed
+    /// as expected (otherwise V, Tab and Enter act as game keys).
     /// </summary>
     internal static class ChatInput
     {
         public static bool IsSafe(bool chatOpen)
         {
             var gw2 = GameService.GameIntegration.Gw2Instance;
-            return !ModuleLifetime.Ended && gw2.IsInGame && gw2.Gw2HasFocus && GameService.Gw2Mumble.UI.IsTextInputFocused == chatOpen;
+            var ui = GameService.Gw2Mumble.UI;
+            return !ModuleLifetime.Ended && gw2.IsInGame && gw2.Gw2HasFocus && !ui.IsMapOpen && ui.IsTextInputFocused == chatOpen;
         }
+
+        /// <summary>
+        /// <see cref="EnsureSafe"/> for keys meant for chat: chat can't be used while the world map is open, so they'd
+        /// act on the map instead.
+        /// </summary>
+        public static void EnsureChatUsable(bool chatOpen)
+        {
+            EnsureSafe(chatOpen);
+            if (GameService.Gw2Mumble.UI.IsMapOpen) throw new AbortException(MapOpenMessage);
+        }
+
+        /// <summary>Shown when a chat action is stopped or refused because the map is open.</summary>
+        public const string MapOpenMessage = "Chat can't be used while the map is open.";
 
         public static void EnsureSafe(bool chatOpen)
         {
@@ -45,7 +60,7 @@ namespace Bytex.ModuleShared
         /// </summary>
         public static void Stroke(VirtualKeyShort key, bool chatOpen = true)
         {
-            EnsureSafe(chatOpen);
+            EnsureChatUsable(chatOpen);
             Keyboard.Release(VirtualKeyShort.LSHIFT, true);
             Keyboard.Release(VirtualKeyShort.RSHIFT, true);
             Keyboard.Stroke(key, true);
@@ -54,7 +69,7 @@ namespace Bytex.ModuleShared
         /// <summary>GW2 reads keys once per frame, so Ctrl must be held for a moment before the key counts as a shortcut.</summary>
         public static async Task CtrlStrokeAsync(VirtualKeyShort key, int delay)
         {
-            EnsureSafe(chatOpen: true);
+            EnsureChatUsable(chatOpen: true);
             Keyboard.Press(VirtualKeyShort.LCONTROL, true);
             try
             {

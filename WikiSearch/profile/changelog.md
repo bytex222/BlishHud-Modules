@@ -1,3 +1,7 @@
+## 1.0.2
+
+- **No searching while the map is open,** as chat can't be used there. Work While the Map Is Open is gone, and a search stops if the map opens partway through.
+
 ## 1.0.1
 
 - **Tidier Shift hint:** smaller, matching the game's tooltips, with its text wrapped.

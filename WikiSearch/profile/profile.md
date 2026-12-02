@@ -1,6 +1,6 @@
 # Wiki Search
 
-Shift + left-click an item in Guild Wars 2 to open its wiki page in your browser. One click is all it takes: no typing, no copying names. It works on anything you can shift-click into chat: items in your inventory, bank and the Trading Post, rewards, skills, and points on the world map. Search the English, German, French or Spanish wiki, or follow your game client's language. If chat is open, shift-clicking links the item into it as usual, unless you choose otherwise.
+Shift + left-click an item in Guild Wars 2 to open its wiki page in your browser. One click is all it takes: no typing, no copying names. It works on anything you can shift-click into chat: items in your inventory, bank and the Trading Post, rewards and skills. Search the English, German, French or Spanish wiki, or follow your game client's language. If chat is open, shift-clicking links the item into it as usual, unless you choose otherwise.
 
 ## How to Use
 

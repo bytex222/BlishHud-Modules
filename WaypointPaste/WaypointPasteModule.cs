@@ -264,6 +264,12 @@ namespace Bytex.WaypointPaste
                 return;
             }
 
+            if (GameService.Gw2Mumble.UI.IsMapOpen)
+            {
+                Notify.Warning(ModuleName, MapOpenMessage);
+                return;
+            }
+
             // Chat must start closed: typing into an open message would mix with the whisper.
             if (GameService.Gw2Mumble.UI.IsTextInputFocused)
             {

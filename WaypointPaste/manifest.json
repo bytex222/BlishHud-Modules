@@ -3,7 +3,7 @@
   "name": "Waypoint Paste",
   "namespace": "bytex.waypointpaste",
   "package": "bytex.waypointpaste.dll",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "url": "https://github.com/bytex222/BlishHud-Modules",
   "description": "Press a hotkey to whisper a waypoint chat link to yourself.",
   "contributors": [

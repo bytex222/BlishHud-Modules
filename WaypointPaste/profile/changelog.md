@@ -1,3 +1,7 @@
+## 1.0.2
+
+- **Waits for the map to close:** Paste Waypoint doesn't run while the world map is open, as chat can't be used there, and stops if the map opens partway through.
+
 ## 1.0.1
 
 - **The icon's tooltip** shows its name and your Paste Waypoint Hotkey.
