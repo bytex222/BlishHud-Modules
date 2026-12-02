@@ -1,11 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
-using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Blish_HUD;
@@ -58,6 +54,11 @@ namespace Bytex.InventoryCleanup.Overlay
         private const int ScanLooks = 8;
         // Looks in a row without the emblem at its place before the inventory counts as closed (a tooltip over it, say).
         private const int LostLooks = 2;
+        // Looks in a row that fail (an exception) before the watcher stops and waits for the next scan.
+        private const int MaxFailuresInARow = 3;
+        // The character is read again early once at least this many visible slots, and this share of them, don't match.
+        private const int MinMismatches = 3;
+        private const double MismatchShare = 1 / 3.0;
         // The emblem scores 0.00 with the inventory open and about 0.1 while it fades in; nothing else below 0.3.
         private const double EmblemTolerance = 0.2;
         // Fully drawn: after the Inventory Key closed the window, only this finds it again, so it isn't found fading out.
@@ -68,6 +69,9 @@ namespace Bytex.InventoryCleanup.Overlay
         // The character's bags are read again this often while the inventory is open, or sooner once slots stop matching.
         private static readonly TimeSpan CharacterRefreshEvery = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan MismatchRefreshAfter = TimeSpan.FromMinutes(1);
+        // Icons loaded at once for the candidates, and added to them this many at a time, or this often.
+        private const int IconLoadsAtOnce = 4, IconBatch = 16;
+        private static readonly TimeSpan IconBatchEvery = TimeSpan.FromMilliseconds(500);
         // Files kept: each look saved is two, the annotated picture and the one as captured.
         private const int MaxScreenshots = 20;
         private static readonly TimeSpan ScreenshotEvery = TimeSpan.FromSeconds(5);
@@ -100,15 +104,21 @@ namespace Bytex.InventoryCleanup.Overlay
 
         // Woken by Scan; waited on between looks.
         private readonly SemaphoreSlim _wake = new SemaphoreSlim(0, 1);
+        private Task _loop = Task.CompletedTask;
+        // The scan's state, set by Scan from any thread and counted down by the looks.
+        private readonly object _scanLock = new object();
         // Looks left in the current scan; 0 when not scanning.
         private int _scanLeft;
         // A scan's first look waits until then (UTC ticks): after the Inventory Key closed a shown inventory.
         private long _scanStartTicks;
         // The scan was started with the inventory being tracked (its key pressed to close it, or it went away): nothing
         // is said if it finds nothing.
-        private volatile bool _scanFromTracking;
+        private bool _scanFromTracking;
+        // Raised by each Scan, so a look that began before it doesn't end it.
+        private int _scanRequests;
         private volatile bool _tracking;
-        // Raised by HideNow: a look already running then mustn't show what it found.
+        // Raised by HideNow: a look already running then mustn't show what it found. Locked with the overlay's state.
+        private readonly object _publishLock = new object();
         private int _generation;
         private volatile bool _hideRequested;
         // Set by HideNow until the window is found again or the scan ends: only a fully drawn window counts.
@@ -126,7 +136,8 @@ namespace Bytex.InventoryCleanup.Overlay
         private DateTime _lastGridAt = DateTime.MinValue;
         // The markers last shown, by slot, with when each slot's item was last found.
         private Dictionary<Rectangle, (Mark mark, DateTime found)> _held = new Dictionary<Rectangle, (Mark, DateTime)>();
-        private DateTime _lastCharacterRefresh = DateTime.UtcNow;
+        // When the character's bags were last asked for (UTC ticks): set from the update thread too.
+        private long _lastCharacterRefreshTicks = DateTime.UtcNow.Ticks;
         private DateTime _lastScreenshot = DateTime.MinValue;
 
         // The grid's pixels at the last look that read it, and what it was matched with, to skip a look that would find the same.
@@ -168,7 +179,8 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <summary>Whether the inventory window is being tracked (found, and not gone since).</summary>
         public bool Tracking => _tracking;
 
-        public void Start() => Task.Run(LoopAsync);
+        /// <summary>Starts watching, on a task of its own; it ends when the module unloads.</summary>
+        public Task Start() => _loop = Task.Run(LoopAsync);
 
         /// <summary>
         /// Looks for the inventory a few times (for a couple of seconds), starting after <paramref name="delay"/>. A
@@ -176,11 +188,40 @@ namespace Bytex.InventoryCleanup.Overlay
         /// </summary>
         public void Scan(TimeSpan delay = default)
         {
-            _scanFromTracking = _tracking;
-            _waitingForData = false;
-            Interlocked.Exchange(ref _scanStartTicks, (DateTime.UtcNow + delay).Ticks);
-            Interlocked.Exchange(ref _scanLeft, ScanLooks);
+            lock (_scanLock)
+            {
+                _scanFromTracking = _tracking;
+                _waitingForData = false;
+                _scanStartTicks = (DateTime.UtcNow + delay).Ticks;
+                _scanLeft = ScanLooks;
+                _scanRequests++;
+            }
             Wake();
+        }
+
+        /// <summary>
+        /// Ends the scan, unless one was asked for since the look began (<paramref name="requests"/> is what
+        /// <see cref="_scanRequests"/> was then): that one is the player's latest wish, so it stands.
+        /// </summary>
+        private void EndScan(int requests)
+        {
+            lock (_scanLock)
+                if (_scanRequests == requests) _scanLeft = 0;
+        }
+
+        private int ScanLeft
+        {
+            get { lock (_scanLock) return _scanLeft; }
+        }
+
+        /// <summary>Starts a scan of the watcher's own (the window lost, or the game back from a loading screen).</summary>
+        private void Rescan()
+        {
+            lock (_scanLock)
+            {
+                _scanFromTracking = true;
+                _scanLeft = ScanLooks;
+            }
         }
 
         /// <summary>The API data was loaded: if a scan gave up waiting for it, look again.</summary>
@@ -196,13 +237,19 @@ namespace Bytex.InventoryCleanup.Overlay
         /// </summary>
         public void HideNow()
         {
-            Interlocked.Increment(ref _generation);
-            _hideRequested = true;
-            _overlay.State = null;
+            // With Publish's check, so a look that checked before this can't show its markers after it.
+            lock (_publishLock)
+            {
+                _generation++;
+                _hideRequested = true;
+                _overlay.State = null;
+            }
         }
 
         /// <summary>The character's bags are being read again: no need for the regular re-read for a while.</summary>
-        public void CharacterRefreshed() => _lastCharacterRefresh = DateTime.UtcNow;
+        public void CharacterRefreshed() => Interlocked.Exchange(ref _lastCharacterRefreshTicks, DateTime.UtcNow.Ticks);
+
+        private DateTime LastCharacterRefresh => new DateTime(Interlocked.Read(ref _lastCharacterRefreshTicks), DateTimeKind.Utc);
 
         private void Wake()
         {
@@ -213,12 +260,27 @@ namespace Bytex.InventoryCleanup.Overlay
         private async Task LoopAsync()
         {
             var ct = ModuleLifetime.Token;
+            try
+            {
+                await WatchAsync(ct);
+            }
+            finally
+            {
+                SlotReader.ReleaseBuffers();
+                _frame = null;
+            }
+        }
+
+        private async Task WatchAsync(CancellationToken ct)
+        {
+            int failures = 0;
             while (!ct.IsCancellationRequested)
             {
                 int wait;
                 try
                 {
                     wait = await LookAsync(ct);
+                    failures = 0;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -226,9 +288,16 @@ namespace Bytex.InventoryCleanup.Overlay
                 }
                 catch (Exception ex)
                 {
-                    Logger.Warn(ex, "Display in Inventory failed to read the inventory.");
-                    StopLooking();
-                    wait = Idle;
+                    // One odd picture shouldn't end tracking: looked at again a few times before giving up.
+                    if (failures++ == 0) Logger.Warn(ex, "Display in Inventory failed to read the inventory.");
+                    else Logger.Debug(ex, "Display in Inventory failed to read the inventory again.");
+                    if (failures < MaxFailuresInARow) wait = OpenLookMs;
+                    else
+                    {
+                        StopLooking();
+                        failures = 0;
+                        wait = Idle;
+                    }
                 }
                 try
                 {
@@ -246,27 +315,29 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <returns>How long to wait before the next look, in milliseconds, or <see cref="Idle"/> to wait for a scan.</returns>
         private async Task<int> LookAsync(CancellationToken ct)
         {
-            // What this look finds is shown only if nothing hid the overlay meanwhile (HideNow).
-            int generation = Volatile.Read(ref _generation);
+            // What this look finds is shown only if nothing hid the overlay meanwhile (HideNow), and it ends a scan
+            // only if none was asked for meanwhile (Scan).
+            int generation, requests;
+            long scanStart;
+            lock (_publishLock) generation = _generation;
+            lock (_scanLock)
+            {
+                requests = _scanRequests;
+                scanStart = _scanStartTicks;
+            }
             if (_hideRequested)
             {
                 // The Inventory Key pressed with the inventory shown: it's closing. Start afresh; the scan that follows
                 // (started with it) takes only a fully drawn window, so the one fading out isn't found again.
                 _hideRequested = false;
-                _tracking = false;
-                _resume = false;
-                _lost = 0;
-                _strictFind = true;
+                ResetTracking(strictFind: true);
                 Clear();
             }
             // Nothing to show in the inventory (the display and its toggle both off), or no scan running: idle.
-            if (!_options.Wanted() || (!_tracking && !_resume && Volatile.Read(ref _scanLeft) <= 0))
+            if (!_options.Wanted() || (!_tracking && !_resume && ScanLeft <= 0))
             {
-                _tracking = false;
-                _resume = false;
-                _lost = 0;
-                Interlocked.Exchange(ref _scanLeft, 0);
-                _strictFind = false;
+                ResetTracking(strictFind: false);
+                EndScan(requests);
                 Clear();
                 return Idle;
             }
@@ -274,7 +345,7 @@ namespace Bytex.InventoryCleanup.Overlay
             // isn't found again. The wait doesn't use up the scan's looks.
             if (!_tracking)
             {
-                long wait = Interlocked.Read(ref _scanStartTicks) - DateTime.UtcNow.Ticks;
+                long wait = scanStart - DateTime.UtcNow.Ticks;
                 if (wait > 0) return (int)Math.Ceiling(wait / (double)TimeSpan.TicksPerMillisecond);
             }
 
@@ -297,8 +368,7 @@ namespace Bytex.InventoryCleanup.Overlay
             if (_resume)
             {
                 _resume = false;
-                _scanFromTracking = true;
-                Interlocked.Exchange(ref _scanLeft, ScanLooks);
+                Rescan();
             }
             // The map open (the inventory opens over it) and chat or the inventory's search box being typed in carry on
             // as usual: the window can still be moved and its items changed.
@@ -335,7 +405,8 @@ namespace Bytex.InventoryCleanup.Overlay
             var (image, screenCopy) = await CaptureAsync(window, area, PartToCapture(area.Size), ct);
             if (image == null) return WaitLookMs;
 
-            var spot = FindInventory(image, fullSearch: !_tracking && Volatile.Read(ref _scanLeft) % 2 == 0,
+            ct.ThrowIfCancellationRequested();
+            var spot = FindInventory(image, fullSearch: !_tracking && ScanLeft % 2 == 0,
                 _strictFind ? DrawnTolerance : EmblemTolerance);
             int iconSize = InventorySpot.ExpectedIconSize();
             // The picture made ready for reading the grid, once a look (its buffer is shared).
@@ -345,15 +416,16 @@ namespace Bytex.InventoryCleanup.Overlay
             // The emblem didn't match (a tooltip over it, the camera behind the see-through window), but if most of the
             // grid's slots are where they were, the window is too.
             if (spot == null && _tracking && _spot != null && _grid.StillThere(PictureFor(_spot))) spot = _spot;
-            if (spot == null) return NotFound();
+            if (spot == null) return NotFound(requests);
 
             if (!_tracking)
             {
                 _tracking = true;
                 Logger.Debug("Found the inventory window.");
             }
-            // Found: a scan started meanwhile (its key pressed to close it) is over; if it closed, losing it starts another.
-            Interlocked.Exchange(ref _scanLeft, 0);
+            // Found: the scan is over (one asked for since this look began stands: the key pressed to close it); if it
+            // closed, losing it starts another.
+            EndScan(requests);
             _lost = 0;
             _strictFind = false;
             var now = DateTime.UtcNow;
@@ -382,7 +454,7 @@ namespace Bytex.InventoryCleanup.Overlay
             var print = lastGrid == null ? null : PrintOf(image, lastGrid);
             if (print != null && _lastPrint != null && result == _lastPrintResult && candidates == _lastPrintCandidates
                 && Same(print, _lastPrint) && !_grid.Pending && steady == _lastPrintSteady
-                && _overlay.State != null && !_overlay.State.Moving && !SlotReader.MoreBelow(PictureFor(spot), lastGrid))
+                && _overlay.State is OverlayState shown && !shown.Moving && !SlotReader.MoreBelow(image, iconSize, lastGrid))
             {
                 _lastGridAt = now;
                 Publish(generation, _shownMarks, moving: false, now);
@@ -433,7 +505,8 @@ namespace Bytex.InventoryCleanup.Overlay
 
             // Slots that don't match what the API says: read the character's bags again (the API updates every few minutes).
             int slots = grid.Rows.Sum(r => r.Count);
-            bool stale = _matcher.LastMismatches >= 3 && _matcher.LastMismatches * 3 >= slots && now - _lastCharacterRefresh > MismatchRefreshAfter;
+            bool stale = _matcher.LastMismatches >= MinMismatches && _matcher.LastMismatches >= slots * MismatchShare
+                         && now - LastCharacterRefresh > MismatchRefreshAfter;
             RefreshCharacterIfDue(name, now, stale);
             return lookMs;
         }
@@ -444,57 +517,75 @@ namespace Bytex.InventoryCleanup.Overlay
         /// </summary>
         private void Publish(int generation, List<Mark> marks, bool moving, DateTime now)
         {
-            if (generation != Volatile.Read(ref _generation)) return;
-            _shownMarks = marks;
-            _overlay.State = new OverlayState { Marks = marks, Moving = moving, Deposit = DepositShown(now) };
+            if (ModuleLifetime.Ended) return;
+            var grid = _grid.Grid;
+            lock (_publishLock)
+            {
+                if (generation != _generation) return;
+                _shownMarks = marks;
+                _overlay.State = new OverlayState { Marks = marks, Moving = moving, Deposit = DepositShown(now), GridArea = grid == null ? null : NearArea(grid) };
+            }
         }
 
         /// <summary>A look that didn't find the window: tracking ends after a couple, a scan counts down.</summary>
-        private int NotFound()
+        private int NotFound(int requests)
         {
             if (_tracking)
             {
                 if (++_lost < LostLooks) return OpenLookMs; // the markers and buttons stay for this look
-                _tracking = false;
-                _lost = 0;
+                ResetTracking(strictFind: false);
                 Clear();
                 // Gone, or moved: looked for everywhere for a moment.
-                _scanFromTracking = true;
-                Interlocked.Exchange(ref _scanLeft, ScanLooks);
+                Rescan();
                 return OpenLookMs;
             }
 
             Clear();
-            if (Interlocked.Decrement(ref _scanLeft) > 0) return OpenLookMs;
-            Interlocked.Exchange(ref _scanLeft, 0);
+            bool scanOver, fromTracking;
+            lock (_scanLock)
+            {
+                // A scan asked for since this look began starts afresh.
+                if (_scanRequests != requests) return OpenLookMs;
+                scanOver = --_scanLeft <= 0;
+                if (scanOver) _scanLeft = 0;
+                fromTracking = _scanFromTracking;
+            }
+            if (!scanOver) return OpenLookMs;
             _strictFind = false;
             Logger.Debug("Didn't find the inventory window; waiting for the Inventory Key.");
-            if (!_scanFromTracking && _options.Enabled() && _options.NotifyNotFound()) _options.NotFound();
+            if (!fromTracking && _options.Enabled() && _options.NotifyNotFound()) _options.NotFound();
             return Idle;
         }
 
         private void RefreshCharacterIfDue(string name, DateTime now, bool stale = false)
         {
-            if (string.IsNullOrEmpty(name) || !stale && now - _lastCharacterRefresh <= CharacterRefreshEvery) return;
-            _lastCharacterRefresh = now;
+            if (string.IsNullOrEmpty(name) || ModuleLifetime.Ended || !stale && now - LastCharacterRefresh <= CharacterRefreshEvery) return;
+            CharacterRefreshed();
             _ = _loader.RefreshCharacterAsync(name);
+        }
+
+        /// <summary>Not tracking the window, nor waiting to look for it again after a loading screen.</summary>
+        /// <param name="strictFind">Only a fully drawn window counts when it's next found (it was just closed).</param>
+        private void ResetTracking(bool strictFind)
+        {
+            _tracking = false;
+            _resume = false;
+            _lost = 0;
+            _strictFind = strictFind;
         }
 
         /// <summary>Stops tracking and scanning, and clears the overlay.</summary>
         private void StopLooking()
         {
-            _tracking = false;
-            _resume = false;
-            _lost = 0;
-            _strictFind = false;
-            Interlocked.Exchange(ref _scanLeft, 0);
+            ResetTracking(strictFind: false);
+            lock (_scanLock) _scanLeft = 0;
             Clear();
         }
 
         /// <summary>Hides the markers and the buttons, and forgets the grid and the Deposit All Materials button.</summary>
         private void Clear()
         {
-            _overlay.State = null;
+            if (!ModuleLifetime.Ended) _overlay.State = null;
             ClearMarks();
             _deposit = null;
             _depositSpot = null;
@@ -512,14 +603,24 @@ namespace Bytex.InventoryCleanup.Overlay
         }
 
         /// <summary>Whether the cursor is over the grid or within a slot of it (the scrollbar, the window's corner): where it would be to scroll, drag or resize the window, or to bring up a tooltip or menu.</summary>
-        private bool CursorNear(SlotGridOnScreen grid)
+        private bool CursorNear(SlotGridOnScreen grid) =>
+            !(_overlay.Cursor is System.Drawing.Point c) || !(NearArea(grid) is Rectangle area) || area.Contains(c);
+
+        /// <summary>The grid with a slot's room around it (the scrollbar, the window's corner); null for an empty grid.</summary>
+        private static Rectangle? NearArea(SlotGridOnScreen grid)
         {
-            if (!(_overlay.Cursor is System.Drawing.Point c) || grid.Rows.Count == 0 || grid.ColumnLefts.Count == 0) return true;
+            if (grid.Rows.Count == 0 || grid.ColumnLefts.Count == 0) return null;
             int margin = (int)Math.Ceiling(grid.Pitch) + grid.Frame;
             int left = grid.ColumnLefts[0] - margin, top = grid.Rows[0].Top - margin;
             int right = grid.ColumnLefts[grid.ColumnLefts.Count - 1] + grid.Frame + margin;
             int bottom = grid.Rows[grid.Rows.Count - 1].Top + grid.Frame + margin;
-            return c.X >= left && c.X <= right && c.Y >= top && c.Y <= bottom;
+            return Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+        }
+
+        /// <summary>The cursor came over the grid: looked at again at once, as it may scroll, drag or hover there.</summary>
+        public void CursorCameNear()
+        {
+            if (_tracking) Wake();
         }
 
         /// <summary>
@@ -652,7 +753,7 @@ namespace Bytex.InventoryCleanup.Overlay
         private Rectangle PartToCapture(Size client)
         {
             var spot = _spot;
-            if (!_tracking || spot == null || spot.ClientWidth != client.Width || spot.ClientHeight != client.Height || _options.SaveScreenshots())
+            if (!_tracking || spot == null || spot.ClientWidth != client.Width || spot.ClientHeight != client.Height || ScreenshotDue)
                 return new Rectangle(Point.Empty, client);
             int left = Math.Max(0, spot.EmblemX - spot.EmblemSize), top = Math.Max(0, spot.EmblemY - spot.EmblemSize);
             return new Rectangle(left, top, client.Width - left, client.Height - top);
@@ -678,6 +779,9 @@ namespace Bytex.InventoryCleanup.Overlay
                 {
                     await Task.Delay(ScreenCopySettleMs, ct); // Blish HUD draws a frame or two without them
                     captured = WindowCapture.FromScreenInto(onScreen, _frame, area.Width, part.Location);
+                    // The buttons stay shown (hiding them made them blink): blanked, so the deposit button's search
+                    // doesn't take one of them for it.
+                    if (captured) Blank(_frame, area.Size, part, _overlay.Buttons);
                 }
                 finally
                 {
@@ -685,6 +789,21 @@ namespace Bytex.InventoryCleanup.Overlay
                 }
             }
             return (captured ? new BgraImage(area.Width, area.Height, _frame) : null, screenCopy);
+        }
+
+        /// <summary>Paints the rectangles (client pixels) black in a whole-client picture, within the part pictured.</summary>
+        private static void Blank(byte[] pixels, Size client, Rectangle part, System.Drawing.Rectangle[] rectangles)
+        {
+            foreach (var r in rectangles)
+            {
+                var inside = Rectangle.Intersect(r, part);
+                for (int y = inside.Top; y < inside.Bottom; y++)
+                {
+                    int start = (y * client.Width + inside.Left) * 4;
+                    Array.Clear(pixels, start, inside.Width * 4);
+                    for (int i = start + 3; i < start + inside.Width * 4; i += 4) pixels[i] = 255;
+                }
+            }
         }
 
         /// <summary>
@@ -752,33 +871,72 @@ namespace Bytex.InventoryCleanup.Overlay
             candidate.Signature = candidate.Signature ?? SlotMatcher.SignatureOfIcon(candidate.Icon);
         }
 
+        /// <summary>
+        /// Loads the candidates' icons, a few at a time, and adds them to the candidates in batches: each new list makes
+        /// the next look identify every slot afresh, so not one for every icon.
+        /// </summary>
         private async Task LoadIconsAsync(CleanupResult result, List<Candidate> toLoad, CancellationToken ct)
         {
-            foreach (var candidate in toLoad)
+            var loaded = new List<Candidate>();
+            var publishedAt = DateTime.UtcNow;
+            void PublishLoaded()
             {
-                if (ct.IsCancellationRequested || result != _candidatesFor) return;
-                var item = result.Item(candidate.ItemId);
-                if (item == null || item.AssetId == 0) continue;
+                // Called holding the lock on loaded.
+                if (loaded.Count == 0) return;
+                lock (_iconsByItem)
+                    if (result == _candidatesFor) _candidates = _candidates.Concat(loaded).ToList();
+                loaded.Clear();
+                publishedAt = DateTime.UtcNow;
+            }
+
+            using (var gate = new SemaphoreSlim(IconLoadsAtOnce))
+            {
+                async Task LoadAsync(Candidate candidate)
+                {
+                    await gate.WaitAsync(ct);
+                    try
+                    {
+                        if (result != _candidatesFor) return;
+                        var item = result.Item(candidate.ItemId);
+                        if (item == null || item.AssetId == 0) return;
+                        try
+                        {
+                            var (icon, _) = await _icons.GetAsync(item.AssetId, item.Icon, ct);
+                            lock (_iconsByItem) _iconsByItem[candidate.ItemId] = icon;
+                            Fill(candidate);
+                            lock (loaded)
+                            {
+                                loaded.Add(candidate);
+                                if (loaded.Count >= IconBatch || DateTime.UtcNow - publishedAt >= IconBatchEvery) PublishLoaded();
+                            }
+                        }
+                        catch (Exception ex) when (!ct.IsCancellationRequested)
+                        {
+                            Logger.Debug(ex, $"Couldn't get the icon of {item.Name}.");
+                        }
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+                }
+
                 try
                 {
-                    var (icon, _) = await _icons.GetAsync(item.AssetId, item.Icon, ct);
-                    lock (_iconsByItem) _iconsByItem[candidate.ItemId] = icon;
-                    Fill(candidate);
-                    lock (_iconsByItem)
-                        if (result == _candidatesFor) _candidates = new List<Candidate>(_candidates) { candidate };
+                    await Task.WhenAll(toLoad.Select(LoadAsync));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     return;
                 }
-                catch (Exception ex)
-                {
-                    Logger.Debug(ex, $"Couldn't get the icon of {item.Name}.");
-                }
             }
+            lock (loaded) PublishLoaded();
         }
 
         // ---- Save Inventory Screenshots ----
+
+        /// <summary>A screenshot would be saved at this look: the whole client area is pictured for it.</summary>
+        private bool ScreenshotDue => _options.SaveScreenshots() && DateTime.UtcNow - _lastScreenshot >= ScreenshotEvery;
 
         /// <summary>
         /// For tuning the slot reading: the picture with the slots found framed (red: empty, green: marked, grey: not
@@ -787,51 +945,12 @@ namespace Bytex.InventoryCleanup.Overlay
         /// </summary>
         private void SaveScreenshot(BgraImage image, InventorySpot spot, SlotGridOnScreen grid, List<Mark> marks, string what)
         {
-            if (!_options.SaveScreenshots() || DateTime.UtcNow - _lastScreenshot < ScreenshotEvery) return;
+            if (!ScreenshotDue) return;
             _lastScreenshot = DateTime.UtcNow;
             string directory = _options.ScreenshotDirectory;
             image = new BgraImage(image.Width, image.Height, (byte[])image.Pixels.Clone()); // the picture's buffer may be reused
             var markSet = new HashSet<Rectangle>(marks?.Select(m => m.Bounds) ?? Enumerable.Empty<Rectangle>());
-            _ = Task.Run(() =>
-            {
-                try
-                {
-                    Directory.CreateDirectory(directory);
-                    using (var bitmap = image.ToBitmap())
-                    {
-                        // The picture as captured too, so the reading can be tried again on it without the frames drawn here.
-                        string stamp = $"{DateTime.Now:yyyy-MM-dd HH-mm-ss}";
-                        bitmap.Save(Path.Combine(directory, $"{stamp} inventory raw.png"), ImageFormat.Png);
-                        using (var graphics = Graphics.FromImage(bitmap))
-                        using (var font = new Font("Arial", 14))
-                        {
-                            graphics.DrawRectangle(Pens.Yellow, spot.EmblemX - spot.EmblemSize / 2, spot.EmblemY - spot.EmblemSize / 2, spot.EmblemSize, spot.EmblemSize);
-                            string text = $"{what}; slot {spot.Slot} px, first slot at {spot.X},{spot.Y}";
-                            if (grid != null)
-                            {
-                                text += $"; frame {grid.Frame} px, pitch {grid.Pitch:F2} px, {grid.Rows.Count} rows, {grid.Columns} columns, {markSet.Count} marked";
-                                for (int r = 0; r < grid.Rows.Count; r++)
-                                    for (int c = 0; c < grid.Rows[r].Count; c++)
-                                    {
-                                        var bounds = grid.SlotBounds(r, c);
-                                        var pen = !grid.Rows[r].Seen[c] ? Pens.Yellow : grid.Rows[r].Empty[c] ? Pens.Red : markSet.Contains(bounds) ? Pens.Lime : Pens.Gray;
-                                        graphics.DrawRectangle(pen, bounds);
-                                    }
-                            }
-                            graphics.FillRectangle(Brushes.Black, 0, 0, image.Width, 24);
-                            graphics.DrawString(text, font, Brushes.White, 4, 2);
-                        }
-                        bitmap.Save(Path.Combine(directory, $"{stamp} inventory.png"), ImageFormat.Png);
-                    }
-                    foreach (var old in new DirectoryInfo(directory).GetFiles("*.png").OrderByDescending(f => f.Name).Skip(MaxScreenshots))
-                        old.Delete();
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn(ex, "Couldn't save the inventory screenshot.");
-                    Blocked.Check(ex, directory);
-                }
-            });
+            _ = Task.Run(() => InventoryScreenshot.Save(directory, image, spot, grid, markSet, what, MaxScreenshots));
         }
     }
 }

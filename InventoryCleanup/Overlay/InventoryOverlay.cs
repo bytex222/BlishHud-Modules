@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq;
 using Blish_HUD;
 using Blish_HUD.Controls;
@@ -21,6 +20,8 @@ namespace Bytex.InventoryCleanup.Overlay
         public bool Moving;
         /// <summary>The game's Deposit All Materials button, in screen pixels, if it was found: the Display toggle and Refresh buttons go left of it.</summary>
         public System.Drawing.Rectangle? Deposit;
+        /// <summary>The grid and a slot around it: the cursor coming in there may scroll, drag or hover, so it's looked at again at once.</summary>
+        public System.Drawing.Rectangle? GridArea;
     }
 
     /// <summary>
@@ -31,6 +32,8 @@ namespace Bytex.InventoryCleanup.Overlay
     internal sealed class InventoryOverlay : Control
     {
         private const int LineWidth = 380;
+        // A row with coins is at least this tall (their icons); the "?" on an unsure marker sits this far in and up.
+        private const int CoinRowHeight = 18, UnsureInset = 3, UnsureRise = 18;
         // The gap between the buttons, as a share of the Deposit All Materials button's size (each button is as big as it).
         private const float Gap = 0.25f;
 
@@ -46,6 +49,22 @@ namespace Bytex.InventoryCleanup.Overlay
         public volatile bool HiddenForCapture;
 
         private long _cursor = long.MinValue;
+        private bool _cursorInGrid;
+        // The buttons' squares as last placed, in screen pixels; none while they're hidden.
+        private volatile System.Drawing.Rectangle[] _buttons = new System.Drawing.Rectangle[0];
+        // The advice line, worked out once while the same marker is hovered.
+        private Mark _lineFor;
+        private List<(string text, BitmapFont font, Color color, int? coins)> _lines;
+        private int _lineWidth, _lineHeight;
+
+        /// <summary>The cursor came over the inventory's grid (<see cref="OverlayState.GridArea"/>). On the update thread.</summary>
+        public event Action CursorNearGrid;
+
+        /// <summary>
+        /// Where the buttons are drawn (screen pixels), for a screen copy to leave them out of: they stay shown, as
+        /// hiding them for each copy made them blink.
+        /// </summary>
+        public System.Drawing.Rectangle[] Buttons => _buttons;
 
         /// <summary>The cursor in the overlay's pixels (the markers' own), as of the last frame; safe to read off the update thread. Null before the first frame.</summary>
         public System.Drawing.Point? Cursor
@@ -89,24 +108,32 @@ namespace Bytex.InventoryCleanup.Overlay
             System.Threading.Interlocked.Exchange(ref _cursor, ((long)mouse.X << 32) | (uint)mouse.Y);
 
             var state = State;
-            // Not while the screen is copied: they'd be in the picture the deposit button is looked for in.
-            if (state?.Deposit is System.Drawing.Rectangle d && d.Width > 0 && !HiddenForCapture)
+            var placed = new List<System.Drawing.Rectangle>(2);
+            if (state?.Deposit is System.Drawing.Rectangle d && d.Width > 0)
             {
                 int gap = (int)Math.Round(d.Width * Gap);
                 var next = new System.Drawing.Rectangle(d.X - gap - d.Width, d.Y, d.Width, d.Height);
                 if (_showToggle())
                 {
                     Toggle?.Place(next);
+                    placed.Add(next);
                     next.X -= gap + d.Width;
                 }
                 else Toggle?.Place(null);
-                Refresh?.Place(_displayOn() ? next : (System.Drawing.Rectangle?)null);
+                bool refresh = _displayOn();
+                Refresh?.Place(refresh ? next : (System.Drawing.Rectangle?)null);
+                if (refresh) placed.Add(next);
             }
             else
             {
                 Toggle?.Place(null);
                 Refresh?.Place(null);
             }
+            _buttons = placed.ToArray();
+
+            bool inGrid = state?.GridArea is System.Drawing.Rectangle area && area.Contains(mouse.X, mouse.Y);
+            if (inGrid && !_cursorInGrid) CursorNearGrid?.Invoke();
+            _cursorInGrid = inGrid;
         }
 
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
@@ -118,6 +145,13 @@ namespace Bytex.InventoryCleanup.Overlay
             bool hideKeep = _hideKeep();
             var mouse = Microsoft.Xna.Framework.Input.Mouse.GetState();
             Mark hovered = null;
+            // Made once a frame, not once a marker.
+            Action<Rectangle, Color> fill = (r, c) => spriteBatch.Draw(pixel, r, c);
+            Action<string, BitmapFont, Rectangle, Color> text = (t, font, box, c) =>
+            {
+                var size = font.MeasureString(t);
+                spriteBatch.DrawString(font, t, new Vector2((int)(box.X + (box.Width - size.Width) / 2), (int)(box.Y + (box.Height - size.Height) / 2)), c);
+            };
 
             foreach (var mark in state.Marks)
             {
@@ -126,14 +160,8 @@ namespace Bytex.InventoryCleanup.Overlay
                 var rect = new Rectangle(mark.Bounds.X, mark.Bounds.Y, mark.Bounds.Width, mark.Bounds.Height);
                 if (rect.Contains(mouse.X, mouse.Y)) hovered = mark;
                 var color = mark.Unsure ? Color.White : Advices.ColorOf(advice);
-                Markers.Draw(style, rect, color, mark.Unsure ? "" : Advices.Glyph(advice),
-                    (r, c) => spriteBatch.Draw(pixel, r, c),
-                    (t, font, box, c) =>
-                    {
-                        var size = font.MeasureString(t);
-                        spriteBatch.DrawString(font, t, new Vector2((int)(box.X + (box.Width - size.Width) / 2), (int)(box.Y + (box.Height - size.Height) / 2)), c);
-                    });
-                if (mark.Unsure) DrawText(spriteBatch, "?", GameService.Content.DefaultFont14, new Vector2(rect.X + 3, rect.Bottom - 18), Color.White);
+                Markers.Draw(style, rect, color, mark.Unsure ? "" : Advices.Glyph(advice), fill, text);
+                if (mark.Unsure) DrawText(spriteBatch, "?", GameService.Content.DefaultFont14, new Vector2(rect.X + UnsureInset, rect.Bottom - UnsureRise), Color.White);
             }
 
             if (hovered != null && _showLine()) DrawAdviceLine(spriteBatch, pixel, hovered);
@@ -144,6 +172,33 @@ namespace Bytex.InventoryCleanup.Overlay
         /// while one is shown.
         /// </summary>
         private void DrawAdviceLine(SpriteBatch spriteBatch, Texture2D pixel, Mark mark)
+        {
+            if (mark != _lineFor) LayOutAdviceLine(mark);
+            var lines = _lines;
+            int width = _lineWidth, height = _lineHeight;
+            // Placed in UI units, as the hints are; drawn in screen pixels.
+            float scale = GameService.Graphics.UIScaleMultiplier;
+            var at = HintBox.NearCursorAfterHints(new Point((int)Math.Ceiling(width / scale), (int)Math.Ceiling(height / scale)));
+            int x = (int)Math.Round(at.X * scale), y = (int)Math.Round(at.Y * scale);
+            var box = new Rectangle(x, y, width, height);
+            spriteBatch.Draw(pixel, box, Color.Black * 0.85f);
+            Markers.Frame(box, lines[0].color * 0.8f, 1, (r, c) => spriteBatch.Draw(pixel, r, c));
+            int top = y + 5;
+            foreach (var line in lines)
+            {
+                int lineHeight = LineHeight(line);
+                DrawText(spriteBatch, line.text, line.font, new Vector2(x + 8, top + (lineHeight - line.font.LineHeight) / 2), line.color);
+                if (line.coins is int copper)
+                    Coins.DrawAt(spriteBatch, line.font, copper, new Point(x + width - 8 - Coins.Measure(line.font, copper), top), lineHeight);
+                top += lineHeight;
+            }
+        }
+
+        private static int LineHeight((string text, BitmapFont font, Color color, int? coins) l) =>
+            l.coins != null ? Math.Max(l.font.LineHeight, CoinRowHeight) : l.font.LineHeight;
+
+        /// <summary>The advice line's rows (wrapped) and size, kept while the same marker is hovered.</summary>
+        private void LayOutAdviceLine(Mark mark)
         {
             var verdict = mark.Verdict;
             var title = GameService.Content.DefaultFont16;
@@ -166,25 +221,10 @@ namespace Bytex.InventoryCleanup.Overlay
                 if (mark.Moved) lines.Add(("Moved since the API's last update.", small, Color.LightGray, null));
             }
 
-            int LineHeight((string text, BitmapFont font, Color color, int? coins) l) => l.coins != null ? Math.Max(l.font.LineHeight, 18) : l.font.LineHeight;
-            int width = (int)Math.Min(LineWidth, lines.Max(l => l.font.MeasureString(l.text).Width + (l.coins is int c ? Coins.Measure(l.font, c) + 12 : 0)) + 16);
-            int height = lines.Sum(LineHeight) + 10;
-            // Placed in UI units, as the hints are; drawn in screen pixels.
-            float scale = GameService.Graphics.UIScaleMultiplier;
-            var at = HintBox.NearCursorAfterHints(new Point((int)Math.Ceiling(width / scale), (int)Math.Ceiling(height / scale)));
-            int x = (int)Math.Round(at.X * scale), y = (int)Math.Round(at.Y * scale);
-            var box = new Rectangle(x, y, width, height);
-            spriteBatch.Draw(pixel, box, Color.Black * 0.85f);
-            Frame(spriteBatch, pixel, box, lines[0].color * 0.8f, 1);
-            int top = y + 5;
-            foreach (var line in lines)
-            {
-                int lineHeight = LineHeight(line);
-                DrawText(spriteBatch, line.text, line.font, new Vector2(x + 8, top + (lineHeight - line.font.LineHeight) / 2), line.color);
-                if (line.coins is int copper)
-                    Coins.DrawAt(spriteBatch, line.font, copper, new Point(x + width - 8 - Coins.Measure(line.font, copper), top), lineHeight);
-                top += lineHeight;
-            }
+            _lines = lines;
+            _lineWidth = (int)Math.Min(LineWidth, lines.Max(l => l.font.MeasureString(l.text).Width + (l.coins is int c ? Coins.Measure(l.font, c) + 12 : 0)) + 16);
+            _lineHeight = lines.Sum(LineHeight) + 10;
+            _lineFor = mark;
         }
 
         private static void DrawText(SpriteBatch spriteBatch, string text, BitmapFont font, Vector2 at, Color color)
@@ -193,12 +233,5 @@ namespace Bytex.InventoryCleanup.Overlay
             spriteBatch.DrawString(font, text, at, color);
         }
 
-        private static void Frame(SpriteBatch spriteBatch, Texture2D pixel, Rectangle rect, Color color, int thickness)
-        {
-            spriteBatch.Draw(pixel, new Rectangle(rect.X, rect.Y, rect.Width, thickness), color);
-            spriteBatch.Draw(pixel, new Rectangle(rect.X, rect.Bottom - thickness, rect.Width, thickness), color);
-            spriteBatch.Draw(pixel, new Rectangle(rect.X, rect.Y, thickness, rect.Height), color);
-            spriteBatch.Draw(pixel, new Rectangle(rect.Right - thickness, rect.Y, thickness, rect.Height), color);
-        }
     }
 }

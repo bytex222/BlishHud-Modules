@@ -338,6 +338,7 @@ namespace Bytex.InventoryCleanup
                 NotifyNotFound = () => _notifyNotFound.Value,
                 NotFound = () => GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Show(ModuleName, "Couldn't find your inventory window.")),
             }, Loader, _iconCache, LoadImage(@"textures\InventoryEmblem.png"), LoadImage(@"textures\DepositMaterials.png"), _overlay);
+            _overlay.CursorNearGrid += _watcher.CursorCameNear;
             _watcher.Start();
 
             _cornerIcon = new RegisteredCornerIcon(ModuleParameters.Manifest, _registerCornerIcon, _icon32, _iconHover32,
@@ -715,6 +716,7 @@ namespace Bytex.InventoryCleanup
         private void UseWiki_SettingChanged(object sender, ValueChangedEventArgs<bool> e)
         {
             // After a load already running, which may have read the setting before it changed.
+            if (Loader.Current != null) _ = Loader.RefreshAsync(wait: true);
         }
 
         private void Api_SubtokenUpdated(object sender, ValueEventArgs<IEnumerable<TokenPermission>> e) =>

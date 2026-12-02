@@ -53,6 +53,15 @@ namespace Bytex.InventoryCleanup.Overlay
         private int _size;
         // Slots checked to choose the layout and scroll.
         private const int LayoutSamples = 12;
+        // A layout whose checked slots all agree, at least this many, is taken at once.
+        private const int SureLayoutTested = 3;
+        // Scoring a layout: a slot's icon matching counts 1 (else -1), an empty slot where one's predicted this, a
+        // filled one where it's predicted empty this against; the last layout gets this on top, to win a tie.
+        private const double EmptyAgrees = 0.25, EmptyButItem = 0.5, LastLayoutBonus = 0.5;
+        // The best layout is taken only with a score of at least this, and this share of the slots checked.
+        private const double MinLayoutScore = 1.5, MinLayoutShare = 0.5;
+        // At the guessed place and size, the right icon scores 0.03–0.15 and others 0.59 or more: over this, it's not it.
+        private const double QuickReject = 0.4;
         // Nearest candidates by summary that are checked properly.
         private const int Shortlist = 4;
         private const int SignatureCells = 6;
@@ -123,15 +132,16 @@ namespace Bytex.InventoryCleanup.Overlay
 
                     var memo = MemoAt(bounds);
                     var predicted = layout?[r]?.ElementAtOrDefault(c);
-                    if (predicted != null && !predicted.IsEmpty && iconOf(predicted.ItemId) is BgraImage icon
-                        && ScoreSlot(image, memo, predicted.ItemId, icon, cx, cy, iconSize) <= Tolerance)
+                    var predictedIcon = predicted == null || predicted.IsEmpty ? null : iconOf(predicted.ItemId);
+                    if (predictedIcon != null && ScoreSlot(image, memo, predicted.ItemId, predictedIcon, cx, cy, iconSize) <= Tolerance)
                     {
                         if (predicted.Verdict != null)
                             marks.Add(new Mark { Bounds = bounds, Verdict = predicted.Verdict, Name = NameOf(candidates, predicted.ItemId) });
                         continue;
                     }
 
-                    mismatches++;
+                    // An item whose icon is still loading isn't one the API got wrong.
+                    if (predictedIcon != null || predicted == null || predicted.IsEmpty) mismatches++;
                     var found = Identify(image, memo, cx, cy, iconSize, candidates);
                     if (found?.Verdict == null) continue;
                     var alike = candidates.Where(k => k.AssetId == found.AssetId && k.ItemId != found.ItemId && k.Verdict != null
@@ -176,28 +186,38 @@ namespace Bytex.InventoryCleanup.Overlay
             double bestScore = double.MinValue;
             int bestTested = 0;
 
-            foreach (bool shown in new[] { true, false })
+            // Every layout that fits, the likeliest first: the last one's bag mode, scrolled the least from it (after a
+            // scroll the inventory is usually a few rows from where it was).
+            var models = new Dictionary<bool, List<ModelRow>> { [true] = Model(character, columns, true), [false] = Model(character, columns, false) };
+            var last = _lastLayout;
+            var tries = models.SelectMany(m => Enumerable.Range(0, Math.Max(0, m.Value.Count - grid.Rows.Count + 1)).Select(offset => (shown: m.Key, offset)))
+                .OrderBy(k => last is var (s, _, _) && s == k.shown ? 0 : 1)
+                .ThenBy(k => last is var (_, _, o) ? Math.Abs(k.offset - o) : k.offset);
+            foreach (var (shown, offset) in tries)
             {
-                var model = Model(character, columns, shown);
-                for (int offset = 0; offset + grid.Rows.Count <= model.Count; offset++)
+                var model = models[shown];
+                if (!Fits(grid, model, offset, shown)) continue;
+                var rows = model.Skip(offset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
+                var (score, tested, wrong) = ScoreLayout(image, grid, iconSize, rows, iconOf);
+                // Every slot checked agrees, and enough were: taken without trying the rest.
+                if (tested >= SureLayoutTested && wrong == 0)
                 {
-                    if (!Fits(grid, model, offset, shown)) continue;
-                    var rows = model.Skip(offset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
-                    var (score, tested, _) = ScoreLayout(image, grid, iconSize, rows, iconOf);
-                    // The last layout wins a tie: the inventory rarely changes between looks.
-                    if (_lastLayout == (shown, columns, offset)) score += 0.5;
-                    if (score > bestScore)
-                    {
-                        bestScore = score;
-                        best = rows;
-                        bestKey = (shown, columns, offset);
-                        bestTested = tested;
-                    }
+                    _lastLayout = (shown, columns, offset);
+                    return rows;
+                }
+                // The last layout wins a tie: the inventory rarely changes between looks.
+                if (_lastLayout == (shown, columns, offset)) score += LastLayoutBonus;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = rows;
+                    bestKey = (shown, columns, offset);
+                    bestTested = tested;
                 }
             }
 
             // Most of the slots checked must match; with no icons to check, only a layout that alone fits is taken.
-            if (best == null || bestTested > 0 && bestScore < Math.Max(1.5, bestTested * 0.5))
+            if (best == null || bestTested > 0 && bestScore < Math.Max(MinLayoutScore, bestTested * MinLayoutShare))
             {
                 _lastLayout = null;
                 return null;
@@ -303,21 +323,27 @@ namespace Bytex.InventoryCleanup.Overlay
                 bool empty = grid.Rows[r].Empty[c];
                 if (predicted.IsEmpty)
                 {
-                    score += empty ? 0.25 : -0.25;
+                    score += empty ? EmptyAgrees : -EmptyAgrees;
                     if (!empty) wrong++;
                     continue;
                 }
                 if (empty)
                 {
-                    score -= 0.5;
+                    score -= EmptyButItem;
                     wrong++;
                     continue;
                 }
                 var icon = iconOf(predicted.ItemId);
                 if (icon == null) continue;
                 var bounds = grid.SlotBounds(r, c);
-                double match = ScoreSlot(image, MemoAt(bounds), predicted.ItemId, icon, bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, iconSize);
-                bool matches = match <= Tolerance;
+                int cx = bounds.X + bounds.Width / 2, cy = bounds.Y + bounds.Height / 2;
+                var memo = MemoAt(bounds);
+                // A wrong layout's icons are far off: one score where it should be says so, without trying every place
+                // and size around it (which only a near miss needs).
+                bool matches = (memo == null || !memo.Scores.ContainsKey(predicted.ItemId))
+                               && IconFinder.ScoreAt(image, icon, cx, cy, _size > 0 ? _size : iconSize) > QuickReject
+                    ? false
+                    : ScoreSlot(image, memo, predicted.ItemId, icon, cx, cy, iconSize) <= Tolerance;
                 score += matches ? 1 : -1;
                 if (!matches) wrong++;
                 tested++;

@@ -77,8 +77,8 @@ namespace Bytex.InventoryCleanup.Overlay
 
         /// <summary>
         /// A picture made ready for reading: its brightness worked out once, for <see cref="Read(Picture, int, int, SlotGridOnScreen)"/>
-        /// and <see cref="Check"/> on the same look. Its buffer is reused by the next picture made on the same thread,
-        /// so only the latest one can be read.
+        /// and <see cref="Check"/> on the same look. Its buffer is reused by the next picture made, so only the latest
+        /// one can be read.
         /// </summary>
         public sealed class Picture
         {
@@ -93,9 +93,21 @@ namespace Bytex.InventoryCleanup.Overlay
             {
                 Image = image;
                 IconSize = iconSize;
-                Grey = new Grey(image, Math.Max(1, (int)Math.Round((iconSize + FrameInset * 2) / 33.0)), regionLeft, regionTop);
+                Grey = new Grey(image, LineWidth(iconSize), regionLeft, regionTop);
             }
         }
+
+        // A slot frame's lines are about this many times thinner than the frame (2 px at 1080p Larger, 66 px frames).
+        private const double FramePerLine = 33.0;
+
+        /// <summary>The width of a slot frame's lines, for icons of this size: how far either side the line test looks.</summary>
+        private static int LineWidth(int iconSize) => Math.Max(1, (int)Math.Round((iconSize + FrameInset * 2) / FramePerLine));
+
+        /// <summary>
+        /// Lets go of the buffers the brightness is worked out in (many megabytes at high resolutions): for when the
+        /// watcher stops. The next picture makes them again.
+        /// </summary>
+        public static void ReleaseBuffers() => Grey.Release();
 
         /// <param name="firstX">The first visible slot's centre (<see cref="InventorySpot.X"/>), in the picture.</param>
         /// <param name="iconSize">The icon's expected size in pixels (<see cref="InventorySpot.ExpectedIconSize"/>).</param>
@@ -104,6 +116,8 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <param name="regionLeft">Left of this (and above <paramref name="regionTop"/>) nothing is read: the inventory's
         /// grid is right of and below its emblem.</param>
         /// <returns>The grid, or null if no slot frame was found where the first slot should be.</returns>
+        /// <remarks>Not used by the watcher, which makes a <see cref="Picture"/> once a look: kept for trying the reading
+        /// on saved screenshots outside the game.</remarks>
         public static SlotGridOnScreen Read(BgraImage image, int firstX, int firstY, int iconSize,
             SlotGridOnScreen previous = null, int regionLeft = 0, int regionTop = 0) =>
             Read(new Picture(image, iconSize, regionLeft, regionTop), firstX, firstY, previous);
@@ -141,14 +155,19 @@ namespace Bytex.InventoryCleanup.Overlay
         /// heading, found as <see cref="Read(Picture, int, int, SlotGridOnScreen)"/> finds rows: the window made taller
         /// shows more rows without changing any of the grid's own pixels.
         /// </summary>
-        public static bool MoreBelow(Picture picture, SlotGridOnScreen grid)
+        /// <remarks>Only the strip it searches is read, so a look that finds nothing else changed stays cheap.</remarks>
+        public static bool MoreBelow(BgraImage image, int iconSize, SlotGridOnScreen grid)
         {
             if (grid.Rows.Count == 0 || grid.ColumnLefts.Count == 0) return false;
-            var grey = picture.Grey;
-            int height = picture.Image.Height;
+            int height = image.Height;
             int step = (int)Math.Round(grid.Pitch);
             int left = grid.ColumnLefts[0], y = grid.Rows[grid.Rows.Count - 1].Top + step;
             if (y + grid.Frame >= height - 1) return false;
+            // The first column, a frame's width and the search's slack either side, from just above the next row down
+            // past where FindBelow looks (two and a half rows, and a frame).
+            int margin = LineWidth(iconSize) + CheckSlack + 1;
+            var grey = new Grey(image, LineWidth(iconSize), left - margin, y - margin,
+                left + grid.Frame + margin, y + step * 3 + grid.Frame + margin, small: true);
             if (grey.BestNear(left, y, grid.Frame, CheckSlack).spot != null) return true;
             return FindBelow(grey, left, y, grid.Frame, step, height) != null;
         }
@@ -344,12 +363,21 @@ namespace Bytex.InventoryCleanup.Overlay
         }
 
         /// <summary>
-        /// The picture's brightness right of and below a corner (the rest isn't read), worked out once, with the tests on
-        /// it. Coordinates are the picture's. The buffer is kept for the next look: the watcher reads one grid at a time.
+        /// The picture's brightness right of and below a corner (and, for a strip, left of and above another; the rest
+        /// isn't read), worked out once, with the tests on it. Coordinates are the picture's. The buffer is kept for the
+        /// next look: the watcher reads one grid at a time.
         /// </summary>
         internal sealed class Grey
         {
-            [ThreadStatic] private static float[] _buffer;
+            // Kept between looks, as the watcher reads one picture at a time: the region right of and below the emblem,
+            // and the small strip MoreBelow reads, each in its own so one doesn't spoil the other.
+            private static float[] _buffer, _smallBuffer;
+            private static readonly object BufferLock = new object();
+
+            public static void Release()
+            {
+                lock (BufferLock) _buffer = _smallBuffer = null;
+            }
 
             private readonly float[] _grey;
             // The part worked out: from (_x0, _y0) to the picture's right and bottom edges.
@@ -357,18 +385,31 @@ namespace Bytex.InventoryCleanup.Overlay
             // How far either side of a frame's edge the line test looks: the frame lines' width.
             private readonly int _d;
 
-            public Grey(BgraImage image, int lineWidth, int left = 0, int top = 0)
+            /// <param name="right">Right of this (and below <paramref name="bottom"/>) nothing is read either; -1: the picture's edges.</param>
+            /// <param name="small">A small strip, in a buffer of its own, so a whole picture made this look stays readable.</param>
+            public Grey(BgraImage image, int lineWidth, int left = 0, int top = 0, int right = -1, int bottom = -1, bool small = false)
             {
                 _x0 = Math.Max(0, Math.Min(left, image.Width - 1));
                 _y0 = Math.Max(0, Math.Min(top, image.Height - 1));
-                _right = image.Width;
-                _bottom = image.Height;
+                _right = right < 0 ? image.Width : Math.Max(_x0 + 1, Math.Min(right, image.Width));
+                _bottom = bottom < 0 ? image.Height : Math.Max(_y0 + 1, Math.Min(bottom, image.Height));
                 _w = _right - _x0;
                 _h = _bottom - _y0;
                 _d = lineWidth;
                 int length = _w * _h;
-                if (_buffer == null || _buffer.Length < length) _buffer = new float[length];
-                _grey = _buffer;
+                lock (BufferLock)
+                {
+                    if (small)
+                    {
+                        if (_smallBuffer == null || _smallBuffer.Length < length) _smallBuffer = new float[length];
+                        _grey = _smallBuffer;
+                    }
+                    else
+                    {
+                        if (_buffer == null || _buffer.Length < length) _buffer = new float[length];
+                        _grey = _buffer;
+                    }
+                }
                 var p = image.Pixels;
                 for (int y = 0; y < _h; y++)
                 {
