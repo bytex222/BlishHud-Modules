@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Blish_HUD;
@@ -38,6 +37,8 @@ namespace Bytex.InventoryCleanup.Data
         private const string CollectionsFile = "cache-collections.json";
         private CacheFile<Dictionary<int, List<RecipeUse>>> _recipes;
         private readonly Dictionary<int, (Price price, DateTime atUtc)> _prices = new Dictionary<int, (Price, DateTime)>();
+        // Item ids the API didn't know this session.
+        private readonly HashSet<int> _unknownItems = new HashSet<int>();
 
         public GameData(string directory, RateLimitedHttp web)
         {
@@ -57,15 +58,20 @@ namespace Bytex.InventoryCleanup.Data
             if (_items == null || _items.Language != language)
                 _items = Load<Dictionary<int, ItemInfo>>(file, language, ItemsMaxAge, buildMatters: false) ?? New(new Dictionary<int, ItemInfo>(), language);
 
-            var missing = ids.Where(id => id > 0).Distinct().Where(id => !_items.Data.ContainsKey(id)).ToList();
+            var missing = ids.Where(id => id > 0).Distinct().Where(id => !_items.Data.ContainsKey(id) && !_unknownItems.Contains(id)).ToList();
             if (missing.Count > 0)
             {
-                foreach (var page in Pages(missing))
+                var pages = await Task.WhenAll(Pages(missing).Select(page =>
+                    TryGetAsync<List<ItemInfo>>($"{Api}items?ids={string.Join(",", page)}&lang={language}", ct)));
+                int added = 0;
+                foreach (var item in pages.Where(p => p != null).SelectMany(p => p))
                 {
-                    var found = await TryGetAsync<List<ItemInfo>>($"{Api}items?ids={string.Join(",", page)}&lang={language}", ct);
-                    foreach (var item in found ?? new List<ItemInfo>()) _items.Data[item.Id] = item;
+                    _items.Data[item.Id] = item;
+                    added++;
                 }
-                Save(file, _items);
+                // Ids the API doesn't know (removed items): not asked again this session, nor saved each time.
+                foreach (int id in missing.Where(id => !_items.Data.ContainsKey(id))) _unknownItems.Add(id);
+                if (added > 0) Save(file, _items);
             }
 
             var result = new Dictionary<int, ItemInfo>();
@@ -93,18 +99,19 @@ namespace Bytex.InventoryCleanup.Data
             var now = DateTime.UtcNow;
             var wanted = ids.Where(id => id > 0).Distinct().ToList();
             var stale = wanted.Where(id => !_prices.TryGetValue(id, out var p) || now - p.atUtc > PricesMaxAge).ToList();
-            foreach (var page in Pages(stale))
+            var pages = Pages(stale).ToList();
+            var answers = await Task.WhenAll(pages.Select(page =>
+                TryGetAsync<List<PriceDto>>($"{Api}commerce/prices?ids={string.Join(",", page)}", ct)));
+            for (int i = 0; i < pages.Count; i++)
             {
-                var found = await TryGetAsync<List<PriceDto>>($"{Api}commerce/prices?ids={string.Join(",", page)}", ct);
                 var got = new HashSet<int>();
-                foreach (var price in found ?? new List<PriceDto>())
+                foreach (var price in answers[i] ?? new List<PriceDto>())
                 {
                     _prices[price.Id] = (new Price { Buy = price.Buys?.UnitPrice ?? 0, Sell = price.Sells?.UnitPrice ?? 0 }, now);
                     got.Add(price.Id);
                 }
-                // Not traded: remembered too, so it isn't asked again for a while.
-                if (found != null)
-                    foreach (int id in page.Where(id => !got.Contains(id))) _prices[id] = (null, now);
+                // Not traded (a page of only those answers 404): remembered too, so it isn't asked again for a while.
+                foreach (int id in pages[i].Where(id => !got.Contains(id))) _prices[id] = (null, now);
             }
 
             var result = new Dictionary<int, Price>();
@@ -123,6 +130,23 @@ namespace Bytex.InventoryCleanup.Data
                 _static = Load<StaticData>(file, language, StaticMaxAge, buildMatters: true);
             if (_static != null) return _static.Data;
 
+            try
+            {
+                return await FetchStaticAsync(file, language, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // The API is down: the last data, however old, is better than no advice at all.
+                var old = Load<StaticData>(file, language, TimeSpan.MaxValue, buildMatters: false);
+                if (old == null) throw;
+                Logger.Warn(ex, $"Couldn't fetch the game data; using what was saved {old.SavedUtc.ToLocalTime():g}.");
+                _static = old;
+                return old.Data;
+            }
+        }
+
+        private async Task<StaticData> FetchStaticAsync(string file, string language, CancellationToken ct)
+        {
             var data = new StaticData();
 
             // Small lists, fetched together (a few at a time: RateLimitedHttp).
@@ -197,20 +221,22 @@ namespace Bytex.InventoryCleanup.Data
         public async Task<Dictionary<int, List<RecipeUse>>> RecipesUsingAsync(IEnumerable<int> ids, CancellationToken ct)
         {
             const string file = "cache-recipes.json";
-            if (_recipes == null || IsStale(_recipes, StaticMaxAge, buildMatters: true))
-                _recipes = Load<Dictionary<int, List<RecipeUse>>>(file, "", StaticMaxAge, buildMatters: true) ?? New(new Dictionary<int, List<RecipeUse>>(), "");
+            // A game update rarely changes which recipes use an item, so only age matters (a new item's are fetched when seen).
+            if (_recipes == null || IsStale(_recipes, StaticMaxAge, buildMatters: false))
+                _recipes = Load<Dictionary<int, List<RecipeUse>>>(file, "", StaticMaxAge, buildMatters: false) ?? New(new Dictionary<int, List<RecipeUse>>(), "");
 
             var missing = ids.Where(id => id > 0).Distinct().Where(id => !_recipes.Data.ContainsKey(id)).ToList();
             if (missing.Count > 0)
             {
+                // One search per item, all asked together (RateLimitedHttp keeps it within the API's limit).
+                var searches = await Task.WhenAll(missing.Select(id => TryGetAsync<List<int>>($"{Api}recipes/search?input={id}", ct)));
                 var recipeIds = new Dictionary<int, List<int>>();
-                foreach (int id in missing)
-                    recipeIds[id] = await TryGetAsync<List<int>>($"{Api}recipes/search?input={id}", ct) ?? new List<int>();
+                for (int i = 0; i < missing.Count; i++) recipeIds[missing[i]] = searches[i] ?? new List<int>();
 
                 var recipes = new Dictionary<int, RecipeUse>();
-                foreach (var page in Pages(recipeIds.Values.SelectMany(r => r).Distinct().ToList()))
-                    foreach (var recipe in await TryGetAsync<List<RecipeUse>>($"{Api}recipes?ids={string.Join(",", page)}", ct) ?? new List<RecipeUse>())
-                        recipes[recipe.Id] = recipe;
+                var found = await Task.WhenAll(Pages(recipeIds.Values.SelectMany(r => r).Distinct().ToList()).Select(page =>
+                    TryGetAsync<List<RecipeUse>>($"{Api}recipes?ids={string.Join(",", page)}", ct)));
+                foreach (var recipe in found.Where(p => p != null).SelectMany(p => p)) recipes[recipe.Id] = recipe;
 
                 foreach (var entry in recipeIds)
                     _recipes.Data[entry.Key] = entry.Value.Where(recipes.ContainsKey).Select(r => recipes[r]).ToList();
@@ -280,10 +306,7 @@ namespace Bytex.InventoryCleanup.Data
 
         // ---- HTTP ----
 
-        private static IEnumerable<List<int>> Pages(List<int> ids)
-        {
-            for (int start = 0; start < ids.Count; start += PageSize) yield return ids.Skip(start).Take(PageSize).ToList();
-        }
+        private static IEnumerable<List<int>> Pages(List<int> ids) => Chunks.Of(ids, PageSize);
 
         /// <summary>
         /// The answer, or null if the API had nothing for it (it answers 404 when none of the ids exist, as for prices of

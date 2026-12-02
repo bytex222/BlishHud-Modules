@@ -75,10 +75,14 @@ namespace Bytex.InventoryCleanup.Data
         /// <summary>Search results only: the gear this upgrade or infusion is in; null for an item in a slot of its own.</summary>
         public Slot Parent;
 
-        /// <summary>What to do with it, set by <see cref="Advisor"/>; null for empty slots.</summary>
+        /// <summary>What to do with it, made by <see cref="Advisor"/> and put in place by the loader; null for empty slots.</summary>
         public Verdict Verdict;
 
         public bool IsEmpty => ItemId == 0;
+
+        /// <summary>The upgrades (runes, sigils) and then the infusions in it; none for most items.</summary>
+        public IEnumerable<int> UpgradeIds =>
+            (Upgrades ?? Enumerable.Empty<int>()).Concat(Infusions ?? Enumerable.Empty<int>());
 
         /// <summary>Where it is, for tooltips: "Bank, tab 2", "Aria, bag 1".</summary>
         public string WhereText => EquipSlot != null ? $"{Place.Name}, equipped: {EquipSlots.Label(EquipSlot)}"
@@ -201,8 +205,7 @@ namespace Bytex.InventoryCleanup.Data
         [JsonProperty("color_id")] public int? ColorId { get; set; }
         [JsonProperty("skins")] public List<int> Skins { get; set; }
         [JsonProperty("minipet_id")] public int? MinipetId { get; set; }
-        [JsonProperty("size")] public int? Size { get; set; }
-        [JsonProperty("charges")] public int? Charges { get; set; }
+
     }
 
     /// <summary>Trading Post prices of one item, in copper.</summary>

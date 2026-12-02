@@ -85,6 +85,9 @@ namespace Bytex.InventoryCleanup.UI
         // Set while the window itself puts a search's text in the box, which isn't the player typing.
         private bool _settingText;
         private DateTime _lastAutoRefresh = DateTime.UtcNow;
+        // The status line is written again this often, for its "Read … ago".
+        private static readonly TimeSpan StatusEvery = TimeSpan.FromSeconds(30);
+        private DateTime _statusAt;
 
         public CleanupResult Result => _host.Loader.Current;
 
@@ -158,7 +161,8 @@ namespace Bytex.InventoryCleanup.UI
             _view = new Panel { Parent = _window, Location = new Point(left, _chips.Bottom + 4), Size = new Point(width, area.Height - _chips.Bottom - 4) };
             _chips.Resized += (_, __) => PlaceView();
 
-            _host.Loader.Updated += Loader_Updated;
+            _host.Loader.StatusChanged += Loader_StatusChanged;
+            _host.Loader.ResultChanged += Loader_ResultChanged;
             _host.Overrides.Changed += OnOverridesChanged;
             _host.SavedSearches.Changed += SavedSearches_Changed;
         }
@@ -177,7 +181,7 @@ namespace Bytex.InventoryCleanup.UI
             _window.Show();
             if (_host.FocusSearchOnOpen) FocusSearch();
             var current = Result;
-            if (current == null || current.FromCache || DateTime.UtcNow - current.Account.LoadedUtc > TimeSpan.FromMinutes(2)) _ = _host.Loader.RefreshAsync();
+            if (current == null || current.FromCache || DateTime.UtcNow - current.Account.LoadedUtc > TimeSpan.FromMinutes(Math.Max(1, _host.RefreshMinutes))) _ = _host.Loader.RefreshAsync();
         }
 
         /// <summary>Shows the Search (the one last shown, saved or not), with the cursor in the search box, its text selected.</summary>
@@ -208,7 +212,10 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>Called every frame: while the window is open, reads the account again every Refresh While Open minutes.</summary>
         public void Update()
         {
-            if (!_window.Visible || _host.Loader.Loading) return;
+            if (!_window.Visible) return;
+            // "Read 3 min ago" kept true while the window stays open.
+            if (DateTime.UtcNow - _statusAt >= StatusEvery) SetStatus(StatusText());
+            if (_host.Loader.Loading) return;
             var current = Result;
             var every = TimeSpan.FromMinutes(Math.Max(1, _host.RefreshMinutes));
             if (current == null || DateTime.UtcNow - current.Account.LoadedUtc < every || DateTime.UtcNow - _lastAutoRefresh < every) return;
@@ -216,7 +223,13 @@ namespace Bytex.InventoryCleanup.UI
             _ = _host.Loader.RefreshAsync();
         }
 
-        private void Loader_Updated()
+        /// <summary>Only the status line: rebuilding the view would close any menu, list or tooltip the player has open.</summary>
+        private void Loader_StatusChanged()
+        {
+            if (_window.Visible) SetStatus(StatusText());
+        }
+
+        private void Loader_ResultChanged()
         {
             if (_window.Visible) Rebuild();
         }
@@ -227,17 +240,24 @@ namespace Bytex.InventoryCleanup.UI
 
         private void Rebuild()
         {
-            var result = Result;
-            string problems = result == null ? "" : string.Join(" ", result.Problems);
-            SetStatus(result?.FromCache == true
-                    ? $"Saved list from {result.Account.LoadedUtc.ToLocalTime():g}{(result.HasAdvice ? ", with its advice" : ", no advice yet")}. "
-                      + (!string.IsNullOrEmpty(_host.Loader.Status) ? _host.Loader.Status : _host.Loader.Loading ? "Reading your items again…" : "Refresh to read your items again.")
-                : !string.IsNullOrEmpty(_host.Loader.Status) ? _host.Loader.Status
-                : result == null ? (_host.Loader.CanRead ? "Loading…" : "Add an API key with the account, characters and inventories permissions in Blish HUD's settings.")
-                : $"Read {Ago(result.Account.LoadedUtc)}. {problems}");
-
-            BuildPlaces(result);
+            SetStatus(StatusText());
+            BuildPlaces(Result);
             ShowSelected();
+        }
+
+        /// <summary>The status line: what's loading, or when the list was read and what the data couldn't tell.</summary>
+        private string StatusText()
+        {
+            var result = Result;
+            var loader = _host.Loader;
+            string status = loader.Status;
+            if (result?.FromCache == true)
+                return $"Saved list from {result.Account.LoadedUtc.ToLocalTime():g}{(result.HasAdvice ? ", with its advice" : ", no advice yet")}. "
+                       + (!string.IsNullOrEmpty(status) ? status : loader.Loading ? "Reading your items again…" : "Refresh to read your items again.");
+            if (!string.IsNullOrEmpty(status)) return status;
+            if (result == null)
+                return loader.Loading || loader.CanRead ? "Loading…" : "Add an API key with the account, characters and inventories permissions in Blish HUD's settings.";
+            return $"Read {Ago(result.Account.LoadedUtc)}. {string.Join(" ", result.Problems)}";
         }
 
         /// <summary>
@@ -246,6 +266,8 @@ namespace Bytex.InventoryCleanup.UI
         /// </summary>
         private void SetStatus(string text)
         {
+            _statusAt = DateTime.UtcNow;
+            if (text == _status.Text) return;
             var font = _status.Font;
             int lines = Math.Max(1, LinesControl.Wrap(text, font, _status.Width - 4).Count);
             int height = lines * font.LineHeight + 2;
@@ -732,7 +754,8 @@ namespace Bytex.InventoryCleanup.UI
 
         public void Dispose()
         {
-            _host.Loader.Updated -= Loader_Updated;
+            _host.Loader.StatusChanged -= Loader_StatusChanged;
+            _host.Loader.ResultChanged -= Loader_ResultChanged;
             _host.Overrides.Changed -= OnOverridesChanged;
             _host.SavedSearches.Changed -= SavedSearches_Changed;
             _window.Dispose();

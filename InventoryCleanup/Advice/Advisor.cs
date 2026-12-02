@@ -23,7 +23,7 @@ namespace Bytex.InventoryCleanup.Advice
         public int MaterialStorageSize;
         /// <summary>Refine a material once there are this many.</summary>
         public int RefineAbove = 250;
-        /// <summary>The language the items' names and descriptions are in (en, de, fr, es, zh).</summary>
+        /// <summary>The API's language the items' names and descriptions are in (en, de, fr, es, zh; Korean gets en).</summary>
         public string Language = "en";
     }
 
@@ -46,13 +46,14 @@ namespace Bytex.InventoryCleanup.Advice
     /// <summary>
     /// Decides what to do with every item the account has, from the data alone: the API's item details and flags,
     /// Trading Post prices, the account's unlocks and collections, material storage, recipes, and the wiki's salvage,
-    /// festival and recipe data. Sets each slot's <see cref="Slot.Verdict"/>. The first rule that applies decides.
+    /// festival and recipe data. Makes each slot's verdict (<see cref="Advise"/>). The first rule that applies decides.
     /// </summary>
     internal sealed class Advisor
     {
         // The Trading Post keeps 15 %: a 5 % listing fee and a 10 % exchange fee, also when selling to a buy order.
         private const double AfterFees = 0.85;
-        private const int Ectoplasm = 19721;
+        /// <summary>Glob of Ectoplasm, which rare and exotic gear salvages into.</summary>
+        internal const int Ectoplasm = 19721;
         // Rare and exotic gear of level 68 and up gives a Glob of Ectoplasm this often (gw2stacks' figure).
         private const double EctoPerSalvage = 0.875;
         private const int MinEctoLevel = 68;
@@ -69,6 +70,7 @@ namespace Bytex.InventoryCleanup.Advice
         private readonly Dictionary<int, int> _stored = new Dictionary<int, int>();
         private readonly Dictionary<int, int> _totals = new Dictionary<int, int>();
         private readonly int _storageSize;
+        private readonly Dictionary<Slot, Verdict> _verdicts = new Dictionary<Slot, Verdict>();
 
         private Advisor(AdviceInput input)
         {
@@ -88,27 +90,36 @@ namespace Bytex.InventoryCleanup.Advice
                 : Math.Max(250, (int)Math.Ceiling(largest / 250.0) * 250);
         }
 
-        /// <summary>Sets every slot's verdict.</summary>
-        public static void Advise(AdviceInput input)
+        /// <summary>
+        /// Every slot's verdict, by slot (none for an empty slot or an item without details). The slots themselves aren't
+        /// touched: the caller puts the verdicts in place all at once, so nothing shown ever has half-made advice.
+        /// </summary>
+        public static Dictionary<Slot, Verdict> Advise(AdviceInput input)
         {
             var advisor = new Advisor(input);
+            var verdicts = advisor._verdicts;
             foreach (var slot in input.Account.AllSlots)
             {
-                if (slot.IsEmpty || !input.Items.TryGetValue(slot.ItemId, out var item))
-                {
-                    slot.Verdict = null;
-                    continue;
-                }
-                slot.Verdict = advisor.Decide(item, slot);
-                advisor.AddValues(slot.Verdict, item, slot);
-                advisor.AddNotes(slot.Verdict, item, slot);
+                if (slot.IsEmpty || !input.Items.TryGetValue(slot.ItemId, out var item)) continue;
+                var verdict = advisor.Decide(item, slot);
+                advisor.AddValues(verdict, item, slot);
+                advisor.AddNotes(verdict, item, slot);
+                verdicts[slot] = verdict;
             }
             advisor.AdviseStacks();
             // A bound item's reason starts with how it's bound, as that limits what can be done with it.
-            foreach (var slot in input.Account.AllSlots)
-                if (slot.Verdict != null && !slot.Verdict.Chosen && input.Items.TryGetValue(slot.ItemId, out var item)
-                    && Bindings.Bound(slot, item) is string bound)
-                    slot.Verdict.Reason = $"{bound.Replace("Bound", "bound")}. {slot.Verdict.Reason}";
+            foreach (var entry in verdicts)
+                if (!entry.Value.Chosen && input.Items.TryGetValue(entry.Key.ItemId, out var item)
+                    && Bindings.Bound(entry.Key, item) is string bound)
+                    entry.Value.Reason = $"{bound.Replace("Bound", "bound")}. {entry.Value.Reason}";
+            return verdicts;
+        }
+
+        /// <summary>Puts the verdicts in their slots; slots without one get none. On the update thread, for what's shown.</summary>
+        public static void Apply(AccountSnapshot account, Dictionary<Slot, Verdict> verdicts)
+        {
+            foreach (var slot in account.AllSlots)
+                slot.Verdict = verdicts.TryGetValue(slot, out var verdict) ? verdict : null;
         }
 
         // ---- The rules ----
@@ -144,7 +155,7 @@ namespace Bytex.InventoryCleanup.Advice
         private Verdict Armory(ItemInfo item, Slot slot)
         {
             if (!_in.Static.ArmoryMax.TryGetValue(item.Id, out int max)) return null;
-            if (!_in.Account.HasUnlocks || _in.Account.Unlocks.Failed.Contains("Legendary Armory"))
+            if (!_in.Account.HasUnlocks || _in.Account.Unlocks.Failed.Contains(AccountUnlocks.Kinds.Armory))
                 return new Verdict(AdviceKind.Keep, "A Legendary Armory item. Allow the unlocks permission to check whether it's in your armory.");
             _in.Account.Unlocks.Armory.TryGetValue(item.Id, out int have);
             if (have < max)
@@ -167,17 +178,17 @@ namespace Bytex.InventoryCleanup.Advice
                     case "CraftingRecipe":
                         what = "a crafting recipe";
                         var recipes = new[] { details.RecipeId ?? 0 }.Concat(details.ExtraRecipeIds ?? new List<int>()).Where(r => r > 0).ToList();
-                        if (Known("recipes") && recipes.Count > 0) unlocked = recipes.All(unlocks.Recipes.Contains);
+                        if (Known(AccountUnlocks.Kinds.Recipes) && recipes.Count > 0) unlocked = recipes.All(unlocks.Recipes.Contains);
                         break;
                     case "Dye":
                         what = "a dye";
-                        if (Known("dyes") && details.ColorId is int color) unlocked = unlocks.Dyes.Contains(color);
+                        if (Known(AccountUnlocks.Kinds.Dyes) && details.ColorId is int color) unlocked = unlocks.Dyes.Contains(color);
                         break;
                     default:
                         if (details.Skins != null && details.Skins.Count > 0)
                         {
                             what = details.Skins.Count == 1 ? "a skin" : "skins";
-                            if (Known("skins")) unlocked = details.Skins.All(unlocks.Skins.Contains);
+                            if (Known(AccountUnlocks.Kinds.Skins)) unlocked = details.Skins.All(unlocks.Skins.Contains);
                         }
                         else
                         {
@@ -192,19 +203,19 @@ namespace Bytex.InventoryCleanup.Advice
             else if (item.Type == "MiniPet" && details?.MinipetId is int mini)
             {
                 what = "a miniature";
-                if (Known("miniatures")) unlocked = unlocks.Minis.Contains(mini);
+                if (Known(AccountUnlocks.Kinds.Minis)) unlocked = unlocks.Minis.Contains(mini);
             }
 
             if (_in.Static.Unlocks.TryGetValue(item.Id, out var unlock) && unlocked == null)
             {
                 (what, unlocked) = unlock.Kind switch
                 {
-                    UnlockKind.Mini => ("a miniature", Known("miniatures") ? unlocks.Minis.Contains(unlock.Id) : (bool?)null),
-                    UnlockKind.Novelty => ("a novelty", Known("novelties") ? unlocks.Novelties.Contains(unlock.Id) : (bool?)null),
-                    UnlockKind.Glider => ("a glider", Known("gliders") ? unlocks.Gliders.Contains(unlock.Id) : (bool?)null),
-                    UnlockKind.MailCarrier => ("a mail carrier", Known("mail carriers") ? unlocks.MailCarriers.Contains(unlock.Id) : (bool?)null),
-                    UnlockKind.Finisher => ("a finisher", Known("finishers") ? unlocks.Finishers.Contains(unlock.Id) : (bool?)null),
-                    UnlockKind.Outfit => ("an outfit", Known("outfits") ? unlocks.Outfits.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Mini => ("a miniature", Known(AccountUnlocks.Kinds.Minis) ? unlocks.Minis.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Novelty => ("a novelty", Known(AccountUnlocks.Kinds.Novelties) ? unlocks.Novelties.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Glider => ("a glider", Known(AccountUnlocks.Kinds.Gliders) ? unlocks.Gliders.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.MailCarrier => ("a mail carrier", Known(AccountUnlocks.Kinds.MailCarriers) ? unlocks.MailCarriers.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Finisher => ("a finisher", Known(AccountUnlocks.Kinds.Finishers) ? unlocks.Finishers.Contains(unlock.Id) : (bool?)null),
+                    UnlockKind.Outfit => ("an outfit", Known(AccountUnlocks.Kinds.Outfits) ? unlocks.Outfits.Contains(unlock.Id) : (bool?)null),
                     _ => (what, unlocked),
                 };
             }
@@ -310,7 +321,7 @@ namespace Bytex.InventoryCleanup.Advice
         private Verdict Extract(ItemInfo item, Slot slot)
         {
             if (!item.IsEquipment) return null;
-            var upgrades = (slot.Upgrades ?? new List<int>()).Concat(slot.Infusions ?? new List<int>()).ToList();
+            var upgrades = slot.UpgradeIds.ToList();
             if (upgrades.Count == 0) return null;
             int value = 0;
             var worth = new List<string>();
@@ -626,8 +637,8 @@ namespace Bytex.InventoryCleanup.Advice
         private void AdviseStacks()
         {
             var groups = _in.Account.AllSlots
-                .Where(s => !s.IsEmpty && s.Place.Kind != PlaceKind.Materials && s.Verdict != null && !s.Verdict.Chosen
-                            && (s.Verdict.Advice == AdviceKind.Keep || s.Verdict.Advice == AdviceKind.NoAdvice || s.Verdict.Advice == AdviceKind.PlayToUse))
+                .Where(s => !s.IsEmpty && s.Place.Kind != PlaceKind.Materials && _verdicts.TryGetValue(s, out var v) && !v.Chosen
+                            && (v.Advice == AdviceKind.Keep || v.Advice == AdviceKind.NoAdvice || v.Advice == AdviceKind.PlayToUse))
                 .Where(s => _in.Items.TryGetValue(s.ItemId, out var item) && Stackable(item))
                 // Bound to a character, it can't move to another.
                 .GroupBy(s => (s.ItemId, s.Binding == "Character" ? s.BoundTo : null));
@@ -644,12 +655,13 @@ namespace Bytex.InventoryCleanup.Advice
                 foreach (var slot in partial.Skip(1))
                 {
                     string places = string.Join(", ", partial.Select(s => s.Place.Name).Distinct());
-                    slot.Verdict = new Verdict(AdviceKind.Stack,
+                    var was = _verdicts[slot];
+                    _verdicts[slot] = new Verdict(AdviceKind.Stack,
                         $"{slots.Count} stacks of it ({total:N0} in all) in {places}: put them together with the {keeper.Count} in {keeper.Place.Name} to free {slots.Count - needed} {(slots.Count - needed == 1 ? "slot" : "slots")}.")
                     {
-                        Vendor = slot.Verdict.Vendor,
-                        TradingPost = slot.Verdict.TradingPost,
-                        Notes = slot.Verdict.Notes,
+                        Vendor = was.Vendor,
+                        TradingPost = was.TradingPost,
+                        Notes = was.Notes,
                     };
                 }
             }

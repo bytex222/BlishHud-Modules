@@ -30,9 +30,14 @@ namespace Bytex.InventoryCleanup.Data
         // than a few of those in one query.
         private const int UsesBatch = 4;
 
+        // Kept per item: recipe uses and container contents (the tooltip shows a few).
+        private const int MaxUses = 20, MaxContents = 30;
+
         private readonly string _path;
         private readonly RateLimitedHttp _web;
         private CacheFile _cache;
+        // Something was fetched since the cache file was last saved (or the file is new).
+        private bool _changed;
 
         /// <summary>The last fetch failed (the wiki couldn't be reached); the advice says so.</summary>
         public bool Unreachable { get; private set; }
@@ -67,25 +72,26 @@ namespace Bytex.InventoryCleanup.Data
             var wanted = ids.Where(id => id > 0).Distinct().ToList();
             try
             {
+                // Batches go out together; RateLimitedHttp keeps it to a couple at a time for the wiki.
                 var missing = wanted.Where(id => !_cache.Items.ContainsKey(id)).ToList();
-                foreach (var batch in Batches(missing)) await FetchPropertiesAsync(batch, ct);
+                await Task.WhenAll(Batches(missing).Select(batch => FetchPropertiesAsync(batch, ct)));
 
                 // Recipe uses and contents are looked up by page, once per item.
                 var needUses = wanted.Where(id => usedInFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.UsedIn == null)
                     .Select(id => _cache.Items[id]).ToList();
-                foreach (var batch in Batches(needUses, UsesBatch)) await OneBatchAsync(() => FetchUsesAsync(batch, ct), batch.Count, "recipe uses");
-
                 var needContents = wanted.Where(id => contentsFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.Contents == null)
                     .Select(id => _cache.Items[id]).ToList();
-                foreach (var batch in Batches(needContents, UsesBatch)) await OneBatchAsync(() => FetchContentsAsync(batch, ct), batch.Count, "contents");
-
                 // The game ids of what salvaging gives, to price it.
                 var materialPages = wanted.Select(id => _cache.Items.TryGetValue(id, out var w) ? w : null)
                     .Where(w => w?.SalvagesInto != null).SelectMany(w => w.SalvagesInto)
                     .Distinct().Where(p => !_cache.PageIds.ContainsKey(p)).ToList();
-                foreach (var batch in Batches(materialPages)) await FetchPageIdsAsync(batch, ct);
 
-                if (_cache.Salvage == null) await OneBatchAsync(() => FetchSalvageRulesAsync(ct), 1, "salvage rules");
+                var work = Batches(needUses, UsesBatch).Select(batch => OneBatchAsync(() => FetchUsesAsync(batch, ct), batch.Count, "recipe uses", () => batch.ForEach(i => i.UsedIn = new List<string>())))
+                    .Concat(Batches(needContents, UsesBatch).Select(batch => OneBatchAsync(() => FetchContentsAsync(batch, ct), batch.Count, "contents", () => batch.ForEach(i => i.Contents = new List<string>()))))
+                    .Concat(Batches(materialPages).Select(batch => FetchPageIdsAsync(batch, ct)))
+                    .ToList();
+                if (_cache.Salvage == null) work.Add(OneBatchAsync(() => FetchSalvageRulesAsync(ct), 1, "salvage rules"));
+                await Task.WhenAll(work);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -93,11 +99,12 @@ namespace Bytex.InventoryCleanup.Data
             }
             catch (Exception ex)
             {
-                // The wiki only adds detail; what was fetched is still used.
+                // The wiki only adds detail; what was fetched is still used. What wasn't stays unknown, to be asked
+                // again next time (each answer is only kept once it's been read whole).
                 Logger.Warn(ex, "Couldn't get item data from the wiki; advising from the API alone.");
                 Unreachable = true;
             }
-            SaveCache();
+            if (_changed) SaveCache();
 
             var result = new Dictionary<int, WikiItem>();
             foreach (int id in wanted)
@@ -106,21 +113,26 @@ namespace Bytex.InventoryCleanup.Data
         }
 
         /// <summary>A material page's game id, for pricing salvage results; 0 if unknown.</summary>
-        public int IdOfPage(string page) => _cache != null && page != null && _cache.PageIds.TryGetValue(page, out int id) ? id : 0;
+        public int IdOfPage(string page)
+        {
+            var cache = _cache;
+            if (cache == null || page == null) return 0;
+            lock (cache) return cache.PageIds.TryGetValue(page, out int id) ? id : 0;
+        }
 
         private async Task FetchPropertiesAsync(List<int> ids, CancellationToken ct)
         {
             var response = await _web.AskWikiAsync(
                 $"[[Has context::Item]][[Has game id::{string.Join("||", ids)}]]" +
                 "|?Has game id|?Salvages into|?Has salvage type|?Is part of collection|?Is for seasonal event|?Is historical|limit=100", ct);
-            foreach (int id in ids) _cache.Items[id] = new WikiItem(); // no page, unless found below
+            var found = ids.ToDictionary(id => id, _ => new WikiItem()); // no page, unless found below
             foreach (var (page, printouts) in Results(response))
             {
                 foreach (int id in Numbers(printouts["Has game id"]))
                 {
-                    if (!ids.Contains(id) || _cache.Items[id].Page != null) continue; // the first page for an id wins
+                    if (!found.TryGetValue(id, out var already) || already.Page != null) continue; // the first page for an id wins
                     string seasonal = Texts(printouts["Is for seasonal event"]).FirstOrDefault();
-                    _cache.Items[id] = new WikiItem
+                    found[id] = new WikiItem
                     {
                         Page = page,
                         SalvagesInto = NullIfEmpty(PageNames(printouts["Salvages into"])),
@@ -131,12 +143,13 @@ namespace Bytex.InventoryCleanup.Data
                     };
                 }
             }
+            Keep(() => { foreach (var entry in found) _cache.Items[entry.Key] = entry.Value; });
         }
 
         private async Task FetchUsesAsync(List<WikiItem> items, CancellationToken ct)
         {
             var byPage = items.ToDictionary(i => i.Page, StringComparer.OrdinalIgnoreCase);
-            foreach (var item in items) item.UsedIn = new List<string>();
+            var uses = items.ToDictionary(i => i, _ => new List<string>());
             var response = await _web.AskWikiAsync(
                 $"[[Has ingredient::{string.Join("||", items.Select(i => i.Page))}]]|?Has ingredient|?Has recipe type|limit=500", ct);
             foreach (var (recipe, printouts) in Results(response))
@@ -148,16 +161,18 @@ namespace Bytex.InventoryCleanup.Data
                 {
                     string name = ingredient["Has ingredient name"]?["item"]?.FirstOrDefault()?["fulltext"]?.Value<string>();
                     if (name == null || !byPage.TryGetValue(name, out var used)) continue;
+                    var list = uses[used];
                     string use = $"{type}: {output}";
-                    if (used.UsedIn.Count < 20 && !used.UsedIn.Contains(use)) used.UsedIn.Add(use);
+                    if (list.Count < MaxUses && !list.Contains(use)) list.Add(use);
                 }
             }
+            Keep(() => { foreach (var entry in uses) entry.Key.UsedIn = entry.Value; });
         }
 
         private async Task FetchContentsAsync(List<WikiItem> items, CancellationToken ct)
         {
             var byPage = items.ToDictionary(i => i.Page, StringComparer.OrdinalIgnoreCase);
-            foreach (var item in items) item.Contents = new List<string>();
+            var contents = items.ToDictionary(i => i, _ => new List<string>());
             var response = await _web.AskWikiAsync(
                 $"[[-Has subobject::{string.Join("||", items.Select(i => i.Page))}]][[Contains item::+]]" +
                 "|?Contains item|?Has contained item chance|?Has contained item quantity|limit=500", ct);
@@ -171,21 +186,33 @@ namespace Bytex.InventoryCleanup.Data
                 string chance = Texts(printouts["Has contained item chance"]).FirstOrDefault();
                 string line = (string.IsNullOrEmpty(quantity) || quantity == "1" ? "" : quantity + " ") + name
                               + (string.IsNullOrEmpty(chance) ? "" : $" ({chance.ToLowerInvariant()})");
-                if (container.Contents.Count < 30) container.Contents.Add(line);
+                var list = contents[container];
+                if (list.Count < MaxContents) list.Add(line);
             }
+            Keep(() => { foreach (var entry in contents) entry.Key.Contents = entry.Value; });
         }
 
         private async Task FetchPageIdsAsync(List<string> pages, CancellationToken ct)
         {
-            foreach (string page in pages) _cache.PageIds[page] = 0;
             var response = await _web.AskWikiAsync($"[[{string.Join("||", pages)}]]|?Has game id|limit=50", ct);
+            var ids = pages.ToDictionary(p => p, _ => 0); // 0: no id, so not asked again
             foreach (var (page, printouts) in Results(response))
             {
                 int id = Numbers(printouts["Has game id"]).FirstOrDefault();
-                if (id > 0) _cache.PageIds[page] = id;
+                if (id > 0) ids[page] = id;
             }
+            Keep(() => { foreach (var entry in ids) _cache.PageIds[entry.Key] = entry.Value; });
         }
 
+        /// <summary>Puts a whole answer in the cache: one at a time, as batches answer together.</summary>
+        private void Keep(Action change)
+        {
+            lock (_cache)
+            {
+                change();
+                _changed = true;
+            }
+        }
         // ---- What ordinary gear salvages into ----
 
         // The page whose "By item type" list says which weapons give logs and which ore.
@@ -224,7 +251,7 @@ namespace Bytex.InventoryCleanup.Data
                 }
             }
             Logger.Debug($"Salvage rules from the wiki: {rules.Materials.Count} materials, {rules.Weapons.Count} weapon types.");
-            _cache.Salvage = rules;
+            Keep(() => _cache.Salvage = rules);
         }
 
         /// <summary>"* Level 0-23 [[weapon]]s and [[heavy armor]]" under the page's Salvaged From heading.</summary>
@@ -283,16 +310,15 @@ namespace Bytex.InventoryCleanup.Data
 
         private static List<string> NullIfEmpty(List<string> list) => list.Count == 0 ? null : list;
 
-        private static IEnumerable<List<T>> Batches<T>(List<T> items, int size = Batch)
-        {
-            for (int start = 0; start < items.Count; start += size) yield return items.Skip(start).Take(size).ToList();
-        }
+        private static IEnumerable<List<T>> Batches<T>(List<T> items, int size = Batch) => Chunks.Of(items, size);
 
         /// <summary>
         /// One query of extra detail: if the wiki refuses it (too complex), only that batch goes without, rather than the
         /// rest of the wiki's data. Network failures still stop the lot.
         /// </summary>
-        private static async Task OneBatchAsync(Func<Task> query, int count, string what)
+        /// <param name="refused">Marks the batch as done without the detail, so a query the wiki always refuses isn't
+        /// asked again at every load.</param>
+        private async Task OneBatchAsync(Func<Task> query, int count, string what, Action refused = null)
         {
             try
             {
@@ -301,6 +327,7 @@ namespace Bytex.InventoryCleanup.Data
             catch (InvalidOperationException ex)
             {
                 Logger.Debug(ex, $"The wiki refused a query for the {what} of {count} items; going without them.");
+                if (refused != null) Keep(refused);
             }
         }
 
@@ -322,14 +349,21 @@ namespace Bytex.InventoryCleanup.Data
             {
                 Logger.Warn(ex, $"Couldn't read {FileName}; fetching it again.");
             }
-            _cache = _cache ?? new CacheFile { Version = CacheVersion, SavedUtc = DateTime.UtcNow };
+            if (_cache == null)
+            {
+                _cache = new CacheFile { Version = CacheVersion, SavedUtc = DateTime.UtcNow };
+                _changed = true;
+            }
         }
 
         private void SaveCache()
         {
             try
             {
-                FileWriter.WriteAtomic(_path, JsonConvert.SerializeObject(_cache, Json.Compact));
+                string text;
+                lock (_cache) text = JsonConvert.SerializeObject(_cache, Json.Compact);
+                FileWriter.WriteAtomic(_path, text);
+                _changed = false;
             }
             catch (Exception ex)
             {

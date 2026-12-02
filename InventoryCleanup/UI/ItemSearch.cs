@@ -160,7 +160,7 @@ namespace Bytex.InventoryCleanup.UI
                         if (slot.IsEmpty || slot.Count == 0 && place.Kind == PlaceKind.Materials || slot.FromArmory) continue;
                         if (Fits(result, slot, query, match) && adviceShown(slot)) results.Hits.Add(slot);
                         // The upgrades and infusions in it, each a result of its own.
-                        foreach (int inside in (slot.Upgrades ?? new List<int>()).Concat(slot.Infusions ?? new List<int>()))
+                        foreach (int inside in slot.UpgradeIds)
                         {
                             var part = new Slot
                             {

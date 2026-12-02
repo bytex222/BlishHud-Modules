@@ -6,6 +6,7 @@ using Blish_HUD;
 using Bytex.InventoryCleanup.Advice;
 using Bytex.ModuleShared;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
 
 namespace Bytex.InventoryCleanup.Data
 {
@@ -17,7 +18,8 @@ namespace Bytex.InventoryCleanup.Data
     internal sealed class AccountCache
     {
         private static readonly Logger Logger = Logger.GetLogger<AccountCache>();
-        private const int Version = 2;
+        // 3: advice and place kinds saved by name, so adding a kind doesn't shift the others.
+        private const int Version = 3;
 
         private readonly string _path;
         private readonly FileWriter _writer;
@@ -28,8 +30,11 @@ namespace Bytex.InventoryCleanup.Data
             _writer = new FileWriter(_path);
         }
 
-        public void Save(AccountSnapshot snapshot)
+        /// <summary>Saves the list with its advice, in the background.</summary>
+        /// <param name="verdicts">Each slot's verdict, as <see cref="Advisor.Advise"/> made them (not yet in the slots).</param>
+        public void Save(AccountSnapshot snapshot, IReadOnlyDictionary<Slot, Verdict> verdicts)
         {
+            VerdictDto VerdictOf(Slot slot) => ToDto(verdicts.TryGetValue(slot, out var verdict) ? verdict : null);
             var file = new CacheDto
             {
                 Version = Version,
@@ -37,14 +42,11 @@ namespace Bytex.InventoryCleanup.Data
                 SavedUtc = snapshot.LoadedUtc,
                 HasTradingPost = snapshot.HasTradingPost,
                 DeliveryCoins = snapshot.DeliveryCoins,
-                Places = snapshot.Places.Select(ToDto).ToList(),
-                Extra = snapshot.Extra.Select(ToDto).ToList(),
+                Places = snapshot.Places.Select(p => ToDto(p, VerdictOf)).ToList(),
+                Extra = snapshot.Extra.Select(p => ToDto(p, VerdictOf)).ToList(),
             };
-            _writer.Write(JsonConvert.SerializeObject(file, new JsonSerializerSettings
-            {
-                NullValueHandling = NullValueHandling.Ignore,
-                DefaultValueHandling = DefaultValueHandling.Ignore,
-            }));
+            _writer.Write(JsonConvert.SerializeObject(file, Json.Compact));
+
         }
 
         /// <summary>The saved list, or null if there's none or it can't be read.</summary>
@@ -88,7 +90,7 @@ namespace Bytex.InventoryCleanup.Data
 
         public void Flush() => _writer.Flush();
 
-        private static PlaceDto ToDto(Place place) => new PlaceDto
+        private static PlaceDto ToDto(Place place, Func<Slot, VerdictDto> verdictOf) => new PlaceDto
         {
             Kind = place.Kind,
             Name = place.Name,
@@ -112,10 +114,10 @@ namespace Bytex.InventoryCleanup.Data
                     EquippedNow = slot.EquippedNow,
                     FromArmory = slot.FromArmory,
                     Price = slot.Price,
-                    Verdict = ToDto(slot.Verdict),
+                    Verdict = verdictOf(slot),
                 }).ToList(),
             }).ToList(),
-            Equipment = place.Equipment == null ? null : ToDto(place.Equipment),
+            Equipment = place.Equipment == null ? null : ToDto(place.Equipment, verdictOf),
         };
 
         private static Place FromDto(PlaceDto dto)
@@ -187,7 +189,7 @@ namespace Bytex.InventoryCleanup.Data
 
         private sealed class PlaceDto
         {
-            [JsonProperty("kind")] public PlaceKind Kind { get; set; }
+            [JsonProperty("kind"), JsonConverter(typeof(StringEnumConverter))] public PlaceKind Kind { get; set; }
             [JsonProperty("name")] public string Name { get; set; }
             [JsonProperty("profession")] public string Profession { get; set; }
             [JsonProperty("sections")] public List<SectionDto> Sections { get; set; }
@@ -223,7 +225,7 @@ namespace Bytex.InventoryCleanup.Data
         private sealed class VerdictDto
         {
             // Kept even when it's the enum's first value: the cache leaves default values out.
-            [JsonProperty("a", DefaultValueHandling = DefaultValueHandling.Include)] public AdviceKind Advice { get; set; }
+            [JsonProperty("a", DefaultValueHandling = DefaultValueHandling.Include), JsonConverter(typeof(StringEnumConverter))] public AdviceKind Advice { get; set; }
             [JsonProperty("r")] public string Reason { get; set; }
             [JsonProperty("n")] public List<string> Notes { get; set; }
             [JsonProperty("ch")] public bool Chosen { get; set; }

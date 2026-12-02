@@ -129,6 +129,9 @@ namespace Bytex.InventoryCleanup
         // How many icons start loading each frame. Blish HUD decodes each on a task of its own that holds the graphics
         // device while it does: asking for material storage's 400-odd at once held up drawing for a moment.
         private const int IconsPerFrame = 6;
+        // An advice setting's change is worked out once it has been still this long (a slider sends every step).
+        private static readonly TimeSpan ReadviseDelay = TimeSpan.FromMilliseconds(300);
+        private DateTime? _readviseAt;
 
         private CleanupLoader Loader;
         private Overrides Overrides;
@@ -344,7 +347,7 @@ namespace Bytex.InventoryCleanup
             _settingsWindow = new SettingsWindow(ModuleName, _icon, "bytex.inventorycleanup.settings");
             AddSettingsTabs();
             _displaySettings = new SettingsUsedWhen(() => _display.Value, _markerStyle, _showLine, _hideKeep, _notifyNotFound, _saveScreenshots).On(_display);
-            _inventorySettings = new SettingsUsedWhen(InventoryWanted, _closePause).On(_display, _showToggle);
+            _inventorySettings = new SettingsUsedWhen(InventoryWanted, _inventoryKey, _closePause).On(_display, _showToggle);
 
             _openKey.Value.Enabled = true;
             _openKey.Value.Activated += OpenKey_Activated;
@@ -357,7 +360,7 @@ namespace Bytex.InventoryCleanup
             _inventoryKey.Value.Activated += InventoryKey_Activated;
             _display.SettingChanged += Display_SettingChanged;
             _showToggle.SettingChanged += ShowToggle_SettingChanged;
-            Loader.Updated += Loader_Updated;
+            Loader.ResultChanged += Loader_ResultChanged;
             HookAdviceSettings(true);
             _useWiki.SettingChanged += UseWiki_SettingChanged;
             ModuleParameters.Gw2ApiManager.SubtokenUpdated += Api_SubtokenUpdated;
@@ -370,14 +373,22 @@ namespace Bytex.InventoryCleanup
 
         private async Task StartLoadingAsync()
         {
-            await Task.Run(Loader.LoadSavedAsync);
-            if (_display.Value && Loader.CanRead) await Loader.RefreshAsync();
+            var loader = Loader;
+            await loader.LoadSavedAsync();
+            if (ModuleLifetime.Ended) return;
+            if (_display.Value && loader.CanRead) await loader.RefreshAsync();
         }
 
         protected override void Update(GameTime gameTime)
         {
             LoadQueuedIcons();
             _window?.Update();
+            // An advice setting dragged on its slider changes many times a second: worked out again once it settles.
+            if (_readviseAt is DateTime due && DateTime.UtcNow >= due)
+            {
+                _readviseAt = null;
+                _ = Loader?.ReadviseAsync();
+            }
             // Blish HUD's spinner under the corner icon while the GW2 API is being read, its tooltip saying what for.
             if (_cornerIcon != null) _cornerIcon.LoadingMessage = Loader?.FetchMessage;
         }
@@ -413,7 +424,7 @@ namespace Bytex.InventoryCleanup
             SalvageFrom = _salvageFrom.Value * 100,
             RefineAbove = _refineAbove.Value,
             MaterialStorageSize = _storageSize.Value,
-            Language = GameService.Overlay.UserLocale.Value == Gw2Sharp.WebApi.Locale.English ? "en" : "other",
+            Language = CleanupLoader.LanguageCode(),
         };
 
         protected override void Unload()
@@ -430,7 +441,7 @@ namespace Bytex.InventoryCleanup
             _inventoryKey.Value.Activated -= InventoryKey_Activated;
             _display.SettingChanged -= Display_SettingChanged;
             _showToggle.SettingChanged -= ShowToggle_SettingChanged;
-            if (Loader != null) Loader.Updated -= Loader_Updated;
+            if (Loader != null) Loader.ResultChanged -= Loader_ResultChanged;
             HookAdviceSettings(false);
             _useWiki.SettingChanged -= UseWiki_SettingChanged;
             _displaySettings?.Dispose();
@@ -686,9 +697,9 @@ namespace Bytex.InventoryCleanup
 
         private void ToggleButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e) => ToggleDisplay();
 
-        private void Loader_Updated()
+        private void Loader_ResultChanged()
         {
-            if (_display.Value) _watcher.DataArrived();
+            if (_display.Value && Loader?.Current?.HasAdvice == true) _watcher.DataArrived();
         }
 
         private void RefreshButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e)
@@ -699,11 +710,11 @@ namespace Bytex.InventoryCleanup
             _ = Loader.RefreshCharacterAsync(name);
         }
 
-        private void AdviceSetting_Changed(object sender, EventArgs e) => _ = Loader.ReadviseAsync();
+        private void AdviceSetting_Changed(object sender, EventArgs e) => _readviseAt = DateTime.UtcNow + ReadviseDelay;
 
         private void UseWiki_SettingChanged(object sender, ValueChangedEventArgs<bool> e)
         {
-            if (Loader.Current != null) _ = Loader.RefreshAsync();
+            // After a load already running, which may have read the setting before it changed.
         }
 
         private void Api_SubtokenUpdated(object sender, ValueEventArgs<IEnumerable<TokenPermission>> e) =>

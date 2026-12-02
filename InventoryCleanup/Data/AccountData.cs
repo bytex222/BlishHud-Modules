@@ -29,98 +29,139 @@ namespace Bytex.InventoryCleanup.Data
         public bool CanReadUnlocks => _api.HasPermissions(new[] { TokenPermission.Account, TokenPermission.Unlocks });
         public bool CanReadProgression => _api.HasPermissions(new[] { TokenPermission.Account, TokenPermission.Progression });
 
+        // The bank's tabs hold this many slots each.
+        private const int BankTabSlots = 30;
+        // Trading Post orders come this many a page, and at most this many pages are read.
+        private const int OrdersPerPage = 200, MaxOrderPages = 20;
+
         /// <summary>Every place the account keeps items, characters first (in the API's order), then shared slots, bank and material storage.</summary>
-        public async Task<AccountSnapshot> LoadAsync(List<MaterialCategory> categories, CancellationToken ct)
+        /// <param name="categories">Material storage's categories, needed only to lay it out at the end, so fetched meanwhile.</param>
+        public async Task<AccountSnapshot> LoadAsync(Task<List<MaterialCategory>> categories, CancellationToken ct)
         {
             var client = _api.Gw2ApiClient.V2;
             var snapshot = new AccountSnapshot { LoadedUtc = DateTime.UtcNow };
-            try
-            {
-                snapshot.AccountName = (await client.Account.GetAsync(ct)).Name;
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                Logger.Warn(ex, "Couldn't read the account's name.");
-            }
 
-            var names = await client.Characters.IdsAsync(ct);
-            var characters = await Task.WhenAll(names.Select(name => LoadCharacterAsync(name, ct)));
-            snapshot.Places.AddRange(characters.Where(c => c != null));
+            // Everything at once: the API answers each request on its own, and Gw2Sharp's client is safe to share.
+            var nameTask = AccountNameAsync(ct);
+            var charactersTask = CharactersAsync(snapshot, ct);
+            var sharedTask = client.Account.Inventory.GetAsync(ct);
+            var bankTask = client.Account.Bank.GetAsync(ct);
+            var materialsTask = client.Account.Materials.GetAsync(ct);
+            var unlocksTask = CanReadUnlocks ? LoadUnlocksAsync(snapshot, ct) : Task.CompletedTask;
+            var achievementsTask = CanReadProgression ? client.Account.Achievements.GetAsync(ct) : null;
+            var tradingPostTask = CanReadTradingPost ? LoadTradingPostAsync(ct) : null;
+
+            snapshot.AccountName = await nameTask;
+            snapshot.Places.AddRange(await charactersTask);
 
             var shared = new Place { Kind = PlaceKind.SharedSlots, Name = "Shared Slots" };
-            AddSection(shared, "Shared Slots", 0, await client.Account.Inventory.GetAsync(ct));
+            AddSection(shared, "Shared Slots", 0, await sharedTask);
             snapshot.Places.Add(shared);
 
             var bank = new Place { Kind = PlaceKind.Bank, Name = "Bank" };
-            var bankSlots = (await client.Account.Bank.GetAsync(ct)).ToList();
-            for (int tab = 0; tab * 30 < bankSlots.Count; tab++)
-                AddSection(bank, $"Tab {tab + 1}", 0, bankSlots.Skip(tab * 30).Take(30));
+            var bankSlots = (await bankTask).ToList();
+            for (int tab = 0; tab * BankTabSlots < bankSlots.Count; tab++)
+                AddSection(bank, $"Tab {tab + 1}", 0, bankSlots.Skip(tab * BankTabSlots).Take(BankTabSlots));
             snapshot.Places.Add(bank);
 
-            snapshot.Places.Add(MaterialStorage(await client.Account.Materials.GetAsync(ct), categories));
+            snapshot.Places.Add(MaterialStorage(await materialsTask, await categories));
 
-            if (CanReadUnlocks)
+            await unlocksTask;
+            if (snapshot.Unlocks.Armory.Count > 0)
+                snapshot.Extra.Add(Simple(PlaceKind.LegendaryArmory, AccountUnlocks.Kinds.Armory, snapshot.Unlocks.Armory.Select(a => (a.Key, a.Value, (int?)null))));
+            if (achievementsTask != null)
             {
-                await LoadUnlocksAsync(snapshot, ct);
-                if (snapshot.Unlocks.Armory.Count > 0) snapshot.Extra.Add(Simple(PlaceKind.LegendaryArmory, "Legendary Armory",
-                    snapshot.Unlocks.Armory.Select(a => (a.Key, a.Value, (int?)null))));
-            }
-            if (CanReadProgression)
-            {
-                foreach (var achievement in await client.Account.Achievements.GetAsync(ct))
+                foreach (var achievement in await achievementsTask)
                     snapshot.Achievements[achievement.Id] = (achievement.Done, new HashSet<int>(achievement.Bits ?? Enumerable.Empty<int>()));
                 snapshot.HasProgression = true;
             }
-            if (CanReadTradingPost) await LoadTradingPostAsync(snapshot, ct);
+            if (tradingPostTask != null)
+            {
+                var (coins, places) = await tradingPostTask;
+                snapshot.HasTradingPost = true;
+                snapshot.DeliveryCoins = coins;
+                snapshot.Extra.AddRange(places);
+            }
             return snapshot;
+        }
+
+        /// <summary>The account's name; null if it couldn't be read.</summary>
+        private async Task<string> AccountNameAsync(CancellationToken ct)
+        {
+            try
+            {
+                return (await _api.Gw2ApiClient.V2.Account.GetAsync(ct)).Name;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Logger.Warn(ex, "Couldn't read the account's name.");
+                return null;
+            }
+        }
+
+        /// <summary>Every character's bags, in the API's order; one that can't be read is left out and named in <see cref="AccountSnapshot.FailedCharacters"/>.</summary>
+        private async Task<List<Place>> CharactersAsync(AccountSnapshot snapshot, CancellationToken ct)
+        {
+            var names = (await _api.Gw2ApiClient.V2.Characters.IdsAsync(ct)).ToList();
+            var characters = await Task.WhenAll(names.Select(name => LoadCharacterAsync(name, ct)));
+            for (int i = 0; i < names.Count; i++)
+                if (characters[i] == null) snapshot.FailedCharacters.Add(names[i]);
+            return characters.Where(c => c != null).ToList();
         }
 
         public bool CanReadTradingPost => _api.HasPermissions(new[] { TokenPermission.Account, TokenPermission.Tradingpost });
 
-        /// <summary>The Trading Post's delivery box, sell orders and buy orders; each that fails is left out.</summary>
-        private async Task LoadTradingPostAsync(AccountSnapshot snapshot, CancellationToken ct)
+        /// <summary>The Trading Post's delivery box (with its coins), sell orders and buy orders; each that fails is left out.</summary>
+        private async Task<(int coins, List<Place> places)> LoadTradingPostAsync(CancellationToken ct)
         {
             var commerce = _api.Gw2ApiClient.V2.Commerce;
-            try
-            {
-                var delivery = await commerce.Delivery.GetAsync(ct);
-                snapshot.DeliveryCoins = delivery.Coins;
-                snapshot.Extra.Add(Simple(PlaceKind.TradingPostDelivery, "Delivery Box",
-                    (delivery.Items ?? new List<CommerceDeliveryItem>()).Select(i => (i.Id, i.Count, (int?)null))));
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                Logger.Warn(ex, "Couldn't read the Trading Post's delivery box.");
-            }
-            snapshot.HasTradingPost = true;
 
-            async Task Orders(PlaceKind kind, string name, Func<int, Task<IEnumerable<CommerceTransactionCurrent>>> page)
+            async Task<(int, Place)> Delivery()
+            {
+                try
+                {
+                    var delivery = await commerce.Delivery.GetAsync(ct);
+                    return (delivery.Coins, Simple(PlaceKind.TradingPostDelivery, "Delivery Box",
+                        (delivery.Items ?? new List<CommerceDeliveryItem>()).Select(i => (i.Id, i.Count, (int?)null))));
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    Logger.Warn(ex, "Couldn't read the Trading Post's delivery box.");
+                    return (0, null);
+                }
+            }
+
+            async Task<Place> Orders(PlaceKind kind, string name, Func<int, Task<IEnumerable<CommerceTransactionCurrent>>> page)
             {
                 var orders = new List<CommerceTransactionCurrent>();
                 try
                 {
-                    // 200 orders a page; a page past the last one fails, so a full page may be the last.
-                    for (int number = 0; number < 20; number++)
+                    // A page past the last one fails, so a full page may be the last.
+                    for (int number = 0; number < MaxOrderPages; number++)
                     {
                         List<CommerceTransactionCurrent> got;
                         try { got = (await page(number)).ToList(); }
                         catch (Exception) when (number > 0 && !ct.IsCancellationRequested) { break; }
                         orders.AddRange(got);
-                        if (got.Count < 200) break;
+                        if (got.Count < OrdersPerPage) break;
                     }
                 }
-                catch (Exception ex) when (!(ex is OperationCanceledException))
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     Logger.Warn(ex, $"Couldn't read the Trading Post's {name.ToLowerInvariant()}.");
-                    return;
+                    return null;
                 }
-                snapshot.Extra.Add(Simple(kind, name, orders.Select(o => (o.ItemId, o.Quantity, (int?)o.Price))));
+                return Simple(kind, name, orders.Select(o => (o.ItemId, o.Quantity, (int?)o.Price)));
             }
-            var current = commerce.Transactions.Current;
-            await Orders(PlaceKind.SellOrders, "Sell Orders", async n => await current.Sells.PageAsync(n, 200, ct));
-            await Orders(PlaceKind.BuyOrders, "Buy Orders", async n => await current.Buys.PageAsync(n, 200, ct));
-        }
 
+            var current = commerce.Transactions.Current;
+            var deliveryTask = Delivery();
+            var sellsTask = Orders(PlaceKind.SellOrders, "Sell Orders", async n => await current.Sells.PageAsync(n, OrdersPerPage, ct));
+            var buysTask = Orders(PlaceKind.BuyOrders, "Buy Orders", async n => await current.Buys.PageAsync(n, OrdersPerPage, ct));
+            var (coins, box) = await deliveryTask;
+            var places = new[] { box, await sellsTask, await buysTask }.Where(p => p != null).ToList();
+            return (coins, places);
+        }
         /// <summary>A searched-only place of one section: items with counts and, for orders, prices.</summary>
         private static Place Simple(PlaceKind kind, string name, IEnumerable<(int id, int count, int? price)> items)
         {
@@ -133,14 +174,12 @@ namespace Bytex.InventoryCleanup.Data
             return place;
         }
 
-        /// <summary>One character's bags again, for Display in Inventory after the player moved things; null if it failed.</summary>
-        public Task<Place> LoadCharacterAsync(string name, CancellationToken ct) => LoadCharacterAsync(name, ct, logFailure: true);
-
         /// <summary>
         /// A character's bags as a place, with what it has equipped as its <see cref="Place.Equipment"/>: the whole
-        /// character in one request, which also gives its profession.
+        /// character in one request, which also gives its profession. Null if it failed. Also used to read one
+        /// character again, for Display in Inventory after the player moved things.
         /// </summary>
-        private async Task<Place> LoadCharacterAsync(string name, CancellationToken ct, bool logFailure)
+        public async Task<Place> LoadCharacterAsync(string name, CancellationToken ct)
         {
             var client = _api.Gw2ApiClient.V2;
             try
@@ -183,9 +222,9 @@ namespace Bytex.InventoryCleanup.Data
                 place.Equipment = equipment;
                 return place;
             }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                if (logFailure) Logger.Warn(ex, $"Couldn't read {name}'s bags.");
+                Logger.Warn(ex, $"Couldn't read {name}'s bags.");
                 return null;
             }
         }
@@ -247,31 +286,37 @@ namespace Bytex.InventoryCleanup.Data
                 {
                     foreach (int id in await read()) into.Add(id);
                 }
-                catch (Exception ex) when (!(ex is OperationCanceledException))
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     Logger.Warn(ex, $"Couldn't read the account's {what}.");
-                    unlocks.Failed.Add(what);
+                    lock (unlocks.Failed) unlocks.Failed.Add(what);
                 }
             }
 
-            await Read("skins", async () => await account.Skins.GetAsync(ct), unlocks.Skins);
-            await Read("dyes", async () => await account.Dyes.GetAsync(ct), unlocks.Dyes);
-            await Read("recipes", async () => await account.Recipes.GetAsync(ct), unlocks.Recipes);
-            await Read("miniatures", async () => await account.Minis.GetAsync(ct), unlocks.Minis);
-            await Read("novelties", async () => await account.Novelties.GetAsync(ct), unlocks.Novelties);
-            await Read("outfits", async () => await account.Outfits.GetAsync(ct), unlocks.Outfits);
-            await Read("gliders", async () => await account.Gliders.GetAsync(ct), unlocks.Gliders);
-            await Read("mail carriers", async () => await account.MailCarriers.GetAsync(ct), unlocks.MailCarriers);
-            await Read("finishers", async () => (await account.Finishers.GetAsync(ct)).Select(f => f.Id), unlocks.Finishers);
-            try
+            async Task Armory()
             {
-                foreach (var entry in await account.LegendaryArmory.GetAsync(ct)) unlocks.Armory[entry.Id] = entry.Count;
+                try
+                {
+                    foreach (var entry in await account.LegendaryArmory.GetAsync(ct)) unlocks.Armory[entry.Id] = entry.Count;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    Logger.Warn(ex, "Couldn't read the account's Legendary Armory.");
+                    lock (unlocks.Failed) unlocks.Failed.Add(AccountUnlocks.Kinds.Armory);
+                }
             }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                Logger.Warn(ex, "Couldn't read the account's Legendary Armory.");
-                unlocks.Failed.Add("Legendary Armory");
-            }
+
+            await Task.WhenAll(
+                Read(AccountUnlocks.Kinds.Skins, async () => await account.Skins.GetAsync(ct), unlocks.Skins),
+                Read(AccountUnlocks.Kinds.Dyes, async () => await account.Dyes.GetAsync(ct), unlocks.Dyes),
+                Read(AccountUnlocks.Kinds.Recipes, async () => await account.Recipes.GetAsync(ct), unlocks.Recipes),
+                Read(AccountUnlocks.Kinds.Minis, async () => await account.Minis.GetAsync(ct), unlocks.Minis),
+                Read(AccountUnlocks.Kinds.Novelties, async () => await account.Novelties.GetAsync(ct), unlocks.Novelties),
+                Read(AccountUnlocks.Kinds.Outfits, async () => await account.Outfits.GetAsync(ct), unlocks.Outfits),
+                Read(AccountUnlocks.Kinds.Gliders, async () => await account.Gliders.GetAsync(ct), unlocks.Gliders),
+                Read(AccountUnlocks.Kinds.MailCarriers, async () => await account.MailCarriers.GetAsync(ct), unlocks.MailCarriers),
+                Read(AccountUnlocks.Kinds.Finishers, async () => (await account.Finishers.GetAsync(ct)).Select(f => f.Id), unlocks.Finishers),
+                Armory());
             snapshot.HasUnlocks = true;
         }
     }
@@ -295,6 +340,8 @@ namespace Bytex.InventoryCleanup.Data
         public bool HasProgression;
         /// <summary>Achievements the account has progress in: whether done, and the parts (bits) it has.</summary>
         public Dictionary<int, (bool done, HashSet<int> bits)> Achievements = new Dictionary<int, (bool, HashSet<int>)>();
+        /// <summary>Characters whose bags couldn't be read, so they're missing.</summary>
+        public List<string> FailedCharacters = new List<string>();
 
         public Place MaterialStorage => Places.FirstOrDefault(p => p.Kind == PlaceKind.Materials);
 
@@ -305,6 +352,20 @@ namespace Bytex.InventoryCleanup.Data
 
         /// <summary>Every place, in the game's order: each character's bags and then its equipment, then the rest, then <see cref="Extra"/>.</summary>
         public IEnumerable<Place> Everywhere => Places.SelectMany(p => p.Equipment != null ? new[] { p, p.Equipment } : new[] { p }).Concat(Extra);
+
+        /// <summary>
+        /// A copy with one character's bags (and equipment) swapped for <paramref name="character"/>, or added first if
+        /// the account didn't have it; everything else is shared with this one.
+        /// </summary>
+        public AccountSnapshot WithCharacter(Place character)
+        {
+            var copy = (AccountSnapshot)MemberwiseClone();
+            var old = Places.FirstOrDefault(p => p.Kind == PlaceKind.Character && p.Name == character.Name);
+            copy.Places = Places.Select(p => p == old ? character : p).ToList();
+            if (old == null) copy.Places.Insert(0, character);
+            copy.FailedCharacters = FailedCharacters.Where(n => n != character.Name).ToList();
+            return copy;
+        }
     }
 
     internal sealed class AccountUnlocks
@@ -320,7 +381,15 @@ namespace Bytex.InventoryCleanup.Data
         public HashSet<int> Finishers = new HashSet<int>();
         /// <summary>Legendary Armory items to how many the account has in it.</summary>
         public Dictionary<int, int> Armory = new Dictionary<int, int>();
-        /// <summary>Kinds that couldn't be read, so their advice is left out.</summary>
+        /// <summary>Kinds that couldn't be read (<see cref="Kinds"/>), so their advice is left out.</summary>
         public HashSet<string> Failed = new HashSet<string>();
+
+        /// <summary>The unlock kinds' names, as the status line says them.</summary>
+        public static class Kinds
+        {
+            public const string Skins = "skins", Dyes = "dyes", Recipes = "recipes", Minis = "miniatures", Novelties = "novelties",
+                Outfits = "outfits", Gliders = "gliders", MailCarriers = "mail carriers", Finishers = "finishers",
+                Armory = "Legendary Armory";
+        }
     }
 }
