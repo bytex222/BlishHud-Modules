@@ -531,15 +531,7 @@ namespace Bytex.TyriaSearch
             _window.Update();
             LearnPortals();
             _mapMarker.Size = GameService.Graphics.SpriteScreen.Size;
-            var icon = _cornerIcon.Icon;
-            string loading = Downloading ? _status : null;
-            if (icon != null && icon.LoadingMessage != loading)
-            {
-                icon.LoadingMessage = loading;
-                // Blish HUD only clears the loading tooltip if the mouse is on the icon when loading ends;
-                // otherwise the last message stays as its tooltip for good.
-                if (loading == null) icon.BasicTooltipText = null;
-            }
+            _cornerIcon.LoadingMessage = Downloading ? _status : null;
         }
 
         protected override void Unload()

@@ -45,6 +45,35 @@ namespace Bytex.ModuleShared
         }
 
         /// <summary>
+        /// What the module is busy with, shown with Blish HUD's spinner under the icon and as the spinner's tooltip; null
+        /// or empty for nothing. Kept while unregistered, so the icon comes back with it.
+        /// </summary>
+        public string LoadingMessage
+        {
+            get => _loadingMessage;
+            set
+            {
+                if (string.IsNullOrEmpty(value)) value = null;
+                if (_loadingMessage == value) return;
+                _loadingMessage = value;
+                ApplyLoadingMessage();
+            }
+        }
+
+        private string _loadingMessage;
+
+        private void ApplyLoadingMessage()
+        {
+            if (Icon == null) return;
+            string old = Icon.LoadingMessage;
+            Icon.LoadingMessage = _loadingMessage;
+            // Blish HUD sets the tooltip only as the mouse moves, and clears the loading one only if the mouse is on the
+            // icon when loading ends; otherwise the last message would stay as its tooltip for good.
+            if (_loadingMessage == null) Icon.BasicTooltipText = Icon.IconName;
+            else if (!string.IsNullOrEmpty(old) && Icon.BasicTooltipText == old) Icon.BasicTooltipText = _loadingMessage;
+        }
+
+        /// <summary>
         /// Shows a hotkey setting in the icon's tooltip, after the name in square brackets ("Wiki Search [Ctrl+W]") while
         /// it's bound, kept up to date as it changes. It goes in IconName, since Blish HUD sets the tooltip from that as the
         /// mouse moves; Blish Icon Manager knows a module's only icon by its module, so a changing name keeps its place.
@@ -141,6 +170,7 @@ namespace Bytex.ModuleShared
                 Icon.Click += Icon_Click;
                 if (_rightClickOnRelease) Icon.RightMouseButtonReleased += Icon_RightClick;
                 else Icon.RightMouseButtonPressed += Icon_RightClick;
+                ApplyLoadingMessage();
             }
             else if (!register && Icon != null)
             {
