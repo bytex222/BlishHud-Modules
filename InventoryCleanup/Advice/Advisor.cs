@@ -57,8 +57,11 @@ namespace Bytex.InventoryCleanup.Advice
         // Rare and exotic gear of level 68 and up gives a Glob of Ectoplasm this often (gw2stacks' figure).
         private const double EctoPerSalvage = 0.875;
         private const int MinEctoLevel = 68;
-        // What one use of a salvage kit costs, in copper, about (a Master's Salvage Kit is 25 uses for 1s 53c).
-        private const int SalvageKitCost = 6;
+        // What one use of a salvage kit costs, in copper: a Basic Salvage Kit or Copper-Fed Salvage-o-Matic (about 3c),
+        // and for rare and exotic gear that gives ectoplasm, a Mystic Salvage Kit (gw2stacks' figure).
+        private const double BasicKitCost = 3, MysticKitCost = 10.496;
+        // Magic find from luck stops at 300 %, this much luck (the wiki's Luck page); essences used past it are wasted.
+        internal const long LuckCap = 4_295_450;
         // Refining is advised only for a gain of at least this (copper) and this share of the ingredients' worth, a craft.
         private const int MinRefineGain = 100;
         private const double MinRefineGainShare = 0.05;
@@ -169,8 +172,36 @@ namespace Bytex.InventoryCleanup.Advice
             if (item.IsEquipment && item.DefaultSkin is int skin && Known(AccountUnlocks.Kinds.Skins) && !_in.Account.Unlocks.Skins.Contains(skin)
                 && main.Advice != AdviceKind.UseToUnlock && main.Also.All(a => a.Advice != AdviceKind.UseToUnlock))
                 main.Also.Insert(0, new Verdict(AdviceKind.UseToUnlock, "Equip it to add its skin to your wardrobe; it becomes bound to you."));
+            AddAlternatives(main, item);
             if (main.Also.Count > MaxAlso) main.Also.RemoveRange(MaxAlso, main.Also.Count - MaxAlso);
             return main;
+        }
+
+        /// <summary>
+        /// Alternatives no rule gives as its own advice: using up a consumable that's kept or sold, salvaging ascended
+        /// gear, and salvaging crafted gear for Research Notes. Added only while there's room under <see cref="MaxAlso"/>.
+        /// </summary>
+        private void AddAlternatives(Verdict main, ItemInfo item)
+        {
+            if (main.Chosen) return;
+            bool Has(AdviceKind advice) => main.Advice == advice || main.Also.Any(a => a.Advice == advice);
+
+            if (!Has(AdviceKind.Use) && (main.Advice == AdviceKind.Keep || main.Advice == AdviceKind.SellOnTradingPost || main.Advice == AdviceKind.Convert)
+                && !WastedLuck(item) && UseVerdict(item) is Verdict use && main.Also.Count < MaxAlso)
+                main.Also.Add(use);
+
+            if (main.Advice == AdviceKind.Keep && main.Collections == null && item.IsEquipment && item.Rarity == "Ascended"
+                && item.Type != "Back" && CanSalvage(item) && main.Also.Count < MaxAlso)
+            {
+                // The wiki: an attuned ring gives more Stabilizing Matrices; back items aren't worth salvaging.
+                string ring = item.Details?.Type == "Ring" ? " Attune it first: an attuned ring gives more Stabilizing Matrices." : "";
+                main.Also.Add(new Verdict(AdviceKind.Salvage, $"Salvage it with an Ascended Salvage Tool if no character needs it.{ring}"));
+            }
+
+            if (item.IsEquipment && _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.SalvageTypes != null && wiki.SalvageTypes.Contains("Research")
+                && (main.Advice == AdviceKind.Salvage || main.Advice == AdviceKind.SellOnTradingPost || main.Advice == AdviceKind.Keep)
+                && main.Also.Count < MaxAlso)
+                main.Also.Add(new Verdict(AdviceKind.Salvage, "Salvage it with a Research Kit for Research Notes; its upgrades are destroyed."));
         }
 
         /// <summary>
@@ -183,12 +214,14 @@ namespace Bytex.InventoryCleanup.Advice
             yield return (() => Unlock(item, slot), true);
             yield return (() => Collection(item, slot), true);
             yield return (() => Deposit(item), true);
-            yield return (() => KeepByKind(item), false);
-            yield return (() => OpenOrUse(item), true);
+            yield return (() => KeepByKind(item, slot), false);
+            yield return (() => Luck(item), true);
+            yield return (() => OpenOrUse(item, slot), true);
             yield return (() => Seasonal(item, slot), false);
             yield return (() => Junk(item), true);
             yield return (() => Extract(item, slot), true);
             yield return (() => Gear(item, slot), true);
+            yield return (() => SalvageItem(item, slot), true);
             yield return (() => Refine(item), true);
             yield return (() => TradingPostSale(item, slot), true);
             yield return (() => Convert(item), true);
@@ -354,10 +387,13 @@ namespace Bytex.InventoryCleanup.Advice
             return new Verdict(AdviceKind.Deposit, $"Material storage holds it: {stored:N0} of {_storageSize:N0} there now.");
         }
 
-        private static Verdict KeepByKind(ItemInfo item)
+        private Verdict KeepByKind(ItemInfo item, Slot slot)
         {
             string details = item.Details?.Type;
-            if (item.Type == "Bag") return new Verdict(AdviceKind.Keep, "A bag. Equip it in place of a smaller one, or keep it spare.");
+            if (item.Type == "Bag")
+                return SpareBag(item)
+                    ? Disposal(item, slot, "Every character already carries bags at least this big, and none has an empty bag slot.")
+                    : new Verdict(AdviceKind.Keep, "A bag. Equip it in place of a smaller one, or keep it spare.");
             if (item.Type == "Tool" || item.Type == "Gathering")
                 return new Verdict(AdviceKind.Keep, item.Type == "Tool" ? "A salvage kit or other tool." : "A gathering tool.");
             if (item.Type == "Consumable" && (details == "Food" || details == "Utility"))
@@ -366,22 +402,105 @@ namespace Bytex.InventoryCleanup.Advice
             if (item.Type == "Consumable" && (details == "Transmutation" && !skins || details == "UpgradeRemoval" || details == "TeleportToFriend" || details == "AppearanceChange"))
                 return new Verdict(AdviceKind.Keep, "A convenience item worth keeping, in a shared slot if you have one free.");
             if (item.IsEquipment && (item.Rarity == "Ascended" || item.Rarity == "Legendary"))
-                return new Verdict(AdviceKind.Keep, $"{item.Rarity} gear. Keep it, or salvage it with an Ascended Salvage Tool if you're sure.");
+                return new Verdict(AdviceKind.Keep, $"{item.Rarity} gear: keep it for a character who needs it.");
             return null;
         }
 
-        private Verdict OpenOrUse(ItemInfo item)
+        /// <summary>
+        /// Whether no character could use this bag: every character's bags loaded, none has an empty bag slot, and each
+        /// carries bags of its kind (invisible or not) at least as big. Unknown sizes count as needed.
+        /// </summary>
+        private bool SpareBag(ItemInfo bag)
         {
-            string details = item.Details?.Type;
-            if (item.Type == "Container")
-                return new Verdict(AdviceKind.Open, "A container: open it to see what's inside.");
-            if (item.Type != "Consumable") return null;
-            if (item.HasFlag("BulkConsume") || details == "Currency" || details == "RandomUnlock" || details == "MountRandomUnlock")
+            if (!(bag.Details?.Size is int size) || _in.Account.FailedCharacters.Count > 0) return false;
+            var characters = _in.Account.Places.Where(p => p.Kind == PlaceKind.Character).ToList();
+            if (characters.Count == 0) return false;
+            foreach (var character in characters)
             {
-                string what = Clean(item.Description);
-                return new Verdict(AdviceKind.Use, string.IsNullOrEmpty(what) ? "Use it: it turns into what it gives." : $"Use it. {what}");
+                if (character.EmptyBagSlots > 0 || character.Equipment == null) return false;
+                var sizes = character.Equipment.Sections.Where(s => s.Title == Section.EquippedBags).SelectMany(s => s.Slots)
+                    .Select(s => _in.Items.TryGetValue(s.ItemId, out var info) ? info.Details : null).ToList();
+                if (sizes.Any(d => d?.Size == null)) return false;
+                var same = sizes.Where(d => d.NoSellOrSort == bag.Details.NoSellOrSort).ToList();
+                // No bag of its kind: whether it would take another's place is the player's choice.
+                if (same.Count == 0 || same.Min(d => d.Size.Value) < size) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Essences of Luck, by their wiki page's name (the same in every game language): wasted past the cap.</summary>
+        private Verdict Luck(ItemInfo item)
+        {
+            if (!IsEssenceOfLuck(item) || !(_in.Account.Luck is long luck)) return null;
+            if (luck >= LuckCap)
+                return new Verdict(AdviceKind.Delete, "Your luck is at its cap (300 % magic find), so essences of luck do nothing now.");
+            return new Verdict(AdviceKind.Use, $"Use it for luck: {LuckCap - luck:N0} more reaches the cap of 300 % magic find.");
+        }
+
+        private bool IsEssenceOfLuck(ItemInfo item) =>
+            _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Page != null && wiki.Page.EndsWith("Essence of Luck", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>An Essence of Luck while the account's luck is at its cap: using it does nothing.</summary>
+        private bool WastedLuck(ItemInfo item) => _in.Account.Luck is long luck && luck >= LuckCap && IsEssenceOfLuck(item);
+
+        private Verdict OpenOrUse(ItemInfo item, Slot slot)
+        {
+            if (item.Type == "Container") return Container(item, slot);
+            if (WastedLuck(item)) return null;
+            if (UseVerdict(item) is Verdict use)
+            {
+                // Something that can be sold, or crafted with, isn't used up first: the rules below weigh that, and Use
+                // is listed under them.
+                bool unbound = !item.AlwaysBound && slot.Binding == null;
+                if (unbound && (UsedInCrafting(item) || Tradeable(item, slot) && TradingPostValue(item.Id) >= _options.SellThreshold)) return null;
+                return use;
             }
             return null;
+        }
+
+        /// <summary>A consumable that turns into what it gives (currency, karma, luck, unlocks); null if it isn't one.</summary>
+        private static Verdict UseVerdict(ItemInfo item)
+        {
+            if (item.Type != "Consumable") return null;
+            string details = item.Details?.Type;
+            if (!(item.HasFlag("BulkConsume") || details == "Currency" || details == "RandomUnlock" || details == "MountRandomUnlock")) return null;
+            string what = Clean(item.Description);
+            return new Verdict(AdviceKind.Use, string.IsNullOrEmpty(what) ? "Use it: it turns into what it gives." : $"Use it. {what}");
+        }
+
+        /// <summary>
+        /// A container: opened, unless it needs a key, or it sells unopened for more than everything in it fetches
+        /// (known only when the wiki says it always gives all of it, and each part is traded).
+        /// </summary>
+        private Verdict Container(ItemInfo item, Slot slot)
+        {
+            // The game's "OpenUI" containers (Black Lion Chests, say) open only with a key.
+            if (item.Details?.Type == "OpenUI")
+                return new Verdict(AdviceKind.Keep, "It needs a key to open.");
+            const string open = "A container: open it to see what's inside.";
+            if (!Tradeable(item, slot) || !(TradingPostValue(item.Id) is int unopened)
+                || !_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.ContentParts == null) return new Verdict(AdviceKind.Open, open);
+
+            var certain = wiki.ContentParts.Where(p => p.Guaranteed).ToList();
+            if (certain.Count == 0) return new Verdict(AdviceKind.Open, open);
+            int worth = 0;
+            bool allPriced = true;
+            foreach (var part in certain)
+            {
+                if (_in.WikiPageId(part.Page) is int id && id > 0 && TradingPostValue(id) is int each) worth += (int)Math.Round(each * part.Quantity);
+                else allPriced = false;
+            }
+            bool everything = allPriced && certain.Count == wiki.ContentParts.Count;
+            if (everything && unopened > worth && unopened >= _options.SellThreshold)
+                return new Verdict(AdviceKind.SellOnTradingPost,
+                    $"Unopened it sells for {Advices.Coins(unopened)} after fees, more than what's in it fetches ({Advices.Coins(worth)}).")
+                {
+                    Also = { new Verdict(AdviceKind.Open, $"Open it: what's in it fetches {Advices.Coins(worth)}.") },
+                };
+            if (worth <= 0) return new Verdict(AdviceKind.Open, open);
+            return new Verdict(AdviceKind.Open, everything
+                ? $"What's in it fetches {Advices.Coins(worth)}, more than the {Advices.Coins(unopened)} it sells for unopened."
+                : $"What it always gives fetches at least {Advices.Coins(worth)}; unopened it sells for {Advices.Coins(unopened)}.");
         }
 
         private Verdict Seasonal(ItemInfo item, Slot slot)
@@ -391,10 +510,14 @@ namespace Bytex.InventoryCleanup.Advice
             return new Verdict(AdviceKind.Keep, $"For {wiki.SeasonalEvent}: keep it until the festival comes back.");
         }
 
-        private static Verdict Junk(ItemInfo item) =>
-            item.Rarity == "Junk" && !item.HasFlag("NoSell")
-                ? new Verdict(AdviceKind.SellToVendor, "Junk: sell it to any vendor.")
-                : null;
+        private Verdict Junk(ItemInfo item)
+        {
+            if (item.Rarity != "Junk" || item.HasFlag("NoSell")) return null;
+            // A few event trophies are labelled junk wrongly (the wiki's Junk page): the wiki's uses for it decide.
+            if (_in.Wiki.TryGetValue(item.Id, out var wiki)
+                && (wiki.UsedIn?.Count > 0 || wiki.ExchangedAt?.Count > 0 || wiki.Collections?.Count > 0)) return null;
+            return new Verdict(AdviceKind.SellToVendor, "Junk: sell it to any vendor.");
+        }
 
         private Verdict Extract(ItemInfo item, Slot slot)
         {
@@ -418,10 +541,33 @@ namespace Bytex.InventoryCleanup.Advice
         private Verdict Gear(ItemInfo item, Slot slot)
         {
             if (!item.IsEquipment) return null;
+            // An ingredient (a precursor's, an upgraded version's) is kept rather than salvaged: it can't be got back.
+            if (UsedInCrafting(item))
+                return new Verdict(AdviceKind.Keep, FirstUse(item) is string use
+                    ? $"Used to make {use}; salvaging would lose it."
+                    : "Used in crafting; salvaging would lose it.");
+            return SellOrSalvage(item, slot);
+        }
+
+        /// <summary>
+        /// A salvage item (scraps, chunks, garments): not gear, but salvaged for materials, which its wiki page lists.
+        /// Weighed as gear is.
+        /// </summary>
+        private Verdict SalvageItem(ItemInfo item, Slot slot) => IsSalvageItem(item) ? SellOrSalvage(item, slot) : null;
+
+        private bool IsSalvageItem(ItemInfo item) =>
+            !item.IsEquipment && item.Type != "Container" && CanSalvage(item)
+            && _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.SalvagesInto != null && wiki.SalvagesInto.Count > 0
+            && (wiki.SalvageTypes == null || wiki.SalvageTypes.Contains("Standard"));
+
+        /// <summary>The Trading Post, salvaging or a vendor, whichever gives most; else deleted or kept.</summary>
+        private Verdict SellOrSalvage(ItemInfo item, Slot slot)
+        {
             int? tradingPost = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
             int? salvage = SalvageEstimate(item);
             bool salvageable = CanSalvage(item);
             int vendor = CanVendor(item) ? item.VendorValue : 0;
+            string kit = $" Use {KitFor(item)}.";
 
             if (tradingPost is int tp && tp >= Math.Max(_options.SellThreshold, vendor + 1) && (!salvageable || tp >= (salvage ?? 0)))
                 return new Verdict(AdviceKind.SellOnTradingPost, salvage is int s && salvageable
@@ -436,9 +582,9 @@ namespace Bytex.InventoryCleanup.Advice
             // Salvaged unless a vendor pays more than the materials are worth, or they're worth less than Salvage From.
             bool worthSalvaging = !(salvage is int under && under < _options.SalvageFrom);
             if (salvageable && worthSalvaging && !(salvage is int less && less < vendor))
-                return new Verdict(AdviceKind.Salvage, Noted(bound, salvage is int s2
+                return new Verdict(AdviceKind.Salvage, Noted(bound, (salvage is int s2
                     ? $"Salvaging gives about {Advices.Coins(s2)} in materials{(!cheap && tradingPost is int tp2 ? $"; it sells for {Advices.Coins(tp2)}" : "")}."
-                    : "Salvage it for materials."));
+                    : "Salvage it for materials.") + kit));
             if (tradingPost is int tp3 && tp3 > vendor)
                 return new Verdict(AdviceKind.SellOnTradingPost, $"Sells for {Advices.Coins(tp3)} after fees.");
             string tooLittle = salvageable && !worthSalvaging
@@ -453,6 +599,30 @@ namespace Bytex.InventoryCleanup.Advice
             if (vendor > 0)
                 return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"Can't be salvaged; a vendor pays {Advices.Coins(vendor)}."));
             return new Verdict(AdviceKind.Keep, Noted(bound, "Can't be salvaged or sold."));
+        }
+
+        /// <summary>The salvage kit the guides advise for it (the wiki's Salvage kit page, Making Gold guide).</summary>
+        private static string KitFor(ItemInfo item)
+        {
+            if (item.Rarity == "Ascended") return "an Ascended Salvage Tool";
+            if (GivesEcto(item)) return "a Master's or Mystic Salvage Kit, or a Silver-Fed Salvage-o-Matic";
+            return "a Basic Salvage Kit or a Copper-Fed Salvage-o-Matic";
+        }
+
+        /// <summary>Rare and exotic gear of level 68 and up: salvaged for Globs of Ectoplasm.</summary>
+        private static bool GivesEcto(ItemInfo item) =>
+            item.IsEquipment && (item.Rarity == "Rare" || item.Rarity == "Exotic") && item.Level >= MinEctoLevel;
+
+        /// <summary>What one use of the kit <see cref="KitFor"/> names costs, in copper.</summary>
+        private static double KitCost(ItemInfo item) => GivesEcto(item) ? MysticKitCost : BasicKitCost;
+
+        /// <summary>What the wiki's first recipe use makes ("Dawn"); null if it doesn't say.</summary>
+        private string FirstUse(ItemInfo item)
+        {
+            if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.UsedIn == null || wiki.UsedIn.Count == 0) return null;
+            string use = wiki.UsedIn[0];
+            int colon = use.IndexOf(": ", StringComparison.Ordinal);
+            return colon >= 0 ? use.Substring(colon + 2) : use;
         }
 
         private Verdict Refine(ItemInfo item)
@@ -477,7 +647,32 @@ namespace Bytex.InventoryCleanup.Advice
                 string name = _in.Items.TryGetValue(recipe.OutputItemId, out var made) ? made.Name : "something";
                 best = new Verdict(AdviceKind.Refine, $"Refine it into {name}: each craft gains about {Advices.Coins(gain)}.");
             }
-            return best;
+            return best ?? RefineToSaveSpace(item, recipes);
+        }
+
+        /// <summary>
+        /// For what can't be sold (bound, or not traded) and isn't going into material storage (not a material, or
+        /// storage is full of it): a refinement that takes several of it, with every ingredient on hand, saves space.
+        /// gw2stacks' "craft stack away".
+        /// </summary>
+        private Verdict RefineToSaveSpace(ItemInfo item, List<RecipeUse> recipes)
+        {
+            if (!item.AlwaysBound && TradingPostValue(item.Id) != null) return null;
+            if (_materials.Contains(item.Id) && !(_stored.TryGetValue(item.Id, out int stored) && stored >= _storageSize)) return null;
+            RecipeUse best = null;
+            int bestCount = 1;
+            foreach (var recipe in recipes.Where(r => r.IsRefinement && r.OutputItemId > 0 && r.Ingredients != null))
+            {
+                int count = recipe.Ingredients.Where(i => i.Id == item.Id).Sum(i => i.Count);
+                if (count <= bestCount) continue;
+                // Every item ingredient on hand (other kinds, coin say, aren't counted).
+                if (recipe.Ingredients.Any(i => i.Type != "Currency" && i.Type != "GuildUpgrade" && !(_totals.TryGetValue(i.Id, out int have) && have >= i.Count))) continue;
+                best = recipe;
+                bestCount = count;
+            }
+            if (best == null) return null;
+            string name = _in.Items.TryGetValue(best.OutputItemId, out var made) ? made.Name : "something";
+            return new Verdict(AdviceKind.Refine, $"Refine it into {name} to save space: it can't be sold, and each craft takes {bestCount:N0}.");
         }
 
         private Verdict TradingPostSale(ItemInfo item, Slot slot, string why = null)
@@ -549,8 +744,8 @@ namespace Bytex.InventoryCleanup.Advice
             string bound = BoundNote(item, slot);
             if (bound != null) why += " " + bound;
             if (vendor > 0) return new Verdict(AdviceKind.SellToVendor, $"{why} A vendor pays {Advices.Coins(vendor)}.");
-            if (item.IsEquipment && CanSalvage(item) && !(SalvageEstimate(item) is int under && under < _options.SalvageFrom))
-                return new Verdict(AdviceKind.Salvage, $"{why} Salvage it for materials.");
+            if ((item.IsEquipment && CanSalvage(item) || IsSalvageItem(item)) && !(SalvageEstimate(item) is int under && under < _options.SalvageFrom))
+                return new Verdict(AdviceKind.Salvage, $"{why} Salvage it for materials with {KitFor(item)}.");
             if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Historical)
                 return new Verdict(AdviceKind.Keep, $"{why} It can't be got again, though, so keep it if you like it.");
             return new Verdict(AdviceKind.Delete, $"{why} It can't be sold or salvaged.");
@@ -606,16 +801,23 @@ namespace Bytex.InventoryCleanup.Advice
         {
             if (!CanSalvage(item)) return null;
             var materials = SalvageMaterials(item);
-            if ((item.Rarity == "Rare" || item.Rarity == "Exotic") && item.Level >= MinEctoLevel && TradingPostValue(Ectoplasm) is int ecto)
+            if (GivesEcto(item) && TradingPostValue(Ectoplasm) is int ecto)
             {
                 if (parts != null)
                 {
                     parts.Add(new SalvagePart { ItemId = Ectoplasm, Name = NameOf(Ectoplasm, "Glob of Ectoplasm"), Amount = EctoPerSalvage, Each = ecto });
+                    // Exotics also give Globs of Dark Matter (the wiki: about one in two with a Master's kit), which are
+                    // account bound, so not counted.
+                    if (item.Rarity == "Exotic")
+                    {
+                        int darkMatter = _in.WikiPageId(WikiData.DarkMatterPage);
+                        parts.Add(new SalvagePart { ItemId = darkMatter, Name = NameOf(darkMatter, WikiData.DarkMatterPage) });
+                    }
                     // The rest of what it gives isn't counted: next to the ectoplasm it's worth little.
                     foreach (var (id, page) in materials.Where(m => m.id != Ectoplasm))
                         parts.Add(new SalvagePart { ItemId = id, Name = NameOf(id, page) });
                 }
-                return Math.Max(0, (int)Math.Round(ecto * EctoPerSalvage) - SalvageKitCost);
+                return Math.Max(0, (int)Math.Round(ecto * EctoPerSalvage - KitCost(item)));
             }
 
             var priced = new List<(int id, string page, int each)>();
@@ -633,7 +835,7 @@ namespace Bytex.InventoryCleanup.Advice
                 foreach (var (id, page, each) in priced) parts.Add(new SalvagePart { ItemId = id, Name = NameOf(id, page), Amount = share, Each = each });
                 foreach (var (id, page) in unpriced) parts.Add(new SalvagePart { ItemId = id, Name = NameOf(id, page) });
             }
-            return Math.Max(0, (int)Math.Round(priced.Average(p => p.each) * _options.SalvageYield) - SalvageKitCost);
+            return Math.Max(0, (int)Math.Round(priced.Average(p => p.each) * _options.SalvageYield - KitCost(item)));
         }
 
         /// <summary>
@@ -699,7 +901,7 @@ namespace Bytex.InventoryCleanup.Advice
             verdict.TradingPostSell = tradeable && price != null && price.Sell > 0 ? price.Sell : (int?)null;
             verdict.TradingPostBuy = tradeable && price != null && price.Buy > 0 ? price.Buy : (int?)null;
             verdict.SalvageParts = null;
-            if (item.IsEquipment)
+            if (item.IsEquipment || IsSalvageItem(item))
             {
                 var parts = new List<SalvagePart>();
                 verdict.SalvageEstimate = SalvageEstimate(item, parts);

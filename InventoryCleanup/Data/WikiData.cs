@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -22,7 +23,8 @@ namespace Bytex.InventoryCleanup.Data
     {
         private static readonly Logger Logger = Logger.GetLogger<WikiData>();
         private const string FileName = "cache-wiki.json";
-        private const int CacheVersion = 2;
+        // 3: every salvage type, and containers' contents by page.
+        private const int CacheVersion = 3;
         private static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
         // Game ids or pages per query: the wiki refuses queries with more than about a dozen conditions.
         private const int Batch = 10;
@@ -84,20 +86,27 @@ namespace Bytex.InventoryCleanup.Data
                 // Vendors that take it in exchange, for the same items as recipe uses (not gear, materials or containers).
                 var needVendors = wanted.Where(id => usedInFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.ExchangedAt == null)
                     .Select(id => _cache.Items[id]).ToList();
-                var needContents = wanted.Where(id => contentsFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.Contents == null)
+                var needContents = wanted.Where(id => contentsFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && (w.Contents == null || w.ContentParts == null))
                     .Select(id => _cache.Items[id]).ToList();
                 // The game ids of what salvaging gives, to price it.
                 var materialPages = wanted.Select(id => _cache.Items.TryGetValue(id, out var w) ? w : null)
                     .Where(w => w?.SalvagesInto != null).SelectMany(w => w.SalvagesInto)
+                    .Concat(new[] { DarkMatterPage })
                     .Distinct().Where(p => !_cache.PageIds.ContainsKey(p)).ToList();
 
                 var work = Batches(needUses, UsesBatch).Select(batch => OneBatchAsync(() => FetchUsesAsync(batch, ct), batch.Count, "recipe uses", () => batch.ForEach(i => i.UsedIn = new List<string>())))
-                    .Concat(Batches(needContents, UsesBatch).Select(batch => OneBatchAsync(() => FetchContentsAsync(batch, ct), batch.Count, "contents", () => batch.ForEach(i => i.Contents = new List<string>()))))
+                    .Concat(Batches(needContents, UsesBatch).Select(batch => OneBatchAsync(() => FetchContentsAsync(batch, ct), batch.Count, "contents", () => batch.ForEach(i => { i.Contents = new List<string>(); i.ContentParts = new List<ContentPart>(); }))))
                     .Concat(Batches(needVendors, UsesBatch).Select(batch => OneBatchAsync(() => FetchVendorsAsync(batch, ct), batch.Count, "vendors", () => batch.ForEach(i => i.ExchangedAt = new List<string>()))))
                     .Concat(Batches(materialPages).Select(batch => FetchPageIdsAsync(batch, ct)))
                     .ToList();
                 if (_cache.Salvage == null) work.Add(OneBatchAsync(() => FetchSalvageRulesAsync(ct), 1, "salvage rules"));
                 await Task.WhenAll(work);
+
+                // The game ids of what containers always give, to value it (known only once their contents are in).
+                var contentPages = wanted.Where(contentsFor.Contains).Select(id => _cache.Items.TryGetValue(id, out var w) ? w : null)
+                    .Where(w => w?.ContentParts != null).SelectMany(w => w.ContentParts).Where(c => c.Guaranteed).Select(c => c.Page)
+                    .Distinct().Where(p => !_cache.PageIds.ContainsKey(p)).ToList();
+                await Task.WhenAll(Batches(contentPages).Select(batch => FetchPageIdsAsync(batch, ct)));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -143,6 +152,7 @@ namespace Bytex.InventoryCleanup.Data
                         Page = page,
                         SalvagesInto = NullIfEmpty(PageNames(printouts["Salvages into"])),
                         SalvageType = Texts(printouts["Has salvage type"]).FirstOrDefault(),
+                        SalvageTypes = NullIfEmpty(Texts(printouts["Has salvage type"]).Distinct().ToList()),
                         Collections = NullIfEmpty(PageNames(printouts["Is part of collection"])),
                         SeasonalEvent = seasonal == null || seasonal == "None" ? null : seasonal,
                         Historical = Texts(printouts["Is historical"]).FirstOrDefault() == "t",
@@ -214,6 +224,7 @@ namespace Bytex.InventoryCleanup.Data
         {
             var byPage = items.ToDictionary(i => i.Page, StringComparer.OrdinalIgnoreCase);
             var contents = items.ToDictionary(i => i, _ => new List<string>());
+            var parts = items.ToDictionary(i => i, _ => new List<ContentPart>());
             var response = await _web.AskWikiAsync(
                 $"[[-Has subobject::{string.Join("||", items.Select(i => i.Page))}]][[Contains item::+]]" +
                 "|?Contains item|?Has contained item chance|?Has contained item quantity|limit=500", ct);
@@ -229,8 +240,18 @@ namespace Bytex.InventoryCleanup.Data
                               + (string.IsNullOrEmpty(chance) ? "" : $" ({chance.ToLowerInvariant()})");
                 var list = contents[container];
                 if (list.Count < MaxContents) list.Add(line);
+                parts[container].Add(new ContentPart
+                {
+                    Page = name,
+                    Quantity = AverageQuantity(quantity),
+                    Guaranteed = string.Equals(chance, "Guaranteed", StringComparison.OrdinalIgnoreCase),
+                });
             }
-            Keep(() => { foreach (var entry in contents) entry.Key.Contents = entry.Value; });
+            Keep(() =>
+            {
+                foreach (var entry in contents) entry.Key.Contents = entry.Value;
+                foreach (var entry in parts) entry.Key.ContentParts = entry.Value;
+            });
         }
 
         private async Task FetchPageIdsAsync(List<string> pages, CancellationToken ct)
@@ -341,6 +362,20 @@ namespace Bytex.InventoryCleanup.Data
 
         private static List<string> PageNames(JToken values) =>
             (values as JArray)?.Select(v => v["fulltext"]?.Value<string>()).Where(s => !string.IsNullOrEmpty(s)).ToList() ?? new List<string>();
+
+        /// <summary>The wiki page of the account-bound material exotic gear also salvages into.</summary>
+        public const string DarkMatterPage = "Glob of Dark Matter";
+
+        /// <summary>A container's quantity as the wiki writes it ("5", "1-3", "1–3"), on average; 1 if it doesn't say.</summary>
+        private static double AverageQuantity(string quantity)
+        {
+            if (string.IsNullOrWhiteSpace(quantity)) return 1;
+            var numbers = quantity.Split(new[] { '-', '–', '—' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => double.TryParse(p.Trim().Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double n) ? n : (double?)null)
+                .ToList();
+            if (numbers.Count == 0 || numbers.Any(n => n == null)) return 1;
+            return numbers.Average(n => n.Value);
+        }
 
         private static IEnumerable<string> Texts(JToken values) =>
             (values as JArray)?.Select(v => v.Type == JTokenType.Object ? v["fulltext"]?.Value<string>() : v.ToString()).Where(s => !string.IsNullOrEmpty(s))

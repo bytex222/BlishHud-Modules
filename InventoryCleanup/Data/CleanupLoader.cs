@@ -379,7 +379,12 @@ namespace Bytex.InventoryCleanup.Data
         {
             if (!quiet) SetStatus("Asking the wiki about your items…");
             var outside = new HashSet<int>(slots.Where(s => s.Place.Kind != PlaceKind.Materials).Select(s => s.ItemId));
-            var usedInFor = new HashSet<int>(outside.Where(id => items.TryGetValue(id, out var i) && !i.IsEquipment && !materials.Contains(id) && i.Type != "Container"));
+            // Also rare and exotic gear (kept rather than salvaged when it's an ingredient) and bound materials (what to do
+            // with more than material storage holds).
+            var usedInFor = new HashSet<int>(outside.Where(id => items.TryGetValue(id, out var i) && i.Type != "Container"
+                && (!i.IsEquipment && !materials.Contains(id)
+                    || i.IsEquipment && (i.Rarity == "Rare" || i.Rarity == "Exotic")
+                    || materials.Contains(id) && i.AlwaysBound)));
             var contentsFor = new HashSet<int>(outside.Where(id => items.TryGetValue(id, out var i) && i.Type == "Container"));
             var watch = System.Diagnostics.Stopwatch.StartNew();
             _wikiItems = await _wiki.ItemsAsync(outside, usedInFor, contentsFor, ct);
@@ -422,9 +427,14 @@ namespace Bytex.InventoryCleanup.Data
         private IEnumerable<int> SalvageMaterialIds(bool useWiki) =>
             useWiki && _wiki.Salvage != null ? _wiki.Salvage.Materials.Select(r => r.Id) : Enumerable.Empty<int>();
 
-        /// <summary>The materials the wiki says the account's items salvage into, by their pages' game ids.</summary>
+        /// <summary>
+        /// The materials the wiki says the account's items salvage into, what its containers always give, and Glob of
+        /// Dark Matter, by their pages' game ids.
+        /// </summary>
         private IEnumerable<int> WikiSalvageIds() =>
             _wikiItems.Values.Where(w => w.SalvagesInto != null).SelectMany(w => w.SalvagesInto)
+                .Concat(_wikiItems.Values.Where(w => w.ContentParts != null).SelectMany(w => w.ContentParts).Where(c => c.Guaranteed).Select(c => c.Page))
+                .Concat(new[] { WikiData.DarkMatterPage })
                 .Select(_wiki.IdOfPage).Where(id => id > 0);
 
         private Dictionary<Slot, Verdict> Advise(AccountSnapshot account, Dictionary<int, ItemInfo> items, Dictionary<int, Price> prices, AdviceOptions options) =>

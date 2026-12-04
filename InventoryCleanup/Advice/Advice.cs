@@ -128,7 +128,7 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.Convert => "Take these to the vendor that exchanges them for something else; each one's tooltip says which.",
             AdviceKind.SellToVendor => "Sell these to any vendor: they're junk, or only worth their vendor price.",
             AdviceKind.ExtractUpgrades => "Take the runes, sigils or infusions out of these first, with an Upgrade Extractor or a Black Lion Salvage Kit: they're worth more than the gear.",
-            AdviceKind.Salvage => "Salvage these with a salvage kit for materials: worth more than a vendor pays, and they sell for too little on the Trading Post, or can't go there.",
+            AdviceKind.Salvage => "Salvage these for materials: worth more than a vendor pays, and they sell for too little on the Trading Post, or can't go there. Each one's tooltip says which salvage kit to use.",
             AdviceKind.SellOnTradingPost => "List these on the Trading Post (the Black Lion Trading Company): they sell for more there.",
             AdviceKind.Refine => "Refine these at a crafting station, into what's worth more than they are.",
             AdviceKind.Delete => "These have no use left and can't be sold or salvaged. Drag them out of your bags to destroy them.",

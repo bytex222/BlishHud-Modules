@@ -24,6 +24,8 @@ namespace Bytex.InventoryCleanup.Data
         public List<Section> Sections = new List<Section>();
         /// <summary>Characters only: what they wear and carry equipped (gear, gathering tools, bags); null if unknown.</summary>
         public Place Equipment;
+        /// <summary>Characters only: bag slots with no bag in them.</summary>
+        public int EmptyBagSlots;
 
         public IEnumerable<Slot> Slots => Sections.SelectMany(s => s.Slots);
 
@@ -208,7 +210,10 @@ namespace Bytex.InventoryCleanup.Data
         [JsonProperty("color_id")] public int? ColorId { get; set; }
         [JsonProperty("skins")] public List<int> Skins { get; set; }
         [JsonProperty("minipet_id")] public int? MinipetId { get; set; }
-
+        /// <summary>Bags only: how many slots it has.</summary>
+        [JsonProperty("size")] public int? Size { get; set; }
+        /// <summary>Bags only: an invisible bag, whose contents aren't sorted, sold or deposited.</summary>
+        [JsonProperty("no_sell_or_sort")] public bool NoSellOrSort { get; set; }
     }
 
     /// <summary>Trading Post prices of one item, in copper.</summary>
@@ -280,8 +285,10 @@ namespace Bytex.InventoryCleanup.Data
         [JsonProperty("p")] public string Page { get; set; }
         /// <summary>The materials salvaging it can give (wiki page names), if it can be salvaged.</summary>
         [JsonProperty("s")] public List<string> SalvagesInto { get; set; }
-        /// <summary>"None" if it can't be salvaged; else the kind of salvage (Basic, Ascended, …).</summary>
+        /// <summary>"None" if it can't be salvaged; else the kind of salvage (Standard, Ascended, …): the first of <see cref="SalvageTypes"/>.</summary>
         [JsonProperty("st")] public string SalvageType { get; set; }
+        /// <summary>Every kind of salvage it allows (Standard, Research, …); null if the wiki gives none.</summary>
+        [JsonProperty("sts")] public List<string> SalvageTypes { get; set; }
         /// <summary>The collections it's part of (wiki page names).</summary>
         [JsonProperty("c")] public List<string> Collections { get; set; }
         /// <summary>The festival it's for ("Halloween"), or null.</summary>
@@ -292,10 +299,23 @@ namespace Bytex.InventoryCleanup.Data
         [JsonProperty("u")] public List<string> UsedIn { get; set; }
         /// <summary>Containers only: what's in it, as "quantity name (chance)".</summary>
         [JsonProperty("k")] public List<string> Contents { get; set; }
+        /// <summary>Containers only: the same contents, each by its wiki page, for valuing them; null if not asked.</summary>
+        [JsonProperty("kp")] public List<ContentPart> ContentParts { get; set; }
         /// <summary>Sold in the Gem Store.</summary>
         [JsonProperty("g")] public bool GemStore { get; set; }
         /// <summary>Vendors that take it in exchange for something else (a few); empty if none, null if not asked.</summary>
         [JsonProperty("x")] public List<string> ExchangedAt { get; set; }
+    }
+
+    /// <summary>One thing a container gives, from the wiki.</summary>
+    internal sealed class ContentPart
+    {
+        /// <summary>Its wiki page.</summary>
+        [JsonProperty("p")] public string Page { get; set; }
+        /// <summary>How many it gives, on average ("1-3" is 2).</summary>
+        [JsonProperty("q")] public double Quantity { get; set; }
+        /// <summary>Always given, rather than by chance.</summary>
+        [JsonProperty("g")] public bool Guaranteed { get; set; }
     }
 
     /// <summary>A material storage category, from /v2/materials, with its materials in the game's order.</summary>

@@ -261,8 +261,8 @@ namespace Bytex.InventoryCleanup.Data
         }
 
         // Raised when the files' layout changes, so old files are fetched again. 2: collections in their own file.
-        // 3: armor's weight class, for what it salvages into.
-        private const int CacheVersion = 3;
+        // 3: armor's weight class, for what it salvages into. 4: bags' size and whether they're invisible.
+        private const int CacheVersion = 4;
 
         private static CacheFile<T> New<T>(T data, string language) =>
             new CacheFile<T> { Version = CacheVersion, Build = Build, Language = language, SavedUtc = DateTime.UtcNow, Data = data };

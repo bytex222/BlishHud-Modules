@@ -50,6 +50,7 @@ namespace Bytex.InventoryCleanup.Data
             var unlocksTask = CanReadUnlocks ? LoadUnlocksAsync(snapshot, ct) : Task.CompletedTask;
             var achievementsTask = CanReadProgression ? client.Account.Achievements.GetAsync(ct) : null;
             var tradingPostTask = CanReadTradingPost ? LoadTradingPostAsync(ct) : null;
+            var luckTask = CanReadLuck ? LuckAsync(ct) : Task.FromResult<long?>(null);
 
             snapshot.AccountName = await nameTask;
             snapshot.Places.AddRange(await charactersTask);
@@ -70,6 +71,7 @@ namespace Bytex.InventoryCleanup.Data
                     snapshot.Achievements[achievement.Id] = (achievement.Done, new HashSet<int>(achievement.Bits ?? Enumerable.Empty<int>()));
                 snapshot.HasProgression = true;
             }
+            snapshot.Luck = await luckTask;
             if (tradingPostTask != null)
             {
                 var (coins, places) = await tradingPostTask;
@@ -102,6 +104,28 @@ namespace Bytex.InventoryCleanup.Data
             for (int i = 0; i < names.Count; i++)
                 if (characters[i] == null) snapshot.FailedCharacters.Add(names[i]);
             return characters.Where(c => c != null).ToList();
+        }
+
+        public bool CanReadLuck => CanReadProgression;
+
+        /// <summary>The account's luck (from Essences of Luck); null if it couldn't be read.</summary>
+        private async Task<long?> LuckAsync(CancellationToken ct)
+        {
+            try
+            {
+                // /v2/account/progression: the luck entry is missing until the account has some.
+                var progression = await _api.Gw2ApiClient.V2.Account.Progression.GetAsync(ct);
+                return progression.FirstOrDefault(p => string.Equals(p.Id, "luck", StringComparison.OrdinalIgnoreCase))?.Value ?? 0;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "Couldn't read the account's luck; essences of luck are advised without it.");
+                return null;
+            }
         }
 
         public bool CanReadTradingPost => _api.HasPermissions(new[] { TokenPermission.Account, TokenPermission.Tradingpost });
@@ -189,7 +213,11 @@ namespace Bytex.InventoryCleanup.Data
                 {
                     number++;
                     // An empty bag slot: no bag, so no slots in the game either.
-                    if (bag == null) continue;
+                    if (bag == null)
+                    {
+                        place.EmptyBagSlots++;
+                        continue;
+                    }
                     AddSection(place, $"Bag {number}", bag.Id, bag.Inventory);
                     bags.Slots.Add(new Slot { Place = equipment, Section = bags, Index = bags.Slots.Count, ItemId = bag.Id, Count = 1 });
                 }
@@ -365,6 +393,8 @@ namespace Bytex.InventoryCleanup.Data
         public bool HasProgression;
         /// <summary>Achievements the account has progress in: whether done, and the parts (bits) it has.</summary>
         public Dictionary<int, (bool done, HashSet<int> bits)> Achievements = new Dictionary<int, (bool, HashSet<int>)>();
+        /// <summary>The account's luck, from Essences of Luck; null if unknown.</summary>
+        public long? Luck;
         /// <summary>Characters whose bags couldn't be read, so they're missing.</summary>
         public List<string> FailedCharacters = new List<string>();
 
