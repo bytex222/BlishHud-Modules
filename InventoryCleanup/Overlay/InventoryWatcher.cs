@@ -768,7 +768,8 @@ namespace Bytex.InventoryCleanup.Overlay
                 // The window is still there, but none of the grid's slots can be seen: the game's own window over them,
                 // say, or a tab without slots (a crafting station's recipes). The last markers stay a moment.
                 string decision = pane.Grid.LastDecision;
-                if (now - pane.LastGridAt > HoldGrid) pane.Reset();
+                // Not before a grid is taken: that would forget the first read waiting for the next look to agree.
+                if (pane.Grid.Grid != null && now - pane.LastGridAt > HoldGrid) pane.Reset();
                 pane.Text = "no slot grid; " + decision;
                 return lookMs;
             }
@@ -793,7 +794,8 @@ namespace Bytex.InventoryCleanup.Overlay
             // identified by its icon, as the vendor's list is; the other grids are predicted from the bags' layout.
             var matched = pane.Spec.Kind == PaneKind.Equipment
                 ? pane.Matcher.MatchList(image, FilledSlots(grid), iconSize, PlacesFor(pane.Spec.Kind, result, name), candidates)
-                : pane.Matcher.Match(image, grid, iconSize, PlacesFor(pane.Spec.Kind, result, name), IconOf, candidates);
+                : pane.Matcher.Match(image, grid, iconSize, PlacesFor(pane.Spec.Kind, result, name), IconOf, candidates,
+                    pane.Spec.Kind == PaneKind.Character ? result.Account.Places.FirstOrDefault(p => p.Kind == PlaceKind.SharedSlots) : null);
             var marks = Hold(pane, matched, grid, now);
             pane.ShownMarks = marks;
             pane.Matched = true;

@@ -131,6 +131,9 @@ namespace Bytex.InventoryCleanup.Advice
 
         // ---- The rules ----
 
+        // How many other pieces of advice a verdict lists under its own.
+        private const int MaxAlso = 2;
+
         private Verdict Decide(ItemInfo item, Slot slot)
         {
             if (_in.Overrides.TryGet(item.Id, out var chosen))
@@ -141,22 +144,79 @@ namespace Bytex.InventoryCleanup.Advice
                 return slot.Count == 0 ? new Verdict(AdviceKind.NoAdvice, "None stored.")
                     : Refine(item) ?? new Verdict(AdviceKind.NoAdvice, "Stored in material storage.");
 
-            return Armory(item, slot)
-                ?? Unlock(item, slot)
-                ?? Collection(item, slot)
-                ?? Deposit(item)
-                ?? KeepByKind(item)
-                ?? OpenOrUse(item)
-                ?? Seasonal(item, slot)
-                ?? Junk(item)
-                ?? Extract(item, slot)
-                ?? Gear(item, slot)
-                ?? Refine(item)
-                ?? TradingPostSale(item, slot)
-                ?? VendorOnly(item, slot)
-                ?? CollectionOnly(item)
-                ?? PlayToUse(item, slot)
-                ?? Leftover(item);
+            // The first rule that applies decides; the next ones that ask for something else are listed under it.
+            Verdict main = null;
+            foreach (var (rule, alternative) in Rules(item, slot))
+            {
+                if (main != null && !alternative) continue;
+                var verdict = rule();
+                if (verdict == null) continue;
+                verdict = NeverDeleted(item, verdict);
+                if (main == null)
+                {
+                    main = verdict;
+                    continue;
+                }
+                if (!Advices.IsAction(verdict.Advice) || verdict.Advice == AdviceKind.Delete || verdict.Advice == AdviceKind.Stack
+                    || verdict.Advice == main.Advice || main.Also.Any(a => a.Advice == verdict.Advice)) continue;
+                // Something to keep is offered only what turns it into more: a sale or an exchange.
+                if (main.Advice == AdviceKind.Keep && verdict.Advice != AdviceKind.SellOnTradingPost && verdict.Advice != AdviceKind.Convert) continue;
+                main.Collections ??= verdict.Collections;
+                main.Also.Add(new Verdict(verdict.Advice, verdict.Reason));
+                if (main.Also.Count >= MaxAlso) break;
+            }
+            // Gear whose skin isn't in the wardrobe: equipping it adds the skin, whatever else is done with it after.
+            if (item.IsEquipment && item.DefaultSkin is int skin && Known(AccountUnlocks.Kinds.Skins) && !_in.Account.Unlocks.Skins.Contains(skin)
+                && main.Advice != AdviceKind.UseToUnlock && main.Also.All(a => a.Advice != AdviceKind.UseToUnlock))
+                main.Also.Insert(0, new Verdict(AdviceKind.UseToUnlock, "Equip it to add its skin to your wardrobe; it becomes bound to you."));
+            if (main.Also.Count > MaxAlso) main.Also.RemoveRange(MaxAlso, main.Also.Count - MaxAlso);
+            return main;
+        }
+
+        /// <summary>
+        /// The rules, in the order they decide, each with whether it may be listed under another's advice (not those
+        /// whose reason says it's the only thing left to do).
+        /// </summary>
+        private IEnumerable<(Func<Verdict> rule, bool alternative)> Rules(ItemInfo item, Slot slot)
+        {
+            yield return (() => Armory(item, slot), true);
+            yield return (() => Unlock(item, slot), true);
+            yield return (() => Collection(item, slot), true);
+            yield return (() => Deposit(item), true);
+            yield return (() => KeepByKind(item), false);
+            yield return (() => OpenOrUse(item), true);
+            yield return (() => Seasonal(item, slot), false);
+            yield return (() => Junk(item), true);
+            yield return (() => Extract(item, slot), true);
+            yield return (() => Gear(item, slot), true);
+            yield return (() => Refine(item), true);
+            yield return (() => TradingPostSale(item, slot), true);
+            yield return (() => Convert(item), true);
+            yield return (() => VendorOnly(item, slot), false);
+            yield return (() => CollectionOnly(item), false);
+            yield return (() => PlayToUse(item, slot), true);
+            yield return (() => Leftover(item), false);
+        }
+
+        /// <summary>
+        /// Gem Store and Black Lion items, and those the game warns about before destroying, are never advised for
+        /// deleting: kept instead.
+        /// </summary>
+        private Verdict NeverDeleted(ItemInfo item, Verdict verdict)
+        {
+            if (verdict.Advice != AdviceKind.Delete) return verdict;
+            string why = GemStoreText(item);
+            if (why == null) return verdict;
+            return new Verdict(AdviceKind.Keep, $"{verdict.Reason} {why}") { Collections = verdict.Collections };
+        }
+
+        /// <summary>Why an item is never advised for deleting; null if it may be.</summary>
+        private string GemStoreText(ItemInfo item)
+        {
+            if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.GemStore || (item.Name ?? "").StartsWith("Black Lion", StringComparison.OrdinalIgnoreCase))
+                return "It's a Gem Store or Black Lion item, so it's never advised for deleting.";
+            if (item.HasFlag("DeleteWarning")) return "The game warns before destroying it, so it's never advised for deleting.";
+            return null;
         }
 
         private Verdict Armory(ItemInfo item, Slot slot)
@@ -178,7 +238,8 @@ namespace Bytex.InventoryCleanup.Advice
             string what = "something";
             var details = item.Details;
 
-            if (item.Type == "Consumable" && details?.Type == "Unlock")
+            // Skin items are "Transmutation" consumables; others unlock through "Unlock" ones.
+            if (item.Type == "Consumable" && (details?.Type == "Unlock" || details?.Skins != null && details.Skins.Count > 0))
             {
                 switch (details.UnlockType)
                 {
@@ -270,13 +331,19 @@ namespace Bytex.InventoryCleanup.Advice
                 var needed = uses.Where(u => !(_in.Account.Achievements.TryGetValue(u.AchievementId, out var progress)
                                                && (progress.done || progress.bits.Contains(u.Bit)))).ToList();
                 if (needed.Count > 0)
-                    return new Verdict(AdviceKind.AddToCollection, $"Part of {Names(needed.Select(n => n.Name))}, which you haven't finished.");
+                    return new Verdict(AdviceKind.AddToCollection, $"Part of {Names(needed.Select(n => n.Name))}, which you haven't finished.")
+                    {
+                        Collections = needed.Select(n => n.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
+                    };
                 return Disposal(item, slot, $"You've finished {Names(uses.Select(u => u.Name))}, which it was for.");
             }
 
             var names = uses != null && uses.Count > 0 ? uses.Select(u => u.Name) : wiki.Collections;
             string check = _in.Account.HasProgression ? "" : " Allow the progression permission to check whether you still need it.";
-            return new Verdict(AdviceKind.Keep, $"Part of {Names(names)}.{check}");
+            return new Verdict(AdviceKind.Keep, $"Part of {Names(names)}.{check}")
+            {
+                Collections = names.Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
+            };
         }
 
         private Verdict Deposit(ItemInfo item)
@@ -295,7 +362,8 @@ namespace Bytex.InventoryCleanup.Advice
                 return new Verdict(AdviceKind.Keep, item.Type == "Tool" ? "A salvage kit or other tool." : "A gathering tool.");
             if (item.Type == "Consumable" && (details == "Food" || details == "Utility"))
                 return new Verdict(AdviceKind.Keep, "Food or a utility: use it in play, or keep it for when you need it.");
-            if (item.Type == "Consumable" && (details == "Transmutation" || details == "UpgradeRemoval" || details == "TeleportToFriend" || details == "AppearanceChange"))
+            bool skins = item.Details?.Skins != null && item.Details.Skins.Count > 0;
+            if (item.Type == "Consumable" && (details == "Transmutation" && !skins || details == "UpgradeRemoval" || details == "TeleportToFriend" || details == "AppearanceChange"))
                 return new Verdict(AdviceKind.Keep, "A convenience item worth keeping, in a shared slot if you have one free.");
             if (item.IsEquipment && (item.Rarity == "Ascended" || item.Rarity == "Legendary"))
                 return new Verdict(AdviceKind.Keep, $"{item.Rarity} gear. Keep it, or salvage it with an Ascended Salvage Tool if you're sure.");
@@ -306,12 +374,12 @@ namespace Bytex.InventoryCleanup.Advice
         {
             string details = item.Details?.Type;
             if (item.Type == "Container")
-                return new Verdict(AdviceKind.OpenOrUse, "A container: open it to see what's inside.");
+                return new Verdict(AdviceKind.Open, "A container: open it to see what's inside.");
             if (item.Type != "Consumable") return null;
             if (item.HasFlag("BulkConsume") || details == "Currency" || details == "RandomUnlock" || details == "MountRandomUnlock")
             {
                 string what = Clean(item.Description);
-                return new Verdict(AdviceKind.OpenOrUse, string.IsNullOrEmpty(what) ? "Use it: it turns into what it gives." : $"Use it. {what}");
+                return new Verdict(AdviceKind.Use, string.IsNullOrEmpty(what) ? "Use it: it turns into what it gives." : $"Use it. {what}");
             }
             return null;
         }
@@ -422,6 +490,14 @@ namespace Bytex.InventoryCleanup.Advice
             if (tp is int value && value >= Math.Max(_options.SellThreshold, vendor + 1))
                 return new Verdict(AdviceKind.SellOnTradingPost, $"{(why == null ? "" : why + " ")}Sells for {Advices.Coins(value)} after fees.");
             return null;
+        }
+
+        /// <summary>A vendor takes it in exchange for something else (a trade contract's vendor, a token's).</summary>
+        private Verdict Convert(ItemInfo item)
+        {
+            if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.ExchangedAt == null || wiki.ExchangedAt.Count == 0) return null;
+            var vendors = wiki.ExchangedAt;
+            return new Verdict(AdviceKind.Convert, $"{Names(vendors)} {(vendors.Count == 1 ? "takes" : "take")} it in exchange for other things.");
         }
 
         private Verdict VendorOnly(ItemInfo item, Slot slot)
@@ -617,7 +693,11 @@ namespace Bytex.InventoryCleanup.Advice
         private void AddValues(Verdict verdict, ItemInfo item, Slot slot)
         {
             verdict.Vendor = CanVendor(item) && item.VendorValue > 0 ? item.VendorValue : (int?)null;
-            verdict.TradingPost = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
+            bool tradeable = Tradeable(item, slot);
+            verdict.TradingPost = tradeable ? TradingPostValue(item.Id) : null;
+            _in.Prices.TryGetValue(item.Id, out var price);
+            verdict.TradingPostSell = tradeable && price != null && price.Sell > 0 ? price.Sell : (int?)null;
+            verdict.TradingPostBuy = tradeable && price != null && price.Buy > 0 ? price.Buy : (int?)null;
             verdict.SalvageParts = null;
             if (item.IsEquipment)
             {
@@ -682,7 +762,15 @@ namespace Bytex.InventoryCleanup.Advice
                     {
                         Vendor = was.Vendor,
                         TradingPost = was.TradingPost,
+                        TradingPostSell = was.TradingPostSell,
+                        TradingPostBuy = was.TradingPostBuy,
+                        SalvageEstimate = was.SalvageEstimate,
+                        SalvageParts = was.SalvageParts,
                         Notes = was.Notes,
+                        Collections = was.Collections,
+                        // What it was advised before still applies, to the stack put together.
+                        Also = (Advices.IsAction(was.Advice) ? new[] { new Verdict(was.Advice, was.Reason) } : new Verdict[0])
+                            .Concat(was.Also).Take(MaxAlso).ToList(),
                     };
                 }
             }

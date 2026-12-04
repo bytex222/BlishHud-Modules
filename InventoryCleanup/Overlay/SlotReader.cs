@@ -74,6 +74,14 @@ namespace Bytex.InventoryCleanup.Overlay
         // The share of a frame's top and left sides from its top left corner that a corner mark may cover (Grey.Whole).
         private const double CornerMarkShare = 0.4;
 
+        // A row's frame is looked for in this many columns after the first, when the first's line test fails: an icon
+        // reaching its frame (a bright edge just inside) spoils it, and the row was then taken for a bag's heading.
+        private const int RowColumnsTried = 3;
+        // The shared inventory slots are a few pixels further from the first bag row than the spacing (64 px against 59
+        // at 1080p Normal): a row is looked for from this far below where it should be, down to a quarter of a row,
+        // before it's taken to be past a heading (which needs 0.4 of a row more).
+        private const int SmallGapFrom = 3, SmallGapPer = 4;
+
         // How far from a known grid's places a slot's frame may be found by Check: as far as Read places frames.
         private const int CheckSlack = 2;
 
@@ -240,29 +248,42 @@ namespace Bytex.InventoryCleanup.Overlay
             // The search reaches a row below the first slot's place, so with the grid scrolled to the top it can take
             // the second row, when that row's frames happen to stand out more (dark icons do): a whole frame a row above,
             // still in the searched band, is the first row.
+            // The shared inventory slots' row is a few pixels further up than the spacing: it's looked for that far too,
+            // so the grid starts at it whichever of the two rows the search took.
             while (top0 - step >= searchTop)
             {
                 var (above, _) = grey.BestNear(left0, top0 - step, frame, 2);
-                if (above == null) break;
-                left0 = above.Value.x;
-                top0 = above.Value.y;
+                if (above != null)
+                {
+                    left0 = above.Value.x;
+                    top0 = above.Value.y;
+                    continue;
+                }
+                int from = Math.Max(searchTop, top0 - step - step / SmallGapPer), to = top0 - step - SmallGapFrom;
+                if (from > to) break;
+                var (higher, _) = BestIn(grey, left0, from, to, frame);
+                if (higher == null) break;
+                left0 = higher.Value.x;
+                top0 = higher.Value.y;
             }
 
-            // Rows, down the first column: the next row a slot below, or, past a bag's heading, further down.
+            // Rows, down the first column: the next row a slot below (a few pixels further below the shared inventory
+            // slots), or, past a bag's heading, further down.
             var tops = new List<(int top, bool gap)>();
             int y = top0;
             while (tops.Count < MaxRows && y + frame < image.Height - 1)
             {
-                var (found, _) = grey.BestNear(left0, y, frame, 2);
+                var found = NextRow(grey, left0, y, frame, step, rightEdge);
                 bool gap = false;
                 if (found == null)
                 {
-                    found = FindBelow(grey, left0, y, frame, step, image.Height);
+                    found = FindNear(grey, left0, y + SmallGapFrom, y + step / SmallGapPer, frame, step, rightEdge);
+                    if (found == null) found = FindBelow(grey, left0, y, frame, step, image.Height)?.y;
                     if (found == null) break;
                     gap = tops.Count > 0;
                 }
-                tops.Add((found.Value.y, gap));
-                y = found.Value.y + step;
+                tops.Add((found.Value, gap));
+                y = found.Value + step;
             }
             if (tops.Count == 0) return null;
 
@@ -324,6 +345,57 @@ namespace Bytex.InventoryCleanup.Overlay
                 grid.Rows.Add(row);
             }
             return grid;
+        }
+
+        /// <summary>
+        /// The top of the row whose frames should be at <paramref name="top"/>: the first column's frame, or, when an
+        /// icon that reaches its frame spoils that one's line test (a bright edge just inside it), one of the next few
+        /// columns' frames. A bag's heading has no frames in any column there. Null if none is found.
+        /// </summary>
+        private static int? NextRow(Grey grey, int left0, int top, int frame, int step, int rightEdge)
+        {
+            for (int k = 0; k <= RowColumnsTried; k++)
+            {
+                int x = left0 + k * step;
+                if (x + frame >= rightEdge) break;
+                var (spot, _) = grey.BestNear(x, top, frame, 2);
+                if (spot != null) return spot.Value.y;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The best whole frame with its top from <paramref name="from"/> to <paramref name="to"/>, in the first few
+        /// columns: the first bag row under the shared inventory slots is a few pixels further down than the spacing.
+        /// </summary>
+        private static int? FindNear(Grey grey, int left0, int from, int to, int frame, int step, int rightEdge)
+        {
+            for (int k = 0; k <= RowColumnsTried; k++)
+            {
+                int x = left0 + k * step;
+                if (x + frame >= rightEdge) break;
+                var (spot, _) = BestIn(grey, x, from, to, frame);
+                if (spot != null) return spot.Value.y;
+            }
+            return null;
+        }
+
+        /// <summary>The best whole frame within 2 px of <paramref name="x"/>, its top from <paramref name="from"/> to <paramref name="to"/>.</summary>
+        private static ((int x, int y)? spot, float score) BestIn(Grey grey, int x, int from, int to, int frame)
+        {
+            float best = MinEdge;
+            (int, int)? found = null;
+            for (int y = from; y <= to; y++)
+                for (int xx = x - 2; xx <= x + 2; xx++)
+                {
+                    float score = grey.FrameScore(xx, y, frame);
+                    if (score > best && grey.Whole(xx, y, frame))
+                    {
+                        best = score;
+                        found = (xx, y);
+                    }
+                }
+            return (found, best);
         }
 
         /// <summary>The distance to the next frame right of (or below) the one at left, top; 0 if there's none.</summary>

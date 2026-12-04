@@ -27,8 +27,11 @@ namespace Bytex.InventoryCleanup.Data
 
         public IEnumerable<Slot> Slots => Sections.SelectMany(s => s.Slots);
 
-        /// <summary>Searched only: no advice, no view of its own in the window.</summary>
+        /// <summary>Never advised on; no view of its own in the window, except the Trading Post's (see <see cref="OnTradingPost"/>).</summary>
         public bool SearchOnly => Kind >= PlaceKind.Equipment;
+
+        /// <summary>The delivery box, sell orders or buy orders: shown together in the window's Trading Post view.</summary>
+        public bool OnTradingPost => Kind == PlaceKind.TradingPostDelivery || Kind == PlaceKind.SellOrders || Kind == PlaceKind.BuyOrders;
 
         public override string ToString() => Name;
     }
@@ -289,6 +292,10 @@ namespace Bytex.InventoryCleanup.Data
         [JsonProperty("u")] public List<string> UsedIn { get; set; }
         /// <summary>Containers only: what's in it, as "quantity name (chance)".</summary>
         [JsonProperty("k")] public List<string> Contents { get; set; }
+        /// <summary>Sold in the Gem Store.</summary>
+        [JsonProperty("g")] public bool GemStore { get; set; }
+        /// <summary>Vendors that take it in exchange for something else (a few); empty if none, null if not asked.</summary>
+        [JsonProperty("x")] public List<string> ExchangedAt { get; set; }
     }
 
     /// <summary>A material storage category, from /v2/materials, with its materials in the game's order.</summary>

@@ -216,7 +216,7 @@ namespace Bytex.InventoryCleanup.UI
         private static IEnumerable<Place> Places(CleanupResult result, SearchOptions options) =>
             result.Account.Everywhere.Where(p =>
                 p.Kind == PlaceKind.LegendaryArmory ? options.LegendaryArmory
-                : p.Kind == PlaceKind.TradingPostDelivery || p.Kind == PlaceKind.SellOrders || p.Kind == PlaceKind.BuyOrders ? options.TradingPost
+                : p.OnTradingPost ? options.TradingPost
                 : true);
 
         /// <summary>The group names the Place filter offers, in the game's order.</summary>

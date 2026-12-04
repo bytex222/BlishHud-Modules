@@ -331,8 +331,8 @@ namespace Bytex.InventoryCleanup.UI
             return HasView(slot) ? slot : null;
         }
 
-        /// <summary>Whether a slot is shown in a place's view: the advised places', and gear a character wears now (under its bags).</summary>
-        private static bool HasView(Slot slot) => !slot.Place.SearchOnly || slot.EquippedNow;
+        /// <summary>Whether a slot is shown in a place's view: the advised places', gear a character wears now (under its bags) and the Trading Post's.</summary>
+        private static bool HasView(Slot slot) => !slot.Place.SearchOnly || slot.EquippedNow || slot.Place.OnTradingPost;
 
         // ---- IGridHost ----
 

@@ -144,15 +144,16 @@ namespace Bytex.InventoryCleanup.Overlay
 
         /// <param name="places">The places the grid may show, each laid out as the game does: a character's bags (shown or
         /// hidden), the bank's tabs or the material storage's categories (always under their headings).</param>
+        /// <param name="shared">The account's shared inventory slots, shown above a character's bags; null if none.</param>
         public List<Mark> Match(BgraImage image, SlotGridOnScreen grid, int iconSize, IReadOnlyList<Place> places,
-            Func<int, BgraImage> iconOf, IReadOnlyList<Candidate> candidates)
+            Func<int, BgraImage> iconOf, IReadOnlyList<Candidate> candidates, Place shared = null)
         {
             StartLook(candidates, iconSize);
             UpdateMemos(image, grid);
             int columns = grid.Columns;
             if (!SamePlaces(places, _lastPlaces)) _lastLayout = null; // another character's bags
             _lastPlaces = places;
-            var layout = places.Count == 0 ? null : ChooseLayout(image, grid, iconSize, places, columns, iconOf);
+            var layout = places.Count == 0 ? null : ChooseLayout(image, grid, iconSize, places, shared, columns, iconOf);
             var marks = new List<Mark>();
             int mismatches = 0;
 
@@ -257,14 +258,14 @@ namespace Bytex.InventoryCleanup.Overlay
         /// The API's slots for each visible row, in the layout and scroll that fit what's on screen best; null if none
         /// fits. Rows must match in slot count and in where the bag headings are; then the icons decide.
         /// </summary>
-        private List<Slot>[] ChooseLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, IReadOnlyList<Place> places, int columns,
+        private List<Slot>[] ChooseLayout(BgraImage image, SlotGridOnScreen grid, int iconSize, IReadOnlyList<Place> places, Place shared, int columns,
             Func<int, BgraImage> iconOf)
         {
             // The last layout first: if it still fits and every slot checked matches, it's the one (the usual case).
             if (_lastLayout is var (lastPlace, lastShown, lastColumns, lastOffset) && lastColumns == columns && lastPlace < places.Count)
             {
-                var model = Model(places[lastPlace], columns, lastShown);
-                if (lastOffset + grid.Rows.Count <= model.Count && Fits(grid, model, lastOffset, lastShown))
+                var model = Model(places[lastPlace], columns, lastShown, shared);
+                if (lastOffset + grid.Rows.Count <= model.Count && Fits(grid, model, lastOffset))
                 {
                     var rows = model.Skip(lastOffset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
                     var (_, tested, wrong) = ScoreLayout(image, grid, iconSize, rows, iconOf);
@@ -283,8 +284,8 @@ namespace Bytex.InventoryCleanup.Overlay
             var models = new Dictionary<(int place, bool shown), List<ModelRow>>();
             for (int p = 0; p < places.Count; p++)
             {
-                models[(p, true)] = Model(places[p], columns, true);
-                if (places[p].Kind == PlaceKind.Character) models[(p, false)] = Model(places[p], columns, false);
+                models[(p, true)] = Model(places[p], columns, true, shared);
+                if (places[p].Kind == PlaceKind.Character) models[(p, false)] = Model(places[p], columns, false, shared);
             }
             var last = _lastLayout;
             var tries = models.SelectMany(m => Enumerable.Range(0, Math.Max(0, m.Value.Count - grid.Rows.Count + 1))
@@ -294,7 +295,7 @@ namespace Bytex.InventoryCleanup.Overlay
             foreach (var (place, shown, offset) in tries)
             {
                 var model = models[(place, shown)];
-                if (!Fits(grid, model, offset, shown)) continue;
+                if (!Fits(grid, model, offset)) continue;
                 var rows = model.Skip(offset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
                 var (score, tested, wrong) = ScoreLayout(image, grid, iconSize, rows, iconOf);
                 // Every slot checked agrees, and enough were: taken without trying the rest.
@@ -327,31 +328,43 @@ namespace Bytex.InventoryCleanup.Overlay
         private sealed class ModelRow
         {
             public List<Slot> Slots;
-            public bool FirstOfBag;
+            /// <summary>There's more than a slot's spacing above it on screen: a heading, or the shared slots' extra room.</summary>
+            public bool GapAbove;
+            /// <summary>The first bag row under the shared slots: a gap above it is expected, but whether one is read there
+            /// (a heading with bags shown, a few pixels without) isn't relied on.</summary>
+            public bool EitherGap;
         }
 
         /// <summary>A place's slots in rows, as the game lays them out at this width: each section (bag, bank tab, material
-        /// category) under its heading, or a character's bags hidden, every slot in one run.</summary>
-        private static List<ModelRow> Model(Place character, int columns, bool bagsShown)
+        /// category) under its heading, or a character's bags hidden, every slot in one run. A character's inventory
+        /// starts with the account's shared inventory slots, in rows of their own above the bags.</summary>
+        private static List<ModelRow> Model(Place place, int columns, bool bagsShown, Place shared)
         {
             var rows = new List<ModelRow>();
             if (columns <= 0) return rows;
+            var sharedSlots = place.Kind == PlaceKind.Character && shared != null ? shared.Slots.ToList() : new List<Slot>();
+            for (int start = 0; start < sharedSlots.Count; start += columns)
+                rows.Add(new ModelRow { Slots = sharedSlots.Skip(start).Take(columns).ToList(), GapAbove = start == 0 });
+            bool afterShared = sharedSlots.Count > 0;
             if (bagsShown)
             {
-                foreach (var bag in character.Sections)
+                foreach (var bag in place.Sections)
                     for (int start = 0; start < bag.Slots.Count; start += columns)
-                        rows.Add(new ModelRow { Slots = bag.Slots.Skip(start).Take(columns).ToList(), FirstOfBag = start == 0 });
+                    {
+                        rows.Add(new ModelRow { Slots = bag.Slots.Skip(start).Take(columns).ToList(), GapAbove = start == 0, EitherGap = afterShared });
+                        afterShared = false;
+                    }
             }
             else
             {
-                var all = character.Sections.SelectMany(s => s.Slots).ToList();
+                var all = place.Sections.SelectMany(s => s.Slots).ToList();
                 for (int start = 0; start < all.Count; start += columns)
-                    rows.Add(new ModelRow { Slots = all.Skip(start).Take(columns).ToList() });
+                    rows.Add(new ModelRow { Slots = all.Skip(start).Take(columns).ToList(), GapAbove = afterShared && start == 0, EitherGap = afterShared && start == 0 });
             }
             return rows;
         }
 
-        private static bool Fits(SlotGridOnScreen grid, List<ModelRow> model, int offset, bool shown)
+        private static bool Fits(SlotGridOnScreen grid, List<ModelRow> model, int offset)
         {
             for (int i = 0; i < grid.Rows.Count; i++)
             {
@@ -364,7 +377,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 if (solid > predicted.Slots.Count) return false;
                 if (solid == row.Count && row.Count < predicted.Slots.Count && i + 1 < grid.Rows.Count) return false;
                 // The first visible row's heading may be scrolled out of sight, so only later rows are checked.
-                if (i > 0 && row.GapAbove != (shown && predicted.FirstOfBag)) return false;
+                if (i > 0 && !predicted.EitherGap && row.GapAbove != predicted.GapAbove) return false;
             }
             return true;
         }

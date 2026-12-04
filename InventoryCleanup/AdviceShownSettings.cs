@@ -27,6 +27,16 @@ namespace Bytex.InventoryCleanup
                 string label = Advices.Label(advice);
                 return (advice, settings.DefineSetting($"{prefix}Show{advice}", shownAtFirst(advice), () => label, () => description(label)));
             }).ToArray();
+
+            // Open or Use was split into Open and Use: each starts as the player had it (once).
+            var migrated = settings.DefineSetting($"{prefix}AdviceSplitMigrated", false, () => "", () => "");
+            if (!migrated.Value)
+            {
+                var old = settings.DefineSetting($"{prefix}ShowOpenOrUse", shownAtFirst(AdviceKind.Open), () => "", () => "");
+                Set(AdviceKind.Open, old.Value);
+                Set(AdviceKind.Use, old.Value);
+                migrated.Value = true;
+            }
         }
 
         public IEnumerable<SettingEntry<bool>> Entries => _entries.Select(e => e.entry);

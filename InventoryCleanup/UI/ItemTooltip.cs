@@ -253,12 +253,20 @@ namespace Bytex.InventoryCleanup.UI
                         Color = Advices.ColorOf(verdict.Advice),
                     };
                     if (!string.IsNullOrEmpty(verdict.Reason)) yield return new Line { Text = verdict.Reason, SpaceBefore = 2 };
+                    // Other advice that also fits, each with its reason.
+                    foreach (var also in verdict.Also)
+                    {
+                        yield return new Line { Text = "Or: " + Advices.Label(also.Advice), Font = content.DefaultFont16, Color = Advices.ColorOf(also.Advice), SpaceBefore = 6 };
+                        if (!string.IsNullOrEmpty(also.Reason)) yield return new Line { Text = also.Reason, SpaceBefore = 2 };
+                    }
                     foreach (string note in verdict.Notes) yield return new Line { Text = note, Color = new Color(0xD0, 0xC8, 0xB0), SpaceBefore = 4 };
                 }
 
                 if (verdict.Vendor != null || verdict.TradingPost != null || verdict.SalvageEstimate != null)
                 {
                     yield return new Line { Separator = true, SpaceBefore = 4 };
+                    if (verdict.TradingPostSell is int sell) yield return new Line { Text = "Trading Post, sell listing", Coins = sell, Color = Color.LightGray };
+                    if (verdict.TradingPostBuy is int buy) yield return new Line { Text = "Trading Post, buy order", Coins = buy, Color = Color.LightGray };
                     if (verdict.TradingPost is int tp) yield return new Line { Text = "Trading Post, after fees", Coins = tp, Color = Color.LightGray };
                     if (verdict.Vendor is int vendor) yield return new Line { Text = "Vendor", Coins = vendor, Color = Color.LightGray };
                     if (verdict.SalvageEstimate is int salvage)

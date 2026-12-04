@@ -14,7 +14,9 @@ namespace Bytex.InventoryCleanup.Advice
         [Description("Stack")] Stack,
         [Description("Use to Unlock")] UseToUnlock,
         [Description("Add to Collection")] AddToCollection,
-        [Description("Open or Use")] OpenOrUse,
+        [Description("Open")] Open,
+        [Description("Use")] Use,
+        [Description("Convert at a Vendor")] Convert,
         [Description("Sell to Vendor")] SellToVendor,
         [Description("Extract Upgrades")] ExtractUpgrades,
         [Description("Salvage")] Salvage,
@@ -34,8 +36,8 @@ namespace Bytex.InventoryCleanup.Advice
         /// <summary>Every advice that asks the player to do something, in walkthrough order.</summary>
         public static readonly AdviceKind[] Actions =
         {
-            AdviceKind.Deposit, AdviceKind.Stack, AdviceKind.UseToUnlock, AdviceKind.AddToCollection, AdviceKind.OpenOrUse,
-            AdviceKind.SellToVendor, AdviceKind.ExtractUpgrades, AdviceKind.Salvage, AdviceKind.SellOnTradingPost,
+            AdviceKind.Deposit, AdviceKind.Stack, AdviceKind.UseToUnlock, AdviceKind.AddToCollection, AdviceKind.Open,
+            AdviceKind.Use, AdviceKind.Convert, AdviceKind.SellToVendor, AdviceKind.ExtractUpgrades, AdviceKind.Salvage, AdviceKind.SellOnTradingPost,
             AdviceKind.Refine, AdviceKind.Delete, AdviceKind.PlayToUse,
         };
 
@@ -66,7 +68,9 @@ namespace Bytex.InventoryCleanup.Advice
             [AdviceKind.Stack] = new Color(0x38, 0xD9, 0xC8),
             [AdviceKind.UseToUnlock] = new Color(0x9D, 0x7B, 0xFF),
             [AdviceKind.AddToCollection] = new Color(0xFF, 0x6F, 0xB5),
-            [AdviceKind.OpenOrUse] = new Color(0x63, 0xD3, 0x5A),
+            [AdviceKind.Open] = new Color(0x63, 0xD3, 0x5A),
+            [AdviceKind.Use] = new Color(0xA6, 0xE8, 0x7C),
+            [AdviceKind.Convert] = new Color(0x2E, 0xB8, 0x9A),
             [AdviceKind.SellToVendor] = new Color(0xC4, 0xC4, 0xC4),
             [AdviceKind.ExtractUpgrades] = new Color(0xD6, 0xF2, 0x6B),
             [AdviceKind.Salvage] = new Color(0xFF, 0x8C, 0x32),
@@ -96,7 +100,9 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.Stack => "St",
             AdviceKind.UseToUnlock => "U",
             AdviceKind.AddToCollection => "C",
-            AdviceKind.OpenOrUse => "O",
+            AdviceKind.Open => "O",
+            AdviceKind.Use => "Us",
+            AdviceKind.Convert => "Cv",
             AdviceKind.SellToVendor => "V",
             AdviceKind.ExtractUpgrades => "E",
             AdviceKind.Salvage => "S",
@@ -117,7 +123,9 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.Stack => "Move these into one place, so each makes as few stacks as it can: the bank, the shared slots or one character.",
             AdviceKind.UseToUnlock => "Double-click these to add them to your account. They're not unlocked yet.",
             AdviceKind.AddToCollection => "These are parts of collections you haven't finished. Double-click them, or keep them until the collection's done.",
-            AdviceKind.OpenOrUse => "Double-click these to open them, or to turn them into what they give (luck, karma, currencies).",
+            AdviceKind.Open => "Double-click these to open them.",
+            AdviceKind.Use => "Double-click these to turn them into what they give (luck, karma, currencies, unlocks).",
+            AdviceKind.Convert => "Take these to the vendor that exchanges them for something else; each one's tooltip says which.",
             AdviceKind.SellToVendor => "Sell these to any vendor: they're junk, or only worth their vendor price.",
             AdviceKind.ExtractUpgrades => "Take the runes, sigils or infusions out of these first, with an Upgrade Extractor or a Black Lion Salvage Kit: they're worth more than the gear.",
             AdviceKind.Salvage => "Salvage these with a salvage kit for materials: worth more than a vendor pays, and they sell for too little on the Trading Post, or can't go there.",
@@ -186,11 +194,19 @@ namespace Bytex.InventoryCleanup.Advice
         public List<string> Notes = new List<string>();
         /// <summary>The player chose this advice for the item (Always Keep or Set Advice).</summary>
         public bool Chosen;
+        /// <summary>Other advice that also fits, each with its own reason, shown under the main one; never null.</summary>
+        public List<Verdict> Also = new List<Verdict>();
+        /// <summary>The collections that still want it (wiki page names), for See Collection; null if none.</summary>
+        public List<string> Collections;
 
         /// <summary>For one item, in copper: what a vendor pays; null if it can't be sold to one.</summary>
         public int? Vendor;
         /// <summary>For one item, in copper, after the Trading Post's fees; null if it can't be traded.</summary>
         public int? TradingPost;
+        /// <summary>For one item, in copper, before fees: the lowest sell listing; null if there's none or it can't be traded.</summary>
+        public int? TradingPostSell;
+        /// <summary>For one item, in copper, before fees: the highest buy order; null if there's none or it can't be traded.</summary>
+        public int? TradingPostBuy;
         /// <summary>For one item, in copper: what salvaging it gives, roughly; null if unknown.</summary>
         public int? SalvageEstimate;
         /// <summary>What <see cref="SalvageEstimate"/> is made of, and what else salvaging gives; null if unknown.</summary>

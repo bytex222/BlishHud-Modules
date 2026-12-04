@@ -30,6 +30,8 @@ namespace Bytex.InventoryCleanup.UI
         bool SearchShowsAdvice { get; }
         /// <summary>How a character's bags are laid out: each under its heading, all in one run, or only the slots with an item.</summary>
         BagView BagView { get; set; }
+        /// <summary>How the bank is laid out: each tab under its heading, all in one run, or only the slots with an item.</summary>
+        BankView BankView { get; set; }
         SavedSearches SavedSearches { get; }
         ExternalLinks Links { get; }
         /// <summary>What the search looks through, from the settings.</summary>
@@ -51,6 +53,7 @@ namespace Bytex.InventoryCleanup.UI
         private const string Walkthrough = "\u0001walkthrough"; // the walkthrough's key among the places
         private const string SearchKey = "\u0001search"; // the unsaved search's
         private const string SavedPrefix = "\u0001saved:"; // a saved search's, followed by its id
+        private const string TradingPostKey = "\u0001tradingpost"; // the Trading Post's: buy orders, sell orders and the delivery box
         private const int SideWidth = 200;
         // The top bar: the search box and its buttons, the status line under them, and the gaps between.
         private const int SearchBoxWidth = 240, ClearWidth = 70, RefreshWidth = 110, SettingsWidth = 90, BarGap = 5, RowGap = 4;
@@ -88,6 +91,8 @@ namespace Bytex.InventoryCleanup.UI
         private readonly AsyncTexture2D _walkthroughIcon;
         private readonly AsyncTexture2D _sharedSlotsIcon;
         private readonly AsyncTexture2D _bankIcon;
+        // The game's coin stack, for the Trading Post.
+        private readonly AsyncTexture2D _tradingPostIcon;
         // The unsaved search.
         private SearchQuery _query;
         // While a saved search is shown, a copy of its query, so changing it doesn't change the saved one: the first
@@ -108,7 +113,7 @@ namespace Bytex.InventoryCleanup.UI
         public CleanupResult Result => _host.Loader.Current;
 
         public CleanupWindow(ICleanupHost host, Texture2D emblem, Texture2D searchIcon, Texture2D savedIcon, Texture2D inventoryIcon, Texture2D bagIcon,
-            Texture2D walkthroughIcon, Texture2D sharedSlotsIcon, Texture2D bankIcon)
+            Texture2D walkthroughIcon, Texture2D sharedSlotsIcon, Texture2D bankIcon, Texture2D tradingPostIcon)
         {
             _host = host;
             _searchIcon = searchIcon;
@@ -118,6 +123,7 @@ namespace Bytex.InventoryCleanup.UI
             _walkthroughIcon = walkthroughIcon;
             _sharedSlotsIcon = sharedSlotsIcon;
             _bankIcon = bankIcon;
+            _tradingPostIcon = tradingPostIcon;
             _query = new SearchQuery { Grouping = host.DefaultGrouping };
             // Blish HUD's standard window layout (its window guide's regions), on its own bundled background, which is
             // loaded at once: WindowBase2 reads the texture's size when it's built.
@@ -319,10 +325,13 @@ namespace Bytex.InventoryCleanup.UI
         private void BuildPlaces(CleanupResult result)
         {
             foreach (var child in _places.Children.ToArray()) child.Dispose();
-            // The Search first (its saved searches are in its view), then the walkthrough and the places.
+            // The Search first (its saved searches are in its view), then the walkthrough, the Trading Post and the places.
             var search = AddPlace(SearchKey, "Search", _searchIcon, 0);
             search.BasicTooltipText = "Find items anywhere on your account: bags, equipped gear, bank, material storage, Legendary Armory and the Trading Post.";
             AddPlace(Walkthrough, "Walkthrough", _walkthroughIcon, result == null ? 0 : result.Counts().Where(c => Advices.IsAction(c.Key)).Sum(c => c.Value));
+            // Nothing there is advised on, so it never has a count.
+            if (result != null)
+                AddPlace(TradingPostKey, "Trading Post", _tradingPostIcon, 0).BasicTooltipText = "Your buy orders, sell orders and the items waiting to be picked up.";
             foreach (var place in Ordered(result))
             {
                 int actions = place.Slots.Count(s => s.Verdict != null && Advices.IsAction(s.Verdict.Advice));
@@ -390,6 +399,13 @@ namespace Bytex.InventoryCleanup.UI
             SetSearchText(null);
             var result = Result;
             if (result == null) return;
+            if (_selected == TradingPostKey)
+            {
+                _chips.Counts = null;
+                BuildTradingPost(result);
+                if (_highlight == null && scroll > 0) _content.VerticalScrollOffset = scroll;
+                return;
+            }
             var place = result.Account.Places.FirstOrDefault(p => Key(p) == _selected);
             if (place == null) _selected = Walkthrough;
 
@@ -405,16 +421,33 @@ namespace Bytex.InventoryCleanup.UI
         private void BuildPlace(Place place)
         {
             int width = _content.ContentRegion.Width - 20;
-            // A character's bags, as the game's inventory: each under its heading, or every slot in one run; or only
-            // the slots with an item.
-            var view = place.Kind == PlaceKind.Character ? _host.BagView : BagView.ShowBags;
-            if (place.Kind == PlaceKind.Character) BuildViewChoice(place, view, width);
+            // A character's bags, as the game's inventory, and the bank's tabs: each under its heading, or every slot in
+            // one run; or only the slots with an item.
+            var view = BagView.ShowBags;
+            if (place.Kind == PlaceKind.Character)
+            {
+                view = _host.BagView;
+                BuildViewChoice(place, view, v => _host.BagView = v,
+                    "Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.");
+            }
+            else if (place.Kind == PlaceKind.Bank)
+            {
+                view = _host.BankView switch { BankView.NoTabs => BagView.NoBags, BankView.Collapsed => BagView.Collapsed, _ => BagView.ShowBags };
+                BuildViewChoice(place, _host.BankView, v => _host.BankView = v,
+                    "Show Tabs: each bank tab under its heading. No Tabs: every slot in one run. Collapsed: only the slots with an item, no empty ones.");
+            }
             var sections = view != BagView.Collapsed ? place.Sections
                 : place.Sections.Select(s => new Section { Place = s.Place, Title = s.Title, IconItemId = s.IconItemId, Slots = s.Slots.Where(slot => !slot.IsEmpty).ToList() });
             var grids = new List<SlotGrid> { new SlotGrid(this, sections) { Parent = _content, Width = width, Highlight = _highlight, ShowHeadings = view == BagView.ShowBags } };
             // Under a character's bags, what it wears now and its bags, as the game's Equipment panel groups them.
             if (place.Kind == PlaceKind.Character && EquippedSections(place) is List<Section> equipped && equipped.Count > 0)
                 grids.Add(new SlotGrid(this, equipped) { Parent = _content, Width = width, Highlight = _highlight, ShowHeadings = true, ShowSectionCounts = false });
+            Highlightable(grids);
+        }
+
+        /// <summary>Clicking a slot frames it (again to unframe it); the slot to show is framed and scrolled to.</summary>
+        private void Highlightable(List<SlotGrid> grids)
+        {
             foreach (var grid in grids)
                 grid.SlotClicked += slot =>
                 {
@@ -429,6 +462,58 @@ namespace Bytex.InventoryCleanup.UI
                     _content.VerticalScrollOffset = Math.Max(0, grid.Top + bounds.Y - HighlightMargin);
                     break;
                 }
+        }
+
+        /// <summary>
+        /// The Trading Post: buy orders, sell orders and the items waiting in the delivery box, each under its heading with
+        /// how many there are and what they're worth.
+        /// </summary>
+        private void BuildTradingPost(CleanupResult result)
+        {
+            int width = _content.ContentRegion.Width - 20;
+            var account = result.Account;
+            if (!account.HasTradingPost)
+            {
+                _ = new Label
+                {
+                    Parent = _content, Width = width, AutoSizeHeight = true, WrapText = true, Font = GameService.Content.DefaultFont16,
+                    Text = "Add the tradingpost permission to your API key in Blish HUD's settings to see your orders and the items waiting to be picked up.",
+                };
+                return;
+            }
+            var sections = new List<Section>();
+            foreach (var (kind, title) in TradingPostSections)
+            {
+                var place = account.Extra.FirstOrDefault(p => p.Kind == kind);
+                var slots = place?.Slots.ToList() ?? new List<Slot>();
+                sections.Add(new Section { Place = place ?? new Place { Kind = kind, Name = title }, Title = TradingPostHeading(account, kind, title, place, slots), Slots = slots });
+            }
+            var grid = new SlotGrid(this, sections) { Parent = _content, Width = width, Highlight = _highlight, ShowSectionCounts = false };
+            Highlightable(new List<SlotGrid> { grid });
+        }
+
+        private static readonly (PlaceKind kind, string title)[] TradingPostSections =
+        {
+            (PlaceKind.BuyOrders, "Buy Orders"), (PlaceKind.SellOrders, "Sell Orders"), (PlaceKind.TradingPostDelivery, "Items Waiting"),
+        };
+
+        /// <summary>"Buy Orders: 3 orders, 250 items, 12g 40s in all"; "Items Waiting: 2 items, and 1g 5s to collect".</summary>
+        private static string TradingPostHeading(AccountSnapshot account, PlaceKind kind, string title, Place place, List<Slot> slots)
+        {
+            if (place == null) return $"{title}: couldn't be read";
+            long items = slots.Sum(s => (long)s.Count);
+            string coins = kind == PlaceKind.TradingPostDelivery && account.DeliveryCoins > 0 ? $"{Advices.Coins(account.DeliveryCoins)} to collect" : null;
+            if (slots.Count == 0) return coins != null ? $"{title}: {coins}" : $"{title}: none";
+            string heading;
+            if (kind == PlaceKind.TradingPostDelivery) heading = $"{title}: {items:N0} {(items == 1 ? "item" : "items")}";
+            else
+            {
+                long value = slots.Sum(s => (long)s.Count * (s.Price ?? 0));
+                heading = $"{title}: {slots.Count:N0} {(slots.Count == 1 ? "order" : "orders")}";
+                if (items != slots.Count) heading += $", {items:N0} items";
+                if (value > 0) heading += $", {Advices.Coins((int)Math.Min(int.MaxValue, value))} in all";
+            }
+            return coins != null ? $"{heading}, and {coins}" : heading;
         }
 
         /// <summary>
@@ -450,19 +535,19 @@ namespace Bytex.InventoryCleanup.UI
             return sections;
         }
 
-        /// <summary>The View dropdown at the top of a character's view, its entries the setting's own labels.</summary>
-        private void BuildViewChoice(Place place, BagView view, int width)
+        /// <summary>The View dropdown at the top of a character's or the bank's view, its entries the setting's own labels.</summary>
+        private void BuildViewChoice<T>(Place place, T view, Action<T> choose, string tooltip) where T : struct, Enum
         {
-            var views = Enum.GetValues(typeof(BagView)).Cast<BagView>().ToList();
-            var dropdown = UiParts.LabelledDropdown(_content, "View:", width, ViewChoiceWidth,
-                "Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.");
+            int width = _content.ContentRegion.Width - 20;
+            var views = Enum.GetValues(typeof(T)).Cast<T>().ToList();
+            var dropdown = UiParts.LabelledDropdown(_content, "View:", width, ViewChoiceWidth, tooltip);
             foreach (var each in views) dropdown.Items.Add(ItemSearch.Describe(each));
             dropdown.SelectedItem = ItemSearch.Describe(view);
             dropdown.ValueChanged += (_, e) =>
             {
                 var chosen = views.FirstOrDefault(v => ItemSearch.Describe(v) == e.CurrentValue);
-                if (chosen == _host.BagView) return;
-                _host.BagView = chosen;
+                if (chosen.Equals(view)) return;
+                choose(chosen);
                 // Rebuilt after the dropdown's own event is done, as the rebuild disposes it.
                 UiParts.Later(() => { if (_selected == Key(place)) ShowSelected(); });
             };
@@ -771,8 +856,9 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>Shows the slot in its place's view, framed.</summary>
         public void GoTo(Slot slot)
         {
-            // Equipped gear is shown under its character's bags.
-            _selected = slot.Place.Kind == PlaceKind.Equipment ? Key(new Place { Kind = PlaceKind.Character, Name = slot.Place.Name }) : Key(slot.Place);
+            // Equipped gear is shown under its character's bags; orders and the delivery box in the Trading Post.
+            _selected = slot.Place.Kind == PlaceKind.Equipment ? Key(new Place { Kind = PlaceKind.Character, Name = slot.Place.Name })
+                : slot.Place.OnTradingPost ? TradingPostKey : Key(slot.Place);
             _highlight = slot;
             Rebuild();
         }
@@ -784,7 +870,28 @@ namespace Bytex.InventoryCleanup.UI
 
         // ---- IGridHost ----
 
-        public Tooltip TooltipFor(Slot slot) => ItemTooltip.Create(slot, Result, IconOf);
+        public Tooltip TooltipFor(Slot slot) => ItemTooltip.Create(slot, Result, IconOf, TradingPostLines(slot));
+
+        /// <summary>An order's or waiting item's tooltip lines: where it is, and an order's price each and in all; null for any other slot.</summary>
+        private static List<Line> TradingPostLines(Slot slot)
+        {
+            if (!slot.Place.OnTradingPost) return null;
+            var font = GameService.Content.DefaultFont12;
+            string where = slot.Place.Kind switch
+            {
+                PlaceKind.BuyOrders => "Trading Post, buy order",
+                PlaceKind.SellOrders => "Trading Post, sell order",
+                _ => "Trading Post, waiting to be picked up",
+            };
+            var lines = new List<Line> { new Line { Text = where, Font = font, Color = Color.LightGray } };
+            if (slot.Price is int price)
+            {
+                lines.Add(new Line { Text = slot.Place.Kind == PlaceKind.BuyOrders ? "Ordered at, each" : "Listed at, each", Coins = price, Font = font, Color = Color.LightGray });
+                if (slot.Count > 1)
+                    lines.Add(new Line { Text = $"All {slot.Count:N0}", Coins = (int)Math.Min(int.MaxValue, (long)price * slot.Count), Font = font, Color = Color.LightGray });
+            }
+            return lines;
+        }
 
         public AsyncTexture2D IconOf(int itemId) => _host.IconOf(itemId);
 
@@ -832,6 +939,16 @@ namespace Bytex.InventoryCleanup.UI
                 yield return Add("Copy Chat Link", () => UiParts.Copy(item.ChatLink, () => Copied("its chat link")),
                     "Copy the item's chat link, to paste in chat.");
             yield return Add("Open Wiki", () => OpenWiki(item), "Open the item's page on the official wiki in your browser.");
+            // The collections that want it, on the wiki.
+            var collections = slot.Verdict?.Collections;
+            if (collections != null && collections.Count == 1)
+                yield return Add("See Collection", () => OpenCollection(collections[0]), $"Open {collections[0]} on the official wiki in your browser.");
+            else if (collections != null && collections.Count > 1)
+                yield return new ContextMenuStripItem("See Collection")
+                {
+                    BasicTooltipText = "Open one of the collections it's part of on the official wiki in your browser.",
+                    Submenu = new ContextMenuStrip(() => collections.Select(name => Add(name, () => OpenCollection(name), $"Open {name} on the official wiki in your browser."))),
+                };
             // The websites from external-links.json, in every view's menu.
             foreach (var link in Links.All)
                 yield return Add(link.Name, () => ExternalLinks.Open(link, item), "Open the item on this website. Edit the list in external-links.json in the module's folder.");
@@ -845,6 +962,10 @@ namespace Bytex.InventoryCleanup.UI
                 : "https://wiki.guildwars2.com/index.php?search=" + Uri.EscapeDataString(item.ChatLink ?? item.Name);
             UiParts.OpenUrl(url);
         }
+
+        /// <summary>A collection's page: the wiki's search goes straight to a page of that name (names may be in another language).</summary>
+        private static void OpenCollection(string name) =>
+            UiParts.OpenUrl("https://wiki.guildwars2.com/index.php?search=" + Uri.EscapeDataString(name));
 
         private static string Ago(DateTime utc)
         {

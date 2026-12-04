@@ -23,6 +23,8 @@ namespace Bytex.InventoryCleanup.Overlay
         // Looks in a row a read of another shape must agree before it's taken in place of the grid, when it may be
         // misread: while steady (the camera behind the see-through window changes what's read), or with fewer slots.
         private const int ShapeLooks = 3;
+        // Looks in a row the first read must agree, so a window still fading in isn't read half drawn.
+        private const int FirstLooks = 2;
         // The emblem not found: the window is still there if at least this share of the grid's slots are at their places.
         private const double WindowShare = 0.3;
         // A pixel or two either way is the same place: frames are found at the best score near where they should be.
@@ -76,9 +78,20 @@ namespace Bytex.InventoryCleanup.Overlay
             var last = Grid;
             if (last == null)
             {
-                LastDecision = read == null ? "no grid" : "first read";
-                Grid = read;
-                return (read, false);
+                // The window fades in, and its emblem matches long before its grid is drawn (the score doesn't change
+                // with how faint it is): a read is taken only once the next look reads the same.
+                if (read == null)
+                {
+                    _pending = null;
+                    LastDecision = "no grid";
+                    return (null, false);
+                }
+                if (Agreed(read) < FirstLooks)
+                {
+                    LastDecision = "first read, waiting for the next look";
+                    return (null, false);
+                }
+                return Take(read, moving: false, "first read");
             }
 
             var check = SlotReader.Check(picture, last, out int seen);

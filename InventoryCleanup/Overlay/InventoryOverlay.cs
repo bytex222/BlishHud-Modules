@@ -272,6 +272,14 @@ namespace Bytex.InventoryCleanup.Overlay
             {
                 lines.Add((Advices.Label(verdict.Advice) + (verdict.Chosen ? " (your choice)" : ""), title, Advices.ColorOf(verdict.Advice), null));
                 foreach (string row in LinesControl.Wrap(verdict.Reason, body, LineWidth - 16)) lines.Add((row, body, Color.White, null));
+                // Other advice that also fits, each with its reason.
+                foreach (var also in verdict.Also)
+                {
+                    lines.Add(("Or: " + Advices.Label(also.Advice), title, Advices.ColorOf(also.Advice), null));
+                    foreach (string row in LinesControl.Wrap(also.Reason, body, LineWidth - 16)) lines.Add((row, body, Color.White, null));
+                }
+                if (verdict.TradingPostSell is int sell) lines.Add(("Trading Post, sell listing", body, Color.LightGray, sell));
+                if (verdict.TradingPostBuy is int buy) lines.Add(("Trading Post, buy order", body, Color.LightGray, buy));
                 if (verdict.TradingPost is int tp) lines.Add(("Trading Post, after fees", body, Color.LightGray, tp));
                 if (verdict.Vendor is int vendor) lines.Add(("Vendor", body, Color.LightGray, vendor));
                 if (verdict.SalvageEstimate is int salvage) lines.Add(("Salvage, about", body, Color.LightGray, salvage));

@@ -19,7 +19,7 @@ namespace Bytex.InventoryCleanup.Data
     {
         private static readonly Logger Logger = Logger.GetLogger<AccountCache>();
         // 3: advice and place kinds saved by name, so adding a kind doesn't shift the others.
-        private const int Version = 3;
+        private const int Version = 4;
 
         private readonly string _path;
         private readonly FileWriter _writer;
@@ -55,8 +55,11 @@ namespace Bytex.InventoryCleanup.Data
             try
             {
                 if (!File.Exists(_path)) return null;
-                var file = JsonConvert.DeserializeObject<CacheDto>(File.ReadAllText(_path));
-                if (file == null || file.Version != Version || file.Places == null) return null;
+                string text = File.ReadAllText(_path);
+                // An older file is dropped before it's read: its advice names may no longer exist.
+                if (JsonConvert.DeserializeObject<VersionDto>(text)?.Version != Version) return null;
+                var file = JsonConvert.DeserializeObject<CacheDto>(text);
+                if (file == null || file.Places == null) return null;
                 var snapshot = new AccountSnapshot
                 {
                     AccountName = file.Account,
@@ -162,7 +165,11 @@ namespace Bytex.InventoryCleanup.Data
             Chosen = verdict.Chosen,
             Vendor = verdict.Vendor,
             TradingPost = verdict.TradingPost,
+            TradingPostSell = verdict.TradingPostSell,
+            TradingPostBuy = verdict.TradingPostBuy,
             Salvage = verdict.SalvageEstimate,
+            Also = verdict.Also.Count == 0 ? null : verdict.Also.Select(a => new AlsoDto { Advice = a.Advice, Reason = a.Reason }).ToList(),
+            Collections = verdict.Collections,
             SalvageParts = verdict.SalvageParts?.Select(p => new SalvagePartDto { Id = p.ItemId, Name = p.Name, Amount = p.Amount, Each = p.Each }).ToList(),
         };
 
@@ -172,7 +179,11 @@ namespace Bytex.InventoryCleanup.Data
             Chosen = dto.Chosen,
             Vendor = dto.Vendor,
             TradingPost = dto.TradingPost,
+            TradingPostSell = dto.TradingPostSell,
+            TradingPostBuy = dto.TradingPostBuy,
             SalvageEstimate = dto.Salvage,
+            Also = dto.Also?.Select(a => new Verdict(a.Advice, a.Reason)).ToList() ?? new List<Verdict>(),
+            Collections = dto.Collections,
             SalvageParts = dto.SalvageParts?.Select(p => new SalvagePart { ItemId = p.Id, Name = p.Name, Amount = p.Amount, Each = p.Each }).ToList(),
         };
 
@@ -233,6 +244,21 @@ namespace Bytex.InventoryCleanup.Data
             [JsonProperty("tp")] public int? TradingPost { get; set; }
             [JsonProperty("sv")] public int? Salvage { get; set; }
             [JsonProperty("sp")] public List<SalvagePartDto> SalvageParts { get; set; }
+            [JsonProperty("tps")] public int? TradingPostSell { get; set; }
+            [JsonProperty("tpb")] public int? TradingPostBuy { get; set; }
+            [JsonProperty("also")] public List<AlsoDto> Also { get; set; }
+            [JsonProperty("col")] public List<string> Collections { get; set; }
+        }
+
+        private sealed class VersionDto
+        {
+            [JsonProperty("version")] public int Version { get; set; }
+        }
+
+        private sealed class AlsoDto
+        {
+            [JsonProperty("a", DefaultValueHandling = DefaultValueHandling.Include), JsonConverter(typeof(StringEnumConverter))] public AdviceKind Advice { get; set; }
+            [JsonProperty("r")] public string Reason { get; set; }
         }
 
         private sealed class SalvagePartDto

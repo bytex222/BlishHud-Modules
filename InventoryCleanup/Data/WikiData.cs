@@ -22,7 +22,7 @@ namespace Bytex.InventoryCleanup.Data
     {
         private static readonly Logger Logger = Logger.GetLogger<WikiData>();
         private const string FileName = "cache-wiki.json";
-        private const int CacheVersion = 1;
+        private const int CacheVersion = 2;
         private static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
         // Game ids or pages per query: the wiki refuses queries with more than about a dozen conditions.
         private const int Batch = 10;
@@ -32,6 +32,8 @@ namespace Bytex.InventoryCleanup.Data
 
         // Kept per item: recipe uses and container contents (the tooltip shows a few).
         private const int MaxUses = 20, MaxContents = 30;
+        // Kept per item: the vendors that take it in exchange (the tooltip names them).
+        private const int MaxVendors = 3;
 
         private readonly string _path;
         private readonly RateLimitedHttp _web;
@@ -79,6 +81,9 @@ namespace Bytex.InventoryCleanup.Data
                 // Recipe uses and contents are looked up by page, once per item.
                 var needUses = wanted.Where(id => usedInFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.UsedIn == null)
                     .Select(id => _cache.Items[id]).ToList();
+                // Vendors that take it in exchange, for the same items as recipe uses (not gear, materials or containers).
+                var needVendors = wanted.Where(id => usedInFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.ExchangedAt == null)
+                    .Select(id => _cache.Items[id]).ToList();
                 var needContents = wanted.Where(id => contentsFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.Contents == null)
                     .Select(id => _cache.Items[id]).ToList();
                 // The game ids of what salvaging gives, to price it.
@@ -88,6 +93,7 @@ namespace Bytex.InventoryCleanup.Data
 
                 var work = Batches(needUses, UsesBatch).Select(batch => OneBatchAsync(() => FetchUsesAsync(batch, ct), batch.Count, "recipe uses", () => batch.ForEach(i => i.UsedIn = new List<string>())))
                     .Concat(Batches(needContents, UsesBatch).Select(batch => OneBatchAsync(() => FetchContentsAsync(batch, ct), batch.Count, "contents", () => batch.ForEach(i => i.Contents = new List<string>()))))
+                    .Concat(Batches(needVendors, UsesBatch).Select(batch => OneBatchAsync(() => FetchVendorsAsync(batch, ct), batch.Count, "vendors", () => batch.ForEach(i => i.ExchangedAt = new List<string>()))))
                     .Concat(Batches(materialPages).Select(batch => FetchPageIdsAsync(batch, ct)))
                     .ToList();
                 if (_cache.Salvage == null) work.Add(OneBatchAsync(() => FetchSalvageRulesAsync(ct), 1, "salvage rules"));
@@ -143,7 +149,42 @@ namespace Bytex.InventoryCleanup.Data
                     };
                 }
             }
+            // Bought with gems: never advised for deleting. Only adds detail, so a refused query goes without it.
+            try
+            {
+                var gems = await _web.AskWikiAsync($"[[Category:Gem Store]][[Has game id::{string.Join("||", ids)}]]|?Has game id|limit=100", ct);
+                foreach (var (_, printouts) in Results(gems))
+                    foreach (int id in Numbers(printouts["Has game id"]))
+                        if (found.TryGetValue(id, out var item) && item.Page != null) item.GemStore = true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                Logger.Debug(ex, $"The wiki refused a query for the Gem Store items among {ids.Count} items; going without.");
+            }
             Keep(() => { foreach (var entry in found) _cache.Items[entry.Key] = entry.Value; });
+        }
+
+        /// <summary>The vendors whose offers cost the item ("Has item cost" records naming it as the currency).</summary>
+        private async Task FetchVendorsAsync(List<WikiItem> items, CancellationToken ct)
+        {
+            var byPage = items.ToDictionary(i => i.Page, StringComparer.OrdinalIgnoreCase);
+            var vendors = items.ToDictionary(i => i, _ => new List<string>());
+            var response = await _web.AskWikiAsync(
+                $"[[Has item cost.Has item currency::{string.Join("||", items.Select(i => i.Page))}]]|?Has item cost|?Has vendor|limit=500", ct);
+            foreach (var (_, printouts) in Results(response))
+            {
+                var names = PageNames(printouts["Has vendor"]).Select(v => v.Split('/')[0]).ToList();
+                if (names.Count == 0) continue;
+                foreach (var cost in printouts["Has item cost"] as JArray ?? new JArray())
+                {
+                    string currency = cost["Has item currency"]?["item"]?.FirstOrDefault()?.Value<string>();
+                    if (currency == null || !byPage.TryGetValue(currency, out var item)) continue;
+                    var list = vendors[item];
+                    foreach (string name in names)
+                        if (list.Count < MaxVendors && !list.Contains(name)) list.Add(name);
+                }
+            }
+            Keep(() => { foreach (var entry in vendors) entry.Key.ExchangedAt = entry.Value; });
         }
 
         private async Task FetchUsesAsync(List<WikiItem> items, CancellationToken ct)

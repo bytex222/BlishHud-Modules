@@ -52,6 +52,17 @@ namespace Bytex.InventoryCleanup
         [Description("Collapsed")] Collapsed,
     }
 
+    /// <summary>How the window lays out the bank.</summary>
+    public enum BankView
+    {
+        /// <summary>Each bank tab under its heading.</summary>
+        [Description("Show Tabs")] ShowTabs,
+        /// <summary>Every slot in one run.</summary>
+        [Description("No Tabs")] NoTabs,
+        /// <summary>Only the slots with an item, in one run.</summary>
+        [Description("Collapsed")] Collapsed,
+    }
+
     [Export(typeof(Module))]
     public class InventoryCleanupModule : Module, ICleanupHost
     {
@@ -121,6 +132,7 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<bool> _saveScreenshots;
         // Hidden: the window's View dropdown for a character, remembered between sessions.
         private SettingEntry<BagView> _bagView;
+        private SettingEntry<BankView> _bankView;
 
         private Texture2D _icon;
         private Texture2D _icon32;
@@ -136,6 +148,7 @@ namespace Bytex.InventoryCleanup
         private Texture2D _walkthroughIcon;
         private Texture2D _sharedSlotsIcon;
         private Texture2D _bankIcon;
+        private Texture2D _tradingPostIcon;
         private SavedSearches _savedSearches;
         private ExternalLinks _links;
         private RegisteredCornerIcon _cornerIcon;
@@ -338,6 +351,9 @@ namespace Bytex.InventoryCleanup
             _bagView = settings.DefineSetting("WindowBagView", BagView.Collapsed,
                 () => "View",
                 () => "How the Inventory Cleanup window lays out a character's bags. Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.");
+            _bankView = settings.DefineSetting("WindowBankView", BankView.ShowTabs,
+                () => "Bank View",
+                () => "How the Inventory Cleanup window lays out the bank. Show Tabs: each bank tab under its heading. No Tabs: every slot in one run. Collapsed: only the slots with an item, no empty ones.");
         }
 
         /// <param name="prefix">Starts the keys of its look's settings, unless given (<paramref name="styleKey"/> …).</param>
@@ -508,6 +524,7 @@ namespace Bytex.InventoryCleanup
             _walkthroughIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Walkthrough.png");
             _sharedSlotsIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\SharedSlots.png");
             _bankIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Bank.png");
+            _tradingPostIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\TradingPost.png");
 
             Overrides = new Overrides(_directory);
             Loader = new CleanupLoader(ModuleParameters.Gw2ApiManager, _directory, ModuleParameters.Manifest.Version.ToString(), Overrides,
@@ -516,7 +533,7 @@ namespace Bytex.InventoryCleanup
             _savedSearches = new SavedSearches(_directory);
             _links = new ExternalLinks(_directory);
             _window = new CleanupWindow(this, _icon, _searchIcon, _savedSearchIcon, _inventoryIcon, _bagIcon,
-                _walkthroughIcon, _sharedSlotsIcon, _bankIcon);
+                _walkthroughIcon, _sharedSlotsIcon, _bankIcon, _tradingPostIcon);
 
             _refreshButton = new RefreshButton(_refreshArrows, () => Loader?.Loading == true) { Parent = GameService.Graphics.SpriteScreen };
             _refreshButton.Click += RefreshButton_Click;
@@ -734,6 +751,8 @@ namespace Bytex.InventoryCleanup
             _sharedSlotsIcon = null;
             _bankIcon?.Dispose();
             _bankIcon = null;
+            _tradingPostIcon?.Dispose();
+            _tradingPostIcon = null;
             lock (_ownIcons)
             {
                 foreach (var texture in _ownIcons) texture.Dispose();
@@ -862,6 +881,12 @@ namespace Bytex.InventoryCleanup
         {
             get => _bagView.Value;
             set => _bagView.Value = value;
+        }
+
+        BankView ICleanupHost.BankView
+        {
+            get => _bankView.Value;
+            set => _bankView.Value = value;
         }
 
         // ---- Events ----
