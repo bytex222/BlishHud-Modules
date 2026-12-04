@@ -202,14 +202,18 @@ namespace Bytex.InventoryCleanup.UI
         /// The search's lines saying where the item is (every place of a merged result, the gear an upgrade is in), in
         /// place of the slot's own place and the "Also in" line; null for those.
         /// </param>
-        public static Tooltip Create(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf, IEnumerable<Line> where = null)
+        /// <param name="showAdvice">Off: the advice, its reason and notes are left out (the Search's Show Advice by the
+        /// Cursor); the prices stay.</param>
+        public static Tooltip Create(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf, IEnumerable<Line> where = null,
+            bool showAdvice = true)
         {
             var tooltip = new CursorTooltip();
-            _ = new LinesControl(Lines(slot, result, iconOf, where?.ToList()), Width) { Parent = tooltip };
+            _ = new LinesControl(Lines(slot, result, iconOf, where?.ToList(), showAdvice), Width) { Parent = tooltip };
             return tooltip;
         }
 
-        public static IEnumerable<Line> Lines(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf, List<Line> where = null)
+        public static IEnumerable<Line> Lines(Slot slot, CleanupResult result, Func<int, AsyncTexture2D> iconOf, List<Line> where = null,
+            bool showAdvice = true)
         {
             var item = result.Item(slot.ItemId);
             var verdict = slot.Verdict;
@@ -239,21 +243,24 @@ namespace Bytex.InventoryCleanup.UI
 
             if (verdict != null)
             {
-                yield return new Line { Separator = true, SpaceBefore = 4 };
-                yield return new Line
+                if (showAdvice)
                 {
-                    Text = Advices.Label(verdict.Advice) + (verdict.Chosen ? " (your choice)" : ""),
-                    Font = content.DefaultFont16,
-                    Color = Advices.ColorOf(verdict.Advice),
-                };
-                if (!string.IsNullOrEmpty(verdict.Reason)) yield return new Line { Text = verdict.Reason, SpaceBefore = 2 };
-                foreach (string note in verdict.Notes) yield return new Line { Text = note, Color = new Color(0xD0, 0xC8, 0xB0), SpaceBefore = 4 };
+                    yield return new Line { Separator = true, SpaceBefore = 4 };
+                    yield return new Line
+                    {
+                        Text = Advices.Label(verdict.Advice) + (verdict.Chosen ? " (your choice)" : ""),
+                        Font = content.DefaultFont16,
+                        Color = Advices.ColorOf(verdict.Advice),
+                    };
+                    if (!string.IsNullOrEmpty(verdict.Reason)) yield return new Line { Text = verdict.Reason, SpaceBefore = 2 };
+                    foreach (string note in verdict.Notes) yield return new Line { Text = note, Color = new Color(0xD0, 0xC8, 0xB0), SpaceBefore = 4 };
+                }
 
                 if (verdict.Vendor != null || verdict.TradingPost != null || verdict.SalvageEstimate != null)
                 {
                     yield return new Line { Separator = true, SpaceBefore = 4 };
                     if (verdict.TradingPost is int tp) yield return new Line { Text = "Trading Post, after fees", Coins = tp, Color = Color.LightGray };
-                    if (verdict.Vendor is int vendor) yield return new Line { Text = "Merchant", Coins = vendor, Color = Color.LightGray };
+                    if (verdict.Vendor is int vendor) yield return new Line { Text = "Vendor", Coins = vendor, Color = Color.LightGray };
                     if (verdict.SalvageEstimate is int salvage)
                     {
                         yield return new Line { Text = "Salvage, about", Coins = salvage, Color = Color.LightGray };
@@ -264,7 +271,7 @@ namespace Bytex.InventoryCleanup.UI
                 }
             }
 
-            else if (Advices.IsEquipped(slot))
+            else if (showAdvice && Advices.IsEquipped(slot))
             {
                 yield return new Line { Separator = true, SpaceBefore = 4 };
                 yield return new Line { Text = Advices.Label(AdviceKind.Equipped), Font = content.DefaultFont16, Color = Advices.ColorOf(AdviceKind.Equipped) };

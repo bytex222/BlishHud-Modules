@@ -20,6 +20,10 @@ namespace Bytex.InventoryCleanup.UI
         CleanupResult Result { get; }
         AsyncTexture2D IconOf(int itemId);
         Overlay.MarkerStyle MarkerStyle { get; }
+        /// <summary>The advice whose results get no marker.</summary>
+        AdviceSet SearchHiddenMarks { get; }
+        /// <summary>Whether a result's tooltip says what to do with it and why.</summary>
+        bool SearchShowsAdvice { get; }
         SearchOptions SearchOptions { get; }
         /// <summary>The search shown: the unsaved one, or the saved one chosen.</summary>
         SearchQuery Query { get; }
@@ -124,7 +128,7 @@ namespace Bytex.InventoryCleanup.UI
                 Enum.GetValues(typeof(BindingFilter)).Cast<BindingFilter>().Select(b => ItemSearch.Describe(b)), ItemSearch.Describe(query.Binding));
             var grouping = AddDropdown(row, "Group by Place: each place's items under its name. Group by Place, Merged: each item once in each place, its stacks added up. Merge Everything: each item once.",
                 GroupingLabels.Values, GroupingLabels[query.Grouping]);
-            var sort = AddDropdown(row, "The order of the items under each heading. Value: the Trading Post's lowest sell listing before fees (else what a merchant pays), times the count.",
+            var sort = AddDropdown(row, "The order of the items under each heading. Value: the Trading Post's lowest sell listing before fees (else what a vendor pays), times the count.",
                 Enum.GetValues(typeof(SearchSort)).Cast<SearchSort>().Select(s => "Sort by " + ItemSearch.Describe(s)), "Sort by " + ItemSearch.Describe(query.Sort));
 
             var clear = new StandardButton
@@ -341,7 +345,9 @@ namespace Bytex.InventoryCleanup.UI
         // Results are already only the advice chosen.
         public bool Shown(Slot slot) => true;
 
-        public Tooltip TooltipFor(Slot slot) => ItemTooltip.Create(slot, Result, IconOf, WhereLines(slot));
+        public bool ShowsMark(AdviceKind advice) => !_host.SearchHiddenMarks.Contains(advice);
+
+        public Tooltip TooltipFor(Slot slot) => ItemTooltip.Create(slot, Result, IconOf, WhereLines(slot), _host.SearchShowsAdvice);
 
         /// <summary>Where a result is, for its tooltip; null for a plain slot (its place and "Also in").</summary>
         private List<Line> WhereLines(Slot slot)

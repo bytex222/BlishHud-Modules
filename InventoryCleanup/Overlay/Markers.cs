@@ -13,6 +13,8 @@ namespace Bytex.InventoryCleanup.Overlay
         [Description("Border")] Border,
         [Description("Dot")] Dot,
         [Description("Tint")] Tint,
+        /// <summary>No marker: the slot is left as the game draws it (hovering it still shows the advice line, if on).</summary>
+        [Description("Off")] Off,
     }
 
     /// <summary>
@@ -28,6 +30,8 @@ namespace Bytex.InventoryCleanup.Overlay
         {
             switch (style)
             {
+                case MarkerStyle.Off:
+                    break;
                 case MarkerStyle.Tint:
                     fill(rect, color * 0.3f);
                     Frame(rect, color, 1, fill);

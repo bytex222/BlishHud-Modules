@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Blish_HUD;
+using Bytex.InventoryCleanup.Advice;
 using Bytex.InventoryCleanup.Data;
 using Bytex.ModuleShared;
 
@@ -13,14 +14,18 @@ namespace Bytex.InventoryCleanup.Overlay
     /// <summary>What the watcher reads, read again on every look.</summary>
     internal sealed class WatchOptions
     {
-        public Func<bool> Enabled;
-        /// <summary>Whether there's anything to show in the windows at all (the markers or the toggle): if not, it doesn't look.</summary>
-        public Func<bool> Wanted;
+        /// <summary>The overlays whose markers are on (allowed and toggled on): only their windows' grids are read.</summary>
+        public Func<Overlays> Shown;
+        /// <summary>The windows with anything to show (markers or the toggle button): the others aren't looked for.</summary>
+        public Func<WindowKinds> Wanted;
         public Func<bool> SaveScreenshots;
         public string ScreenshotDirectory;
-        /// <summary>Called (off the update thread) when a look for the windows found nothing and the player asked to be told.</summary>
-        public Func<bool> NotifyNotFound;
-        public Action NotFound;
+        /// <summary>The advice not marked by a window showing these overlays: those items aren't looked for.</summary>
+        public Func<Overlays, AdviceSet> Hidden;
+        /// <summary>The overlays whose player asked to be told when their window isn't found.</summary>
+        public Func<Overlays> NotifyNotFound;
+        /// <summary>Called (off the update thread) with the windows a look found nothing of, whose player asked to be told.</summary>
+        public Action<WindowKinds> NotFound;
     }
 
     /// <summary>
@@ -54,6 +59,11 @@ namespace Bytex.InventoryCleanup.Overlay
         private const int ScreenCopySettleMs = 60;
         // Looks after a scan is started: two seconds, as the window fades in after the key.
         private const int ScanLooks = 8;
+        // For this long after a scan starts, a window not found yet is looked for this often, and those looks don't count
+        // towards ScanLooks: the window fades in over a few frames, and found sooner its markers show sooner. These looks
+        // only check the window's last place (cheap); the whole screen is searched only if it has none yet.
+        private static readonly TimeSpan FastScanFor = TimeSpan.FromMilliseconds(700);
+        private const int FastLookMs = 60;
         // Looks in a row without the emblem at its place before the window counts as closed (a tooltip over it, say).
         private const int LostLooks = 2;
         // Looks in a row that fail (an exception) before the watcher stops and waits for the next scan.
@@ -85,6 +95,8 @@ namespace Bytex.InventoryCleanup.Overlay
         private static readonly TimeSpan HoldHovered = TimeSpan.FromSeconds(10);
         // A look that can't read a grid with the window still where it was keeps its last markers this long.
         private static readonly TimeSpan HoldGrid = TimeSpan.FromSeconds(1);
+        // A list row's marker is held only while its icon still scores this well against the item at its place.
+        private const double HoldTolerance = 0.12;
         // A button not found (the window still fading in, or made narrower) is looked for again after this.
         private static readonly TimeSpan ButtonRetry = TimeSpan.FromMilliseconds(500);
         // The Deposit All Materials button and the vault's cog are checked at their place each look; this loose, as the
@@ -117,10 +129,13 @@ namespace Bytex.InventoryCleanup.Overlay
             public CleanupResult LastPrintResult;
             public List<Candidate> LastPrintCandidates;
             public bool LastPrintSteady;
+            public AdviceSet LastPrintHidden;
             // The markers last shown, shown again by a look that finds nothing changed.
             public List<Mark> ShownMarks = NoMarks;
             // Scrolling, dragged or resized: none of its markers are shown.
             public bool Moving;
+            // The grid was matched with the account's places since it was last reset: the matcher's place is the one shown.
+            public bool Matched;
             public int Still;
             // This look found many slots that don't match what the API says.
             public bool Stale;
@@ -143,6 +158,36 @@ namespace Bytex.InventoryCleanup.Overlay
                 Held.Clear();
                 ShownMarks = NoMarks;
                 Moving = false;
+                Matched = false;
+                Stale = false;
+            }
+        }
+
+        /// <summary>A window's list (the vendor's Sell tab), and what's been found in it.</summary>
+        private sealed class ListPane
+        {
+            public readonly SlotMatcher Matcher = new SlotMatcher();
+            public ListOnScreen List;
+            // The markers last shown, by icon, with when each icon's item was last found.
+            public Dictionary<Rectangle, (Mark mark, DateTime found)> Held = new Dictionary<Rectangle, (Mark, DateTime)>();
+            // The icon column's pixels at the last look that read it, as a grid pane's.
+            public byte[] LastPrint;
+            public CleanupResult LastPrintResult;
+            public List<Candidate> LastPrintCandidates;
+            public bool LastPrintSteady;
+            public AdviceSet LastPrintHidden;
+            public List<Mark> ShownMarks = NoMarks;
+            public int Still;
+            public bool Stale;
+            public string Text = "";
+
+            public void Reset()
+            {
+                List = null;
+                Held.Clear();
+                LastPrint = null;
+                ShownMarks = NoMarks;
+                Still = 0;
                 Stale = false;
             }
         }
@@ -151,7 +196,11 @@ namespace Bytex.InventoryCleanup.Overlay
         private sealed class Shown
         {
             public List<Mark> Marks;
+            /// <summary>Which overlay the window shows now (the vault's by its right grid's tab).</summary>
+            public Overlays Overlays;
             public Rectangle? Buttons;
+            /// <summary>The window's close button, while it's seen; null for none.</summary>
+            public Rectangle? Close;
             public List<Rectangle> Areas;
             public long FoundAt;
         }
@@ -161,12 +210,16 @@ namespace Bytex.InventoryCleanup.Overlay
         {
             public readonly WindowSpec Spec;
             public readonly Pane[] Panes;
+            /// <summary>Its list, for a window with one; null for the others.</summary>
+            public readonly ListPane List;
 
             // The scan's state, set by Scan from any thread and counted down by the looks; locked with _scanLock.
             // Looks left in the current scan; 0 when not scanning.
             public int ScanLeft;
             // A scan's first look waits until then (UTC ticks): after the Inventory Key closed a shown inventory.
             public long ScanStartTicks;
+            // Until then (UTC ticks) a scan looks every FastLookMs (Scan's only, not the watcher's own Rescan).
+            public long FastUntilTicks;
             // The scan was started with the window being tracked (its key pressed to close it, or it went away):
             // nothing is said if it finds nothing.
             public bool ScanFromTracking;
@@ -195,10 +248,21 @@ namespace Bytex.InventoryCleanup.Overlay
             public DateTime ButtonSeenAt = DateTime.MinValue;
             public DateTime ButtonTriedAt = DateTime.MinValue;
 
+            // For a window whose close button isn't its button (the inventory's): where it was found, and when last seen or looked for.
+            public Rectangle? Close;
+            public DateTime CloseSeenAt = DateTime.MinValue;
+            public DateTime CloseTriedAt = DateTime.MinValue;
+
             public Window(WindowSpec spec)
             {
                 Spec = spec;
                 Panes = spec.Panes.Select((p, i) => new Pane(p, i)).ToArray();
+                foreach (var pane in Panes)
+                {
+                    pane.Matcher.CornerMarks = spec.CornerMarks;
+                    pane.Matcher.UsesEquipped = pane.Spec.Kind == PaneKind.Equipment;
+                }
+                if (spec.List != null) List = new ListPane();
             }
         }
 
@@ -207,6 +271,7 @@ namespace Bytex.InventoryCleanup.Overlay
         private readonly IconCache _icons;
         private readonly BgraImage _depositButton;
         private readonly BgraImage _cog;
+        private readonly BgraImage _close;
         private readonly InventoryOverlay _overlay;
         private readonly Window[] _windows;
 
@@ -218,6 +283,8 @@ namespace Bytex.InventoryCleanup.Overlay
         // Waiting for the API data, which couldn't be loaded: a scan for these starts when it arrives (DataArrived).
         private volatile bool _waitingForData;
         private WindowKinds _waitingKinds;
+        // Set by Prepare: the next look (or wake) starts loading the candidates' icons.
+        private volatile bool _prepare;
         private bool _refreshAsked;
 
         // When the character's bags, and the bank and material storage, were last asked for (UTC ticks): set from the update thread too.
@@ -236,13 +303,14 @@ namespace Bytex.InventoryCleanup.Overlay
         private Task _loadingIcons = Task.CompletedTask;
 
         public InventoryWatcher(WatchOptions options, CleanupLoader loader, IconCache icons, WindowSpec[] windows,
-            BgraImage depositButton, BgraImage cog, InventoryOverlay overlay)
+            BgraImage depositButton, BgraImage cog, BgraImage close, InventoryOverlay overlay)
         {
             _options = options;
             _loader = loader;
             _icons = icons;
             _depositButton = depositButton;
             _cog = cog;
+            _close = close;
             _overlay = overlay;
             _windows = windows.OrderBy(w => w.Kind).Select(w => new Window(w)).ToArray();
         }
@@ -271,6 +339,7 @@ namespace Bytex.InventoryCleanup.Overlay
                     if ((kinds & w.Spec.Flag) == 0) continue;
                     w.ScanFromTracking = w.Tracking;
                     w.ScanStartTicks = start;
+                    w.FastUntilTicks = start + FastScanFor.Ticks;
                     w.ScanLeft = ScanLooks;
                     w.ScanRequests++;
                 }
@@ -299,6 +368,7 @@ namespace Bytex.InventoryCleanup.Overlay
             lock (_scanLock)
             {
                 w.ScanFromTracking = true;
+                w.FastUntilTicks = 0;
                 w.ScanLeft = ScanLooks;
             }
         }
@@ -306,7 +376,28 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <summary>The API data was loaded: if a scan gave up waiting for it, look again.</summary>
         public void DataArrived()
         {
+            Prepare();
             if (_waitingForData) Scan(_waitingKinds == WindowKinds.None ? WindowKinds.All : _waitingKinds);
+        }
+
+        /// <summary>
+        /// New data or another character: the candidates' icons start loading now, on the watcher's task, so they're in
+        /// before the inventory is first opened rather than after. Safe from any thread.
+        /// </summary>
+        public void Prepare()
+        {
+            _prepare = true;
+            Wake();
+        }
+
+        /// <summary>The candidates for the data and character now, their icons loading, if the markers could be shown.</summary>
+        private void PrepareCandidates(CancellationToken ct)
+        {
+            if (_options.Shown() == Overlays.None) return;
+            var result = _loader.Current;
+            string name = GameService.Gw2Mumble.PlayerCharacter.Name;
+            if (result == null || !result.HasAdvice || string.IsNullOrEmpty(name)) return;
+            UpdateCandidates(result, name, ct);
         }
 
         /// <summary>
@@ -432,6 +523,11 @@ namespace Bytex.InventoryCleanup.Overlay
 
         private async Task<int> LookAtWindowsAsync(int[] requests, long[] scanStarts, CancellationToken ct)
         {
+            if (_prepare)
+            {
+                _prepare = false;
+                PrepareCandidates(ct);
+            }
             foreach (var w in _windows)
                 if (w.HideRequested)
                 {
@@ -441,25 +537,25 @@ namespace Bytex.InventoryCleanup.Overlay
                     ResetTracking(w, strictFind: true);
                     Clear(w);
                 }
-            // Nothing to show in the windows (the display and its toggle both off): idle.
-            if (!_options.Wanted())
-            {
-                foreach (var w in _windows)
-                {
-                    ResetTracking(w, strictFind: false);
-                    EndScan(w, requests[(int)w.Spec.Kind]);
-                    Clear(w);
-                }
-                return Idle;
-            }
-
             // The windows tracked or looked for. A scan started by the Inventory Key closing the shown inventory waits a
-            // moment, so the window fading out isn't found again; the wait doesn't use up the scan's looks.
+            // moment, so the window fading out isn't found again; the wait doesn't use up the scan's looks. A window with
+            // nothing to show (its overlays not allowed, or off with the toggle button hidden) isn't looked for.
             int wait = Idle;
             var active = new List<Window>();
             long nowTicks = DateTime.UtcNow.Ticks;
+            var wanted = _options.Wanted();
             foreach (var w in _windows)
             {
+                if ((wanted & w.Spec.Flag) == 0)
+                {
+                    if (w.Tracking || w.Resume || ScanLeft(w) > 0 || w.Shown != null)
+                    {
+                        ResetTracking(w, strictFind: false);
+                        EndScan(w, requests[(int)w.Spec.Kind]);
+                        Clear(w);
+                    }
+                    continue;
+                }
                 if (!w.Tracking && !w.Resume && ScanLeft(w) <= 0)
                 {
                     Clear(w);
@@ -508,7 +604,8 @@ namespace Bytex.InventoryCleanup.Overlay
             // slot moved since then is identified among the account's other items, and the API's list replaces it once
             // loaded); one saved without advice is waited out.
             CleanupResult result = null;
-            if (_options.Enabled())
+            var shownOverlays = _options.Shown();
+            if (active.Any(w => (w.Spec.Overlays & shownOverlays) != 0))
             {
                 result = _loader.Current;
                 if (result != null && !result.HasAdvice) result = null;
@@ -521,7 +618,7 @@ namespace Bytex.InventoryCleanup.Overlay
                     }
                     // No data to show yet (loading, no API key, or the load failed): a scan that gives up looks again
                     // once it's loaded.
-                    _waitingKinds = active.Aggregate(WindowKinds.None, (k, w) => k | w.Spec.Flag);
+                    _waitingKinds = active.Where(w => (w.Spec.Overlays & shownOverlays) != 0).Aggregate(WindowKinds.None, (k, w) => k | w.Spec.Flag);
                     _waitingForData = true;
                 }
                 else _refreshAsked = false;
@@ -541,47 +638,63 @@ namespace Bytex.InventoryCleanup.Overlay
             int iconSize = InventorySpot.ExpectedIconSize();
             List<Candidate> candidates;
             lock (_iconsByItem) candidates = _candidates;
-            bool notFoundEnded = false;
+            var notFound = WindowKinds.None;
             foreach (var w in active)
             {
-                var (next, ended) = LookAtWindow(w, image, result, name, candidates, iconSize, requests[(int)w.Spec.Kind], now, screenCopy);
+                // A window whose overlays are all off gets only its buttons.
+                var data = (w.Spec.Overlays & shownOverlays) != 0 ? result : null;
+                var (next, ended) = LookAtWindow(w, image, data, name, candidates, iconSize, requests[(int)w.Spec.Kind], now, screenCopy, shownOverlays);
                 wait = Sooner(wait, next);
-                notFoundEnded |= ended;
+                if (ended) notFound |= w.Spec.Flag;
             }
 
             if (result != null) RefreshIfDue(name, now);
             SaveScreenshot(image);
 
-            // Every scan the player started ended without finding its window, and none is shown: say so if asked.
-            if (notFoundEnded && !TrackingAny && _windows.All(w => ScanLeft(w) <= 0)
-                && _options.Enabled() && _options.NotifyNotFound())
-                _options.NotFound();
+            // Every scan the player started ended without finding its window, and none is shown: say so for the windows
+            // whose shown overlays ask to be told (the Interact Key looks for the vault, the stations and vendors at once,
+            // and only one of them can be open).
+            if (notFound != WindowKinds.None && !TrackingAny && _windows.All(w => ScanLeft(w) <= 0))
+            {
+                var notify = _options.NotifyNotFound() & shownOverlays;
+                var told = _windows.Where(w => (notFound & w.Spec.Flag) != 0 && (w.Spec.Overlays & notify) != 0)
+                    .Aggregate(WindowKinds.None, (k, w) => k | w.Spec.Flag);
+                if (told != WindowKinds.None) _options.NotFound(told);
+            }
             return wait;
         }
 
         /// <summary>One window's look: found or not, its button, and each of its panes.</summary>
         /// <returns>How long to wait for its next look; and whether a scan the player started ended without finding it.</returns>
         private (int wait, bool notFoundEnded) LookAtWindow(Window w, BgraImage image, CleanupResult result, string name,
-            List<Candidate> candidates, int iconSize, int requests, DateTime now, bool screenCopy)
+            List<Candidate> candidates, int iconSize, int requests, DateTime now, bool screenCopy, Overlays shownOverlays)
         {
             // The picture made ready for reading this window's grids, once (its buffer is shared, so windows are read one
             // after another).
             SlotReader.Picture picture = null;
             SlotReader.Picture PictureFor(WindowSpot at) =>
-                picture ?? (picture = new SlotReader.Picture(image, iconSize, at.RegionTopLeft.X, at.RegionTopLeft.Y));
+                picture ?? (picture = new SlotReader.Picture(image, iconSize, at.RegionTopLeft.X, at.RegionTopLeft.Y, w.Spec.CornerMarks));
 
-            var spot = FindWindow(w, image, fullSearch: !w.Tracking && ScanLeft(w) % 2 == 0,
-                w.StrictFind ? DrawnTolerance : EmblemTolerance);
+            // Just after a scan started, looks come quickly and check only the window's last place (the whole screen only
+            // if it hasn't one yet); then a full search every other look.
+            bool fast = !w.Tracking && InFastScan(w, now);
+            bool fullSearch = !w.Tracking && (fast ? w.Spot == null : ScanLeft(w) % 2 == 0);
+            var spot = FindWindow(w, image, fullSearch, w.StrictFind ? DrawnTolerance : EmblemTolerance);
             // The emblem didn't match (a tooltip over it, the camera behind the see-through window), but if most of a
             // grid's slots are where they were, the window is too.
             if (spot == null && w.Tracking && w.Spot != null && w.Panes.Any(p => p.Grid.StillThere(PictureFor(w.Spot)))) spot = w.Spot;
-            if (spot == null) return NotFound(w, requests);
+            if (spot == null) return NotFound(w, requests, fast);
 
             if (!w.Tracking)
             {
                 w.Tracking = true;
                 w.FoundAt = now.Ticks;
-                Logger.Debug($"Found the {w.Spec.Name} window.");
+                long startTicks;
+                lock (_scanLock) startTicks = w.ScanStartTicks;
+                double after = (now.Ticks - startTicks) / (double)TimeSpan.TicksPerMillisecond;
+                Logger.Debug(after >= 0 && after < 10000
+                    ? $"Found the {w.Spec.Name} window {after:0} ms after its scan started."
+                    : $"Found the {w.Spec.Name} window.");
             }
             // Found: the scan is over (one asked for since this look began stands: the key pressed to close it); if it
             // closed, losing it starts another.
@@ -594,19 +707,34 @@ namespace Bytex.InventoryCleanup.Overlay
             {
                 // Only the buttons: Display in Inventory is off, or there's no data yet.
                 foreach (var pane in w.Panes) pane.Reset();
+                w.List?.Reset();
                 return (screenCopy ? ScreenCopyLookMs : StillLookMs, false);
             }
 
+            // The advice the window's overlay doesn't mark (the vault's by its tab, as last matched): not looked for.
+            var hidden = _options.Hidden(OverlaysShownBy(w) & shownOverlays);
+            if (w.List != null) return (LookAtList(w, spot, image, result, name, candidates, now, screenCopy, hidden), false);
+            // Another of the window's tabs (the Hero window's Build or Wardrobe, say): no grid to mark, but the window is
+            // still followed, so choosing the tab marks it at the next look.
+            if (w.Spec.PanesShown?.Invoke(image, spot) == false)
+            {
+                foreach (var pane in w.Panes)
+                {
+                    pane.Reset();
+                    pane.Text = "another tab";
+                }
+                return (screenCopy ? ScreenCopyLookMs : OpenLookMs, false);
+            }
             int wait = Idle;
             foreach (var pane in w.Panes)
-                wait = Sooner(wait, LookAtPane(w, spot, pane, PictureFor(spot), image, result, name, candidates, iconSize, now, screenCopy));
+                wait = Sooner(wait, LookAtPane(w, spot, pane, PictureFor(spot), image, result, name, candidates, iconSize, now, screenCopy, hidden));
             return (wait, false);
         }
 
         /// <summary>One grid's look: read, settled against the last, and matched with the account's items.</summary>
         /// <returns>How long to wait for its next look.</returns>
         private int LookAtPane(Window w, WindowSpot spot, Pane pane, SlotReader.Picture picture, BgraImage image, CleanupResult result,
-            string name, List<Candidate> candidates, int iconSize, DateTime now, bool screenCopy)
+            string name, List<Candidate> candidates, int iconSize, DateTime now, bool screenCopy, AdviceSet hidden)
         {
             pane.Stale = false;
             // Steady: the cursor is away from the grid, so it can't be scrolled, dragged or resized. The windows are partly
@@ -622,6 +750,7 @@ namespace Bytex.InventoryCleanup.Overlay
             var print = lastGrid == null ? null : PrintOf(image, lastGrid);
             if (print != null && pane.LastPrint != null && result == pane.LastPrintResult && candidates == pane.LastPrintCandidates
                 && Same(print, pane.LastPrint) && !pane.Grid.Pending && steady == pane.LastPrintSteady && !pane.Moving
+                && hidden == pane.LastPrintHidden
                 && !SlotReader.MoreBelow(image, iconSize, lastGrid))
             {
                 pane.LastGridAt = now;
@@ -632,7 +761,7 @@ namespace Bytex.InventoryCleanup.Overlay
             // This look's read only says whether the grid changed; which slots are seen comes from checking the kept
             // grid's places (GridTracker), so a tooltip or a menu over some slots hides only theirs.
             var first = spot.First(pane.Spec);
-            var read = SlotReader.Read(picture, first.X, first.Y, lastGrid, spot.Slack(pane.Spec), spot.MaxRight(pane.Index));
+            var read = SlotReader.Read(picture, first.X, first.Y, lastGrid, spot.Slack(pane.Spec), spot.MaxRight(pane.Index), spot.Step(pane.Spec));
             var (grid, moving) = pane.Grid.Settle(picture, read, steady, _overlay.Cursor);
             if (grid == null)
             {
@@ -659,12 +788,20 @@ namespace Bytex.InventoryCleanup.Overlay
             }
             pane.Moving = false;
 
-            var marks = Hold(pane, pane.Matcher.Match(image, grid, iconSize, PlacesFor(pane.Spec.Kind, result, name), IconOf, candidates), grid, now);
+            pane.Matcher.Hidden = hidden;
+            // The Hero window's Equipment tab shows only the bags' gear, packed, in an order of the game's: each slot is
+            // identified by its icon, as the vendor's list is; the other grids are predicted from the bags' layout.
+            var matched = pane.Spec.Kind == PaneKind.Equipment
+                ? pane.Matcher.MatchList(image, FilledSlots(grid), iconSize, PlacesFor(pane.Spec.Kind, result, name), candidates)
+                : pane.Matcher.Match(image, grid, iconSize, PlacesFor(pane.Spec.Kind, result, name), IconOf, candidates);
+            var marks = Hold(pane, matched, grid, now);
             pane.ShownMarks = marks;
+            pane.Matched = true;
             pane.LastPrint = PrintOf(image, grid);
             pane.LastPrintResult = result;
             pane.LastPrintCandidates = candidates;
             pane.LastPrintSteady = steady;
+            pane.LastPrintHidden = hidden;
             pane.Text = $"{pane.Matcher.LastLayoutText}; {pane.Grid.LastDecision}; {marks.Count} marked";
             Logger.Debug($"{w.Spec.Name}, pane {pane.Index + 1}: {pane.Grid.LastDecision}; {pane.Matcher.LastScored} icon scores worked out, {marks.Count} marked.");
 
@@ -674,15 +811,120 @@ namespace Bytex.InventoryCleanup.Overlay
             return lookMs;
         }
 
-        /// <summary>The places a pane's grid may show: the character's bags, or the bank and the material storage.</summary>
+        /// <summary>
+        /// A list's look (the vendor's Sell tab): its rows read down the window, from below the close button (or the
+        /// highest it can be) to the client area's bottom, and each row's icon identified among the account's items.
+        /// </summary>
+        /// <returns>How long to wait for its next look.</returns>
+        private int LookAtList(Window w, WindowSpot spot, BgraImage image, CleanupResult result, string name, List<Candidate> candidates,
+            DateTime now, bool screenCopy, AdviceSet hidden)
+        {
+            var pane = w.List;
+            pane.Stale = false;
+            // Another tab (the vendor's goods), or the close button not found yet: nothing to mark. Without the close
+            // button, coins that only look like the Sell tab aren't taken for it either.
+            if (!(w.Button is Rectangle close) || w.Spec.ListShown?.Invoke(image, spot) == false)
+            {
+                pane.Reset();
+                pane.Text = w.Button == null ? "no close button" : "another tab";
+                return screenCopy ? ScreenCopyLookMs : OpenLookMs;
+            }
+            var (left, rowHeight, icon, inset) = spot.ListGeometry;
+            int top = close.Bottom, bottom = image.Height - 1;
+            var lastArea = ListArea(pane.List, top, bottom);
+            bool steady = lastArea != null && !(_overlay.Cursor is Point c && lastArea.Value.Contains(c)) && _overlay.Cursor != null;
+
+            // Nothing changed in the icon column since the last look that read it: what it found stands.
+            int printLeft = left - 6, printWidth = inset * 2 + icon + 12;
+            var print = ListReader.PrintOf(image, printLeft, printWidth, top, bottom, PrintStep);
+            if (print != null && pane.LastPrint != null && result == pane.LastPrintResult && candidates == pane.LastPrintCandidates
+                && Same(print, pane.LastPrint) && steady == pane.LastPrintSteady && hidden == pane.LastPrintHidden)
+                return screenCopy ? ScreenCopyLookMs : ++pane.Still >= StillLooks ? StillLookMs : OpenLookMs;
+            pane.Still = 0;
+
+            var list = ListReader.Read(image, left, top, bottom, rowHeight, icon, inset);
+            // The rows reach right to just short of the close button's column.
+            list.Right = Math.Max(list.Left + rowHeight, close.Left);
+            pane.List = list;
+            pane.Matcher.Hidden = hidden;
+            var marks = pane.Matcher.MatchList(image, list.Icons, icon,
+                result.Account.Places.Where(p => p.Kind == PlaceKind.SharedSlots).Prepend(result.Character(name)), candidates);
+            foreach (var mark in marks)
+                mark.HoverBounds = Rectangle.FromLTRB(list.Left, mark.Bounds.Top - inset, list.Right, mark.Bounds.Top - inset + rowHeight);
+            marks = HoldList(pane, marks, image, icon, now);
+            pane.ShownMarks = marks;
+            pane.LastPrint = print;
+            pane.LastPrintResult = result;
+            pane.LastPrintCandidates = candidates;
+            pane.LastPrintSteady = steady;
+            pane.LastPrintHidden = hidden;
+            pane.Text = $"list edge at {list.Left}, rows {rowHeight} px; {list.Icons.Count} rows, {marks.Count} marked";
+            Logger.Debug($"{w.Spec.Name}: {pane.Text}; {pane.Matcher.LastScored} icon scores worked out.");
+            pane.Stale = pane.Matcher.LastMismatches >= MinMismatches && pane.Matcher.LastMismatches >= list.Icons.Count * MismatchShare;
+            return screenCopy ? ScreenCopyLookMs : OpenLookMs;
+        }
+
+        /// <summary>The list's rows and a row's room around them, where the cursor would hover, scroll or bring up a tooltip; null before it's read.</summary>
+        private static Rectangle? ListArea(ListOnScreen list, int top, int bottom)
+        {
+            if (list == null || list.Icons.Count == 0) return null;
+            int margin = list.RowHeight;
+            int first = list.Icons.Min(r => r.Top), last = list.Icons.Max(r => r.Bottom);
+            return Rectangle.FromLTRB(list.Left - margin, Math.Max(top, first - margin), Math.Max(list.Left, list.Right) + margin, Math.Min(bottom, last + margin));
+        }
+
+        /// <summary>
+        /// This look's markers, plus the last look's for rows not read this look (the hovered row is drawn lighter, so it
+        /// doesn't read as a row) whose icon is still the same item at the same place, for <see cref="HoldMark"/> after it
+        /// was last found, or <see cref="HoldHovered"/> while the cursor is on its row.
+        /// </summary>
+        private List<Mark> HoldList(ListPane pane, List<Mark> marks, BgraImage image, int iconSize, DateTime now)
+        {
+            var held = new Dictionary<Rectangle, (Mark mark, DateTime found)>();
+            foreach (var mark in marks) held[mark.Bounds] = (mark, now);
+            var result = new List<Mark>(marks);
+            var cursor = _overlay.Cursor;
+            int rowHeight = pane.List?.RowHeight ?? iconSize;
+            foreach (var (old, found) in pane.Held.Values)
+            {
+                var b = old.Bounds;
+                if (old.ItemId == 0 || marks.Any(m => Math.Abs(m.Bounds.Y - b.Y) < rowHeight)) continue;
+                bool hovered = cursor is Point c && (old.HoverBounds ?? b).Contains(c);
+                if (now - found > (hovered ? HoldHovered : HoldMark)) continue;
+                var icon = IconOf(old.ItemId);
+                if (icon == null || IconFinder.ScoreAt(image, icon, b.X + b.Width / 2, b.Y + b.Height / 2, iconSize) > HoldTolerance) continue;
+                held[b] = (old, found);
+                result.Add(old);
+            }
+            pane.Held = held;
+            return result;
+        }
+
+        /// <summary>The places a pane's grid may show: the character's bags (with the shared slots, for the Hero window's
+        /// gear), or the bank and the material storage.</summary>
         private static IReadOnlyList<Place> PlacesFor(PaneKind kind, CleanupResult result, string name)
         {
-            if (kind == PaneKind.Character)
+            if (kind == PaneKind.Character || kind == PaneKind.Equipment)
             {
                 var character = result.Character(name);
-                return character == null ? new Place[0] : new[] { character };
+                var places = character == null ? new List<Place>() : new List<Place> { character };
+                if (kind == PaneKind.Equipment) places.AddRange(result.Account.Places.Where(p => p.Kind == PlaceKind.SharedSlots));
+                return places;
             }
             return result.Account.Places.Where(p => p.Kind == PlaceKind.Bank || p.Kind == PlaceKind.Materials).ToList();
+        }
+
+        /// <summary>The grid's seen, filled slots, row by row.</summary>
+        private static List<Rectangle> FilledSlots(SlotGridOnScreen grid)
+        {
+            var slots = new List<Rectangle>();
+            for (int r = 0; r < grid.Rows.Count; r++)
+            {
+                var row = grid.Rows[r];
+                for (int c = 0; c < row.Count; c++)
+                    if (row.Seen[c] && !row.Empty[c]) slots.Add(grid.SlotBounds(r, c));
+            }
+            return slots;
         }
 
         /// <summary>
@@ -706,9 +948,12 @@ namespace Bytex.InventoryCleanup.Overlay
                     }
                     w.Shown = new Shown
                     {
-                        Marks = w.Panes.Where(p => !p.Moving).SelectMany(p => p.ShownMarks).ToList(),
+                        Marks = w.Panes.Where(p => !p.Moving).SelectMany(p => p.ShownMarks).Concat(w.List?.ShownMarks ?? NoMarks).ToList(),
+                        Overlays = OverlaysShownBy(w),
                         Buttons = ButtonsShown(w, now),
-                        Areas = w.Panes.Select(p => p.Grid.Grid == null ? null : NearArea(p.Grid.Grid)).OfType<Rectangle>().ToList(),
+                        Close = CloseOf(w, now),
+                        Areas = w.Panes.Select(p => p.Grid.Grid == null ? null : NearArea(p.Grid.Grid))
+                            .Append(w.List == null ? null : ListArea(w.List.List, 0, int.MaxValue)).OfType<Rectangle>().ToList(),
                         FoundAt = w.FoundAt,
                     };
                 }
@@ -716,7 +961,24 @@ namespace Bytex.InventoryCleanup.Overlay
             }
         }
 
-        /// <summary>The overlay's state from every window's: their markers, and the buttons by the window found last. Called holding the publish lock.</summary>
+        /// <summary>
+        /// The overlay a window shows now: the Account Vault's and stations' by the tab their right grid shows (the bank
+        /// or the material storage, as its layout was matched), both while that isn't known.
+        /// </summary>
+        private static Overlays OverlaysShownBy(Window w)
+        {
+            if (w.Spec.Overlays != Overlays.Vault) return w.Spec.Overlays;
+            var vault = w.Panes.FirstOrDefault(p => p.Spec.Kind == PaneKind.Vault);
+            if (vault == null || !vault.Matched) return Overlays.Vault;
+            switch (vault.Matcher.LastPlaceKind)
+            {
+                case PlaceKind.Bank: return Overlays.Bank;
+                case PlaceKind.Materials: return Overlays.MaterialStorage;
+                default: return Overlays.Vault;
+            }
+        }
+
+        /// <summary>The overlay's state from every window's:their markers, and the buttons by the window found last. Called holding the publish lock.</summary>
         private void ComposeState()
         {
             if (ModuleLifetime.Ended) return;
@@ -729,16 +991,26 @@ namespace Bytex.InventoryCleanup.Overlay
             var withButtons = shown.Where(w => w.Shown.Buttons != null).OrderByDescending(w => w.Shown.FoundAt).FirstOrDefault();
             _overlay.State = new OverlayState
             {
-                Marks = shown.SelectMany(w => w.Shown.Marks).ToList(),
+                MarkGroups = shown.Select(w => (w.Shown.Overlays, w.Shown.Marks)).ToList(),
                 Buttons = withButtons?.Shown.Buttons,
                 ButtonsFor = withButtons?.Spec.Kind,
+                ButtonOverlays = withButtons?.Shown.Overlays ?? Overlays.None,
+                OpenOverlays = shown.Aggregate(Overlays.None, (all, w) => all | w.Shown.Overlays),
                 GridAreas = shown.SelectMany(w => w.Shown.Areas).ToList(),
+                CloseButtons = shown.Where(w => w.Shown.Close != null).Select(w => (w.Spec.Kind, w.Shown.Close.Value)).ToList(),
             };
         }
 
         /// <summary>A look that didn't find the window: tracking ends after a couple, a scan counts down.</summary>
         /// <returns>How long to wait; and whether a scan the player started ended here.</returns>
-        private (int wait, bool notFoundEnded) NotFound(Window w, int requests)
+        /// <summary>The window's scan started moments ago (by <see cref="Scan"/>): it's looked for quickly.</summary>
+        private bool InFastScan(Window w, DateTime now)
+        {
+            lock (_scanLock) return w.ScanLeft > 0 && now.Ticks < w.FastUntilTicks;
+        }
+
+        /// <param name="fast">The look was one of a scan's first, quick ones: the next comes soon and this one isn't counted.</param>
+        private (int wait, bool notFoundEnded) NotFound(Window w, int requests, bool fast = false)
         {
             if (w.Tracking)
             {
@@ -756,6 +1028,7 @@ namespace Bytex.InventoryCleanup.Overlay
             {
                 // A scan asked for since this look began starts afresh.
                 if (w.ScanRequests != requests) return (OpenLookMs, false);
+                if (fast) return (FastLookMs, false);
                 scanOver = --w.ScanLeft <= 0;
                 if (scanOver) w.ScanLeft = 0;
                 fromTracking = w.ScanFromTracking;
@@ -782,10 +1055,21 @@ namespace Bytex.InventoryCleanup.Overlay
                 VaultRefreshed();
                 _ = _loader.RefreshVaultAsync(name);
             }
-            else if (!string.IsNullOrEmpty(name) && Due(shown.Where(p => p.Spec.Kind == PaneKind.Character), LastCharacterRefresh))
+            else if (!string.IsNullOrEmpty(name) && DueCharacter())
             {
                 CharacterRefreshed();
                 _ = _loader.RefreshCharacterAsync(name);
+            }
+
+            // The character's bags are shown in the inventory's and the vault's grids, the Hero window's gear and the vendor's list.
+            bool DueCharacter()
+            {
+                var lists = _windows.Where(w => w.Tracking && w.List?.List != null && w.List.List.Icons.Count > 0).Select(w => w.List).ToList();
+                bool Bags(Pane p) => p.Spec.Kind == PaneKind.Character || p.Spec.Kind == PaneKind.Equipment;
+                bool any = shown.Any(Bags) || lists.Count > 0;
+                bool stale = shown.Any(p => Bags(p) && p.Stale) || lists.Any(l => l.Stale);
+                var last = LastCharacterRefresh;
+                return any && (now - last > RefreshEvery || stale && now - last > MismatchRefreshAfter);
             }
         }
 
@@ -819,8 +1103,10 @@ namespace Bytex.InventoryCleanup.Overlay
         private static void Clear(Window w)
         {
             foreach (var pane in w.Panes) pane.Reset();
+            w.List?.Reset();
             w.Button = null;
             w.ButtonSpot = null;
+            w.Close = null;
         }
 
         /// <summary>Whether the cursor is over the grid or within a slot of it (the scrollbar, the window's corner): where it would be to scroll, drag or resize the window, or to bring up a tooltip or menu.</summary>
@@ -938,23 +1224,93 @@ namespace Bytex.InventoryCleanup.Overlay
                 w.ButtonSpot = spot;
                 w.Button = null;
                 w.ButtonTriedAt = DateTime.MinValue;
+                w.Close = null;
+                w.CloseTriedAt = DateTime.MinValue;
             }
-            var picture = w.Spec.HasDeposit ? _depositButton : _cog;
-            if (w.Button is Rectangle d && AtPlace(image, d, picture))
+            UpdateAnchor(w, image, spot, now);
+            if (w.Spec.CloseByDeposit) UpdateClose(w, image, now);
+        }
+
+        /// <summary>Whether the cursor is on this button (a pixel or two round it): the game lights a hovered button up, so it may not look like itself.</summary>
+        private bool CursorOn(Rectangle? button) =>
+            button is Rectangle b && _overlay.Cursor is Point c && Rectangle.Inflate(b, 2, 2).Contains(c);
+
+        private void UpdateAnchor(Window w, BgraImage image, WindowSpot spot, DateTime now)
+        {
+            var anchor = w.Spec.Buttons;
+            var picture = anchor == ButtonAnchor.Deposit ? _depositButton : anchor == ButtonAnchor.Cog ? _cog : _close;
+            if (anchor == ButtonAnchor.FixedClose)
+            {
+                // At its place from the emblem, a pixel or two either way: cheap enough to look every time. Kept while the
+                // cursor is on it, lit up, so it's still there to be clicked.
+                if (CursorOn(w.Button))
+                {
+                    w.ButtonSeenAt = now;
+                    return;
+                }
+                w.Button = FindFixedClose(image, spot, _close) is IconMatch f && f.Score <= CogTolerance
+                    ? new Rectangle(f.X - f.Size / 2, f.Y - f.Size / 2, f.Size, f.Size) : (Rectangle?)null;
+                if (w.Button != null) w.ButtonSeenAt = now;
+                return;
+            }
+            if (w.Button is Rectangle d && (CursorOn(d) || AtPlace(image, d, picture)))
             {
                 w.ButtonSeenAt = now;
                 return;
             }
             if (now - w.ButtonTriedAt < ButtonRetry) return;
             w.ButtonTriedAt = now;
-            var match = w.Spec.HasDeposit
-                ? DepositButton.Find(image, spot.Inventory, _depositButton)
-                : FindCog(image, spot.CogStrip, spot.CogSize, _cog) is IconMatch cog && cog.Score <= CogTolerance ? cog : (IconMatch?)null;
+            IconMatch? match;
+            switch (anchor)
+            {
+                case ButtonAnchor.Deposit:
+                    match = DepositButton.Find(image, spot.Inventory, _depositButton);
+                    break;
+                case ButtonAnchor.Cog:
+                    match = FindCog(image, spot.CogStrip, spot.CogSize, _cog) is IconMatch cog && cog.Score <= CogTolerance ? cog : (IconMatch?)null;
+                    break;
+                default:
+                    match = FindClose(image, spot, _close) is IconMatch x && x.Score <= CogTolerance ? x : (IconMatch?)null;
+                    break;
+            }
             if (!(match is IconMatch m)) return;
             var found = new Rectangle(m.X - m.Size / 2, m.Y - m.Size / 2, m.Size, m.Size);
-            if (found != w.Button) Logger.Debug($"Found the {w.Spec.Name}'s {(w.Spec.HasDeposit ? "Deposit All Materials button" : "cog")} at {found}.");
+            if (found != w.Button)
+                Logger.Debug($"Found the {w.Spec.Name}'s {(anchor == ButtonAnchor.Deposit ? "Deposit All Materials button" : anchor == ButtonAnchor.Cog ? "cog" : "close button")} at {found}.");
             w.Button = found;
             w.ButtonSeenAt = now;
+        }
+
+        // The inventory's close button from its Deposit All Materials button, in that button's sizes (measured at 1080p,
+        // Normal interface size, at two window widths: the button 26 px, the close button 20 px, its centre 70 px right
+        // of and 44 px above the button's).
+        private const double CloseFromDepositRight = 70 / 26.0, CloseFromDepositUp = 44 / 26.0, ClosePerDeposit = 20 / 26.0;
+
+        /// <summary>
+        /// Follows the close button of a window whose buttons go by its Deposit All Materials button (the inventory's):
+        /// checked at its place each look (kept while the cursor is on it, lit up), else looked for a few pixels round its
+        /// place from the deposit button.
+        /// </summary>
+        private void UpdateClose(Window w, BgraImage image, DateTime now)
+        {
+            if (w.Close is Rectangle c && (CursorOn(c) || AtPlace(image, c, _close)))
+            {
+                w.CloseSeenAt = now;
+                return;
+            }
+            if (!(w.Button is Rectangle deposit) || now - w.CloseTriedAt < ButtonRetry) return;
+            w.CloseTriedAt = now;
+            int s = deposit.Width;
+            var at = new Point(deposit.X + s / 2 + (int)Math.Round(s * CloseFromDepositRight), deposit.Y + s / 2 - (int)Math.Round(s * CloseFromDepositUp));
+            if (!(FindCloseNear(image, at, (int)Math.Round(s * ClosePerDeposit), _close) is IconMatch m) || m.Score > CogTolerance)
+            {
+                Logger.Debug($"Didn't find the {w.Spec.Name}'s close button near {at}.");
+                return;
+            }
+            var found = new Rectangle(m.X - m.Size / 2, m.Y - m.Size / 2, m.Size, m.Size);
+            if (found != w.Close) Logger.Debug($"Found the {w.Spec.Name}'s close button at {found}.");
+            w.Close = found;
+            w.CloseSeenAt = now;
         }
 
         /// <summary>
@@ -993,6 +1349,82 @@ namespace Bytex.InventoryCleanup.Overlay
             return new IconMatch(bestX, bestY, bestSize, best);
         }
 
+        /// <summary>
+        /// The best match for a list window's close button, or null: on the lines it can be on (one for each number of
+        /// tabs above the emblem's), across to the client area's edge. Only spots that look like it at a glance (light
+        /// at two inner corners, dark where the cross meets) are scored, so the search takes a few milliseconds.
+        /// </summary>
+        internal static IconMatch? FindClose(BgraImage image, WindowSpot spot, BgraImage close) =>
+            FindCloseIn(image, spot.CloseCentreBands(), spot.CloseButtonSize, close);
+
+        /// <summary>The best match for a close button of this size with its centre in one of the bands, or null.</summary>
+        internal static IconMatch? FindCloseIn(BgraImage image, IEnumerable<Rectangle> bands, int size, BgraImage close)
+        {
+            int half = size / 2;
+            if (size < IconFinder.MinScoreSize) return null;
+            // The corners' and the middle's places from the centre, as measured at 20 px: (-7, -6) and (6, 5) light, the middle dark.
+            int cornerA = (int)Math.Round(size * 0.33), cornerB = (int)Math.Round(size * 0.28);
+            var p = image.Pixels;
+            int Lum(int x, int y)
+            {
+                int i = (y * image.Width + x) * 4;
+                return (p[i] + p[i + 1] + p[i + 2]) / 3;
+            }
+
+            IconMatch? best = null;
+            foreach (var band in bands)
+                for (int y = Math.Max(band.Top, half + 1); y < Math.Min(band.Bottom, image.Height - half - 1); y++)
+                    for (int x = Math.Max(band.Left, half + 1); x < Math.Min(band.Right, image.Width - half - 1); x++)
+                    {
+                        int a = Lum(x - cornerA, y - cornerB), b = Lum(x + cornerB, y + cornerB);
+                        if (a < 130 || b < 130) continue;
+                        int middle = Math.Min(Lum(x, y), Math.Min(Math.Min(Lum(x - 1, y), Lum(x + 1, y)), Math.Min(Lum(x, y - 1), Lum(x, y + 1))));
+                        if (middle > Math.Min(a, b) - 80) continue;
+                        double score = IconFinder.ScoreAt(image, close, x, y, size, slotMask: false);
+                        if (best == null || score < best.Value.Score) best = new IconMatch(x, y, size, score);
+                    }
+            if (!(best is IconMatch found)) return null;
+            foreach (int s in new[] { size - 1, size + 1 })
+            {
+                double score = IconFinder.ScoreAt(image, close, found.X, found.Y, s, slotMask: false);
+                if (score < found.Score) found = new IconMatch(found.X, found.Y, s, score);
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// The best match for the close button of a window that can't be resized, within a few pixels of its place from
+        /// the emblem (<see cref="WindowSpot.FixedClose"/>), at its size and a pixel either way; null if it's too small to
+        /// score or off the picture.
+        /// </summary>
+        internal static IconMatch? FindFixedClose(BgraImage image, WindowSpot spot, BgraImage close) =>
+            FindCloseNear(image, spot.FixedClose, (int)Math.Round(spot.Icon * CloseButtonPerIcon), close);
+
+        /// <summary>The best match for a close button of about this size centred within a few pixels of <paramref name="at"/>; null if too small or off the picture.</summary>
+        internal static IconMatch? FindCloseNear(BgraImage image, Point at, int size, BgraImage close)
+        {
+            int reach = Math.Max(3, size / 5);
+            if (size < IconFinder.MinScoreSize) return null;
+            IconMatch? best = null;
+            for (int y = at.Y - reach; y <= at.Y + reach; y++)
+                for (int x = at.X - reach; x <= at.X + reach; x++)
+                {
+                    if (x - size < 0 || y - size < 0 || x + size >= image.Width || y + size >= image.Height) continue;
+                    double score = IconFinder.ScoreAt(image, close, x, y, size, slotMask: false);
+                    if (best == null || score < best.Value.Score) best = new IconMatch(x, y, size, score);
+                }
+            if (!(best is IconMatch found)) return null;
+            foreach (int s in new[] { size - 1, size + 1 })
+            {
+                double score = IconFinder.ScoreAt(image, close, found.X, found.Y, s, slotMask: false);
+                if (score < found.Score) found = new IconMatch(found.X, found.Y, s, score);
+            }
+            return found;
+        }
+
+        // The windows' close button is 20 px where an icon is 50.
+        private const double CloseButtonPerIcon = 20 / 50.0;
+
         /// <summary>Whether the button is still at this place. One too small to check there is taken as there, as it was before checks.</summary>
         private static bool AtPlace(BgraImage image, Rectangle button, BgraImage picture)
         {
@@ -1006,7 +1438,45 @@ namespace Bytex.InventoryCleanup.Overlay
         private static Rectangle? ButtonsShown(Window w, DateTime now)
         {
             if (now - w.ButtonSeenAt > HoldButton || !(w.Button is Rectangle button)) return null;
-            return w.Spec.HasDeposit || w.ButtonSpot == null ? button : w.ButtonSpot.ButtonsBesideCog(button);
+            switch (w.Spec.Buttons)
+            {
+                case ButtonAnchor.Cog:
+                    return w.ButtonSpot == null ? button : w.ButtonSpot.ButtonsBesideCog(button);
+                case ButtonAnchor.Close:
+                case ButtonAnchor.FixedClose:
+                    // As big as the vault's (its cog's size, a little bigger than the close button), level with it.
+                    int size = w.ButtonSpot == null ? button.Width : Math.Max(button.Width, w.ButtonSpot.CogSize);
+                    return new Rectangle(button.X + (button.Width - size) / 2, button.Y + (button.Height - size) / 2, size, size);
+                default:
+                    return button;
+            }
+        }
+
+        /// <summary>
+        /// The window's close button while it's been seen lately: the vendor's and the Hero window's as found, the vault's
+        /// and stations' at its place above the cog (the cog's size); null for the inventory, whose buttons go by Deposit
+        /// All Materials (its close button is followed on its own: <see cref="CloseOf"/>).
+        /// </summary>
+        private static Rectangle? CloseShown(Window w, DateTime now)
+        {
+            if (now - w.ButtonSeenAt > HoldButton || !(w.Button is Rectangle button)) return null;
+            switch (w.Spec.Buttons)
+            {
+                case ButtonAnchor.Cog:
+                    return w.ButtonSpot == null ? (Rectangle?)null : w.ButtonSpot.ButtonsBesideCog(button);
+                case ButtonAnchor.Close:
+                case ButtonAnchor.FixedClose:
+                    return button;
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>The window's close button while seen lately: its button's place, or its own (<see cref="WindowSpec.CloseByDeposit"/>).</summary>
+        private static Rectangle? CloseOf(Window w, DateTime now)
+        {
+            if (w.Spec.CloseByDeposit) return w.Close is Rectangle c && now - w.CloseSeenAt <= HoldButton ? c : (Rectangle?)null;
+            return CloseShown(w, now);
         }
 
         // ---- Pictures ----
@@ -1080,16 +1550,40 @@ namespace Bytex.InventoryCleanup.Overlay
         /// The window's place, from its emblem: where it was last time, or, with <paramref name="fullSearch"/>, looked for
         /// everywhere.
         /// </summary>
-        private static WindowSpot FindWindow(Window w, BgraImage image, bool fullSearch, double tolerance)
+        /// <remarks>
+        /// A window whose emblem's picture also appears elsewhere (the vendor's coins are a skill's icon too) is taken
+        /// only with its close button where it must be, which is then where the overlay's buttons go.
+        /// </remarks>
+        private WindowSpot FindWindow(Window w, BgraImage image, bool fullSearch, double tolerance)
         {
             var known = w.Spot;
             if (known != null && known.StillAt(image, tolerance)) return known;
             if (!fullSearch) return null;
 
-            var match = WindowSpot.Search(image, w.Spec, EmblemSizeSpread, goodEnough: EmblemSearchGoodEnough);
+            var spec = w.Spec;
+            bool Accept(IconMatch m)
+            {
+                if (m.Score > tolerance) return false;
+                var at = WindowSpot.At(spec, m, image);
+                if (spec.Check != null && !spec.Check(image, at)) return false;
+                if (spec.Buttons != ButtonAnchor.Close) return true;
+                // Candidates are checked in parallel; the close button of the one returned is found again below.
+                return FindClose(image, at, _close) is IconMatch c && c.Score <= CogTolerance;
+            }
+            var match = WindowSpot.Search(image, spec, EmblemSizeSpread, goodEnough: EmblemSearchGoodEnough,
+                accept: spec.Check == null && spec.Buttons != ButtonAnchor.Close ? null : (Func<IconMatch, bool>)Accept);
             if (match == null || match.Value.Score > tolerance) return null;
+            var spot = WindowSpot.At(spec, match.Value, image);
             foreach (var pane in w.Panes) pane.Grid.Reset(); // somewhere else: the last grids say nothing about these
-            return w.Spot = WindowSpot.At(w.Spec, match.Value, image);
+            w.List?.Reset();
+            if (spec.Buttons == ButtonAnchor.Close && FindClose(image, spot, _close) is IconMatch b && b.Score <= CogTolerance)
+            {
+                // Found with it: no need to look for it again.
+                w.Button = new Rectangle(b.X - b.Size / 2, b.Y - b.Size / 2, b.Size, b.Size);
+                w.ButtonSpot = spot;
+                w.ButtonSeenAt = DateTime.UtcNow;
+            }
+            return w.Spot = spot;
         }
 
         // ---- Candidates and their icons ----
@@ -1125,6 +1619,21 @@ namespace Bytex.InventoryCleanup.Overlay
                 if (item == null) continue;
                 candidates.Add(new Candidate { ItemId = item.Id, AssetId = item.AssetId, Name = item.Name, Verdict = slot.Verdict });
             }
+            // The Hero window's Equipment tab also lists the gear worn in the character's other equipment templates
+            // (not in its bags, so with no advice of its own): marked as equipped, with the templates it's in.
+            var ids = new HashSet<int>(candidates.Select(c => c.ItemId));
+            var otherTemplates = (own?.Equipment?.Slots ?? Enumerable.Empty<Slot>())
+                .Where(s => !s.IsEmpty && !s.EquippedNow && s.Section?.Title == Section.EquippedGear);
+            foreach (var slot in otherTemplates)
+            {
+                var item = result.Item(slot.ItemId);
+                if (item == null || !ids.Add(item.Id)) continue;
+                candidates.Add(new Candidate
+                {
+                    ItemId = item.Id, AssetId = item.AssetId, Name = item.Name, Equipped = true,
+                    Verdict = new Verdict(AdviceKind.Equipped, TemplatesText(slot.Tabs)),
+                });
+            }
 
             List<Candidate> ready;
             lock (_iconsByItem)
@@ -1138,10 +1647,20 @@ namespace Bytex.InventoryCleanup.Overlay
                 TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
         }
 
+        /// <summary>"Worn in equipment template 1.", "Worn in equipment templates 1 and 3."</summary>
+        private static string TemplatesText(List<int> tabs)
+        {
+            var list = (tabs ?? new List<int>()).Distinct().OrderBy(t => t).Select(t => t.ToString()).ToList();
+            if (list.Count == 0) return "Worn in another equipment template.";
+            if (list.Count == 1) return $"Worn in equipment template {list[0]}.";
+            return $"Worn in equipment templates {string.Join(", ", list.Take(list.Count - 1))} and {list[list.Count - 1]}.";
+        }
+
         private void Fill(Candidate candidate)
         {
             lock (_iconsByItem) candidate.Icon = _iconsByItem[candidate.ItemId];
             candidate.Signature = candidate.Signature ?? SlotMatcher.SignatureOfIcon(candidate.Icon);
+            candidate.CornerSignature = candidate.CornerSignature ?? SlotMatcher.SignatureOfIcon(candidate.Icon, skipCorner: true);
         }
 
         /// <summary>
@@ -1230,6 +1749,10 @@ namespace Bytex.InventoryCleanup.Overlay
                     Emblem = new Rectangle(spot.EmblemX - spot.EmblemSize / 2, spot.EmblemY - spot.EmblemSize / 2, spot.EmblemSize, spot.EmblemSize),
                     Panes = w.Panes.Select(p => (p.Grid.Grid, new HashSet<Rectangle>(p.ShownMarks.Select(m => m.Bounds)),
                         $"pane {p.Index + 1} at {spot.First(p.Spec).X},{spot.First(p.Spec).Y}: {p.Text}")).ToList(),
+                    ListIcons = w.List?.List?.Icons.ToList(),
+                    ListMarked = w.List == null ? null : new HashSet<Rectangle>(w.List.ShownMarks.Select(m => m.Bounds)),
+                    ListText = w.List?.Text,
+                    Button = w.Button,
                 });
             }
             if (parts.Count == 0) return;

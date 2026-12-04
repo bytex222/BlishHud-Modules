@@ -23,6 +23,12 @@ namespace Bytex.InventoryCleanup.Overlay
             public string Name;
             public Rectangle Emblem;
             public List<(SlotGridOnScreen grid, HashSet<Rectangle> marked, string what)> Panes;
+            /// <summary>A list's rows' icons and which were marked, and what was found; null for a window with grids.</summary>
+            public List<Rectangle> ListIcons;
+            public HashSet<Rectangle> ListMarked;
+            public string ListText;
+            /// <summary>The button the overlay's buttons go by, where it was found.</summary>
+            public Rectangle? Button;
         }
 
         /// <summary>
@@ -48,6 +54,13 @@ namespace Bytex.InventoryCleanup.Overlay
                         foreach (var part in parts)
                         {
                             graphics.DrawRectangle(Pens.Yellow, part.Emblem);
+                            if (part.Button is Rectangle button) graphics.DrawRectangle(Pens.Cyan, button);
+                            if (part.ListText != null)
+                            {
+                                foreach (var icon in part.ListIcons ?? new List<Rectangle>())
+                                    graphics.DrawRectangle(part.ListMarked != null && part.ListMarked.Contains(icon) ? Pens.Lime : Pens.Gray, icon);
+                                lines.Add($"{part.Name}, {part.ListText}");
+                            }
                             foreach (var (grid, marked, what) in part.Panes)
                             {
                                 string text = $"{part.Name}, {what}";

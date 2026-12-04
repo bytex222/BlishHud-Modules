@@ -24,6 +24,10 @@ namespace Bytex.InventoryCleanup.UI
         void OpenSettings();
         /// <summary>How the window marks each slot's advice.</summary>
         Overlay.MarkerStyle WindowMarkerStyle { get; }
+        /// <summary>The advice whose Search results get no marker.</summary>
+        AdviceSet SearchHiddenMarks { get; }
+        /// <summary>Whether a Search result's tooltip says what to do with it and why.</summary>
+        bool SearchShowsAdvice { get; }
         /// <summary>How a character's bags are laid out: each under its heading, all in one run, or only the slots with an item.</summary>
         BagView BagView { get; set; }
         SavedSearches SavedSearches { get; }
@@ -785,6 +789,12 @@ namespace Bytex.InventoryCleanup.UI
         public AsyncTexture2D IconOf(int itemId) => _host.IconOf(itemId);
 
         public Overlay.MarkerStyle MarkerStyle => _host.WindowMarkerStyle;
+
+        public bool ShowsMark(AdviceKind advice) => true;
+
+        public AdviceSet SearchHiddenMarks => _host.SearchHiddenMarks;
+
+        public bool SearchShowsAdvice => _host.SearchShowsAdvice;
 
         public bool Shown(Slot slot)
         {

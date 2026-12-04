@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -117,9 +118,9 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.UseToUnlock => "Double-click these to add them to your account. They're not unlocked yet.",
             AdviceKind.AddToCollection => "These are parts of collections you haven't finished. Double-click them, or keep them until the collection's done.",
             AdviceKind.OpenOrUse => "Double-click these to open them, or to turn them into what they give (luck, karma, currencies).",
-            AdviceKind.SellToVendor => "Sell these to any merchant: they're junk, or only worth their merchant price.",
+            AdviceKind.SellToVendor => "Sell these to any vendor: they're junk, or only worth their vendor price.",
             AdviceKind.ExtractUpgrades => "Take the runes, sigils or infusions out of these first, with an Upgrade Extractor or a Black Lion Salvage Kit: they're worth more than the gear.",
-            AdviceKind.Salvage => "Salvage these with a salvage kit for materials: worth more than a merchant pays, and they sell for too little on the Trading Post, or can't go there.",
+            AdviceKind.Salvage => "Salvage these with a salvage kit for materials: worth more than a vendor pays, and they sell for too little on the Trading Post, or can't go there.",
             AdviceKind.SellOnTradingPost => "List these on the Trading Post (the Black Lion Trading Company): they sell for more there.",
             AdviceKind.Refine => "Refine these at a crafting station, into what's worth more than they are.",
             AdviceKind.Delete => "These have no use left and can't be sold or salvaged. Drag them out of your bags to destroy them.",
@@ -138,6 +139,29 @@ namespace Bytex.InventoryCleanup.Advice
             if (copper % 100 > 0) parts.Add(copper % 100 + "c");
             return string.Join(" ", parts);
         }
+    }
+
+    /// <summary>A set of advice kinds (the ones a player hid from an overlay or the Search), as bits; safe to share between threads.</summary>
+    internal readonly struct AdviceSet : IEquatable<AdviceSet>
+    {
+        private readonly int _bits;
+
+        private AdviceSet(int bits) => _bits = bits;
+
+        public static readonly AdviceSet None = default;
+        public static readonly AdviceSet All = new AdviceSet(~0);
+
+        public bool IsEmpty => _bits == 0;
+        public bool Contains(AdviceKind advice) => (_bits & (1 << (int)advice)) != 0;
+        public AdviceSet With(AdviceKind advice) => new AdviceSet(_bits | (1 << (int)advice));
+        /// <summary>The advice in both sets.</summary>
+        public AdviceSet Intersect(AdviceSet other) => new AdviceSet(_bits & other._bits);
+
+        public bool Equals(AdviceSet other) => _bits == other._bits;
+        public override bool Equals(object obj) => obj is AdviceSet other && Equals(other);
+        public override int GetHashCode() => _bits;
+        public static bool operator ==(AdviceSet a, AdviceSet b) => a._bits == b._bits;
+        public static bool operator !=(AdviceSet a, AdviceSet b) => a._bits != b._bits;
     }
 
     /// <summary>One material salvaging an item gives, on average.</summary>
@@ -163,7 +187,7 @@ namespace Bytex.InventoryCleanup.Advice
         /// <summary>The player chose this advice for the item (Always Keep or Set Advice).</summary>
         public bool Chosen;
 
-        /// <summary>For one item, in copper: what a merchant pays; null if it can't be sold to one.</summary>
+        /// <summary>For one item, in copper: what a vendor pays; null if it can't be sold to one.</summary>
         public int? Vendor;
         /// <summary>For one item, in copper, after the Trading Post's fees; null if it can't be traded.</summary>
         public int? TradingPost;

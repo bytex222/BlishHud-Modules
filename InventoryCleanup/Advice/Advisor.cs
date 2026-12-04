@@ -325,7 +325,7 @@ namespace Bytex.InventoryCleanup.Advice
 
         private static Verdict Junk(ItemInfo item) =>
             item.Rarity == "Junk" && !item.HasFlag("NoSell")
-                ? new Verdict(AdviceKind.SellToVendor, "Junk: sell it to any merchant.")
+                ? new Verdict(AdviceKind.SellToVendor, "Junk: sell it to any vendor.")
                 : null;
 
         private Verdict Extract(ItemInfo item, Slot slot)
@@ -365,7 +365,7 @@ namespace Bytex.InventoryCleanup.Advice
             string bound = BoundNote(item, slot) ?? (cheap
                 ? $"It sells for only {Advices.Coins(tradingPost.Value)} after fees, under Sell on Trading Post From ({Advices.Coins(_options.SellThreshold)})."
                 : null);
-            // Salvaged unless a merchant pays more than the materials are worth, or they're worth less than Salvage From.
+            // Salvaged unless a vendor pays more than the materials are worth, or they're worth less than Salvage From.
             bool worthSalvaging = !(salvage is int under && under < _options.SalvageFrom);
             if (salvageable && worthSalvaging && !(salvage is int less && less < vendor))
                 return new Verdict(AdviceKind.Salvage, Noted(bound, salvage is int s2
@@ -377,13 +377,13 @@ namespace Bytex.InventoryCleanup.Advice
                 ? $"Salvaging gives only about {Advices.Coins(salvage.Value)}, under Salvage From ({Advices.Coins(_options.SalvageFrom)})"
                 : null;
             if (vendor > 0 && tooLittle != null)
-                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"{tooLittle}; a merchant pays {Advices.Coins(vendor)}."));
+                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"{tooLittle}; a vendor pays {Advices.Coins(vendor)}."));
             if (tooLittle != null)
                 return new Verdict(AdviceKind.Delete, Noted(bound, $"{tooLittle}, and it can't be sold."));
             if (vendor > 0 && salvageable && salvage is int s3)
-                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"A merchant pays {Advices.Coins(vendor)}, more than salvaging gives (about {Advices.Coins(s3)})."));
+                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"A vendor pays {Advices.Coins(vendor)}, more than salvaging gives (about {Advices.Coins(s3)})."));
             if (vendor > 0)
-                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"Can't be salvaged; a merchant pays {Advices.Coins(vendor)}."));
+                return new Verdict(AdviceKind.SellToVendor, Noted(bound, $"Can't be salvaged; a vendor pays {Advices.Coins(vendor)}."));
             return new Verdict(AdviceKind.Keep, Noted(bound, "Can't be salvaged or sold."));
         }
 
@@ -429,9 +429,9 @@ namespace Bytex.InventoryCleanup.Advice
             if (!CanVendor(item) || item.VendorValue <= 0 || Tradeable(item, slot)) return null;
             if (UsedInCrafting(item) || _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.SeasonalEvent != null) return null;
             if (!item.AlwaysBound && slot.Binding == null) return null; // tradeable but unpriced: leave it
-            // Account-bound items with a merchant price and no other use the data knows of.
+            // Account-bound items with a vendor price and no other use the data knows of.
             if (!string.IsNullOrEmpty(Clean(item.Description)) && (item.Type == "Trophy" || item.Type == "Gizmo")) return null;
-            return new Verdict(AdviceKind.SellToVendor, Noted(BoundNote(item, slot), $"Its only use is selling it to a merchant, for {Advices.Coins(item.VendorValue)}."));
+            return new Verdict(AdviceKind.SellToVendor, Noted(BoundNote(item, slot), $"Its only use is selling it to a vendor, for {Advices.Coins(item.VendorValue)}."));
         }
 
         private Verdict CollectionOnly(ItemInfo item)
@@ -456,14 +456,14 @@ namespace Bytex.InventoryCleanup.Advice
         }
 
         /// <summary>
-        /// For an item no longer needed: sell it on the Trading Post if it's worth it, else to a merchant, else salvage
+        /// For an item no longer needed: sell it on the Trading Post if it's worth it, else to a vendor, else salvage
         /// it, else delete it.
         /// </summary>
         private Verdict Disposal(ItemInfo item, Slot slot, string why)
         {
             var sale = TradingPostSale(item, slot, why);
             if (sale != null) return sale;
-            // Still useful for crafting, whatever it was for: never a merchant's or the bin's.
+            // Still useful for crafting, whatever it was for: never a vendor's or the bin's.
             if (_materials.Contains(item.Id))
                 return Deposit(item) is Verdict deposit
                     ? new Verdict(AdviceKind.Deposit, $"{why} {deposit.Reason}")
@@ -472,7 +472,7 @@ namespace Bytex.InventoryCleanup.Advice
             int vendor = CanVendor(item) ? item.VendorValue : 0;
             string bound = BoundNote(item, slot);
             if (bound != null) why += " " + bound;
-            if (vendor > 0) return new Verdict(AdviceKind.SellToVendor, $"{why} A merchant pays {Advices.Coins(vendor)}.");
+            if (vendor > 0) return new Verdict(AdviceKind.SellToVendor, $"{why} A vendor pays {Advices.Coins(vendor)}.");
             if (item.IsEquipment && CanSalvage(item) && !(SalvageEstimate(item) is int under && under < _options.SalvageFrom))
                 return new Verdict(AdviceKind.Salvage, $"{why} Salvage it for materials.");
             if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Historical)

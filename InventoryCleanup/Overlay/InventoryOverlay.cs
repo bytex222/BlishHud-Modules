@@ -15,17 +15,43 @@ namespace Bytex.InventoryCleanup.Overlay
     /// <summary>What the overlay shows, from the last look at the game.</summary>
     internal sealed class OverlayState
     {
-        /// <summary>The markers of every grid shown; none of a grid that's scrolling or being moved, as they'd be in the wrong place.</summary>
-        public List<Mark> Marks = new List<Mark>();
+        /// <summary>
+        /// The markers of every window shown, each window's with the overlay it shows, drawn only while that's on; none of
+        /// a grid that's scrolling or being moved, as they'd be in the wrong place.
+        /// </summary>
+        public List<(Overlays overlay, List<Mark> marks)> MarkGroups = new List<(Overlays, List<Mark>)>();
         /// <summary>
         /// Where the Display toggle and Refresh buttons go left of, as big as it, in screen pixels: the inventory's Deposit
-        /// All Materials button, or the vault's close button; null if it wasn't found.
+        /// All Materials button, or the vault's or vendor's close button; null if it wasn't found.
         /// </summary>
         public System.Drawing.Rectangle? Buttons;
         /// <summary>The window the buttons are in.</summary>
         public WindowKind? ButtonsFor;
+        /// <summary>The overlays the buttons' window shows: what the toggle button turns on and off.</summary>
+        public Overlays ButtonOverlays;
+        /// <summary>The overlays every window shown shows: what the Toggle Display in Inventory hotkey turns on and off.</summary>
+        public Overlays OpenOverlays;
         /// <summary>Each grid and a slot around it: the cursor coming in there may scroll, drag or hover, so it's looked at again at once.</summary>
         public List<System.Drawing.Rectangle> GridAreas = new List<System.Drawing.Rectangle>();
+        /// <summary>Each window's close button, as last seen, where clicking it closes the window.</summary>
+        public List<(WindowKind kind, System.Drawing.Rectangle close)> CloseButtons = new List<(WindowKind, System.Drawing.Rectangle)>();
+    }
+
+    /// <summary>How a window's markers look, by the settings of the overlays it shows.</summary>
+    internal readonly struct OverlayLook
+    {
+        public readonly MarkerStyle Style;
+        /// <summary>Show the advice line while the cursor is on a marked slot.</summary>
+        public readonly bool ShowLine;
+        /// <summary>The advice not marked.</summary>
+        public readonly AdviceSet Hidden;
+
+        public OverlayLook(MarkerStyle style, bool showLine, AdviceSet hidden)
+        {
+            Style = style;
+            ShowLine = showLine;
+            Hidden = hidden;
+        }
     }
 
     /// <summary>
@@ -40,11 +66,11 @@ namespace Bytex.InventoryCleanup.Overlay
         private const int CoinRowHeight = 18, UnsureInset = 3, UnsureRise = 18;
         // The gap between the buttons, as a share of the Deposit All Materials button's size (each button is as big as it).
         private const float Gap = 0.25f;
+        // At a vendor the advice line's bottom is this many pixels above the cursor.
+        private const int AboveCursorGap = 8;
 
-        private readonly Func<MarkerStyle> _style;
-        private readonly Func<bool> _showLine;
-        private readonly Func<bool> _hideKeep;
-        private readonly Func<bool> _displayOn;
+        private readonly Func<Overlays, OverlayLook> _look;
+        private readonly Func<Overlays> _shown;
         private readonly Func<bool> _showToggle;
 
         /// <summary>Set by the watcher; read each frame.</summary>
@@ -81,21 +107,21 @@ namespace Bytex.InventoryCleanup.Overlay
         }
 
         /// <summary>
-        /// The buttons beside the game's Deposit All Materials button (or the vault's close button), placed each frame
+        /// The buttons beside the game's Deposit All Materials button (or the vault's or vendor's close button), placed each frame
         /// from <see cref="State"/>: the Display toggle right by it, whenever it's found and the toggle is wanted; Refresh left of that (or in its
-        /// place), while the display is on. All three the same size.
+        /// place), while the window's overlay is on. All three the same size.
         /// </summary>
         public DisplayToggleButton Toggle;
         public RefreshButton Refresh;
 
-        public InventoryOverlay(Func<MarkerStyle> style, Func<bool> showLine, Func<bool> hideKeep, Func<bool> displayOn, Func<bool> showToggle)
+        /// <param name="look">How the markers of a window showing these overlays look.</param>
+        /// <param name="shown">The overlays whose markers are on.</param>
+        public InventoryOverlay(Func<Overlays, OverlayLook> look, Func<Overlays> shown, Func<bool> showToggle)
         {
-            _style = style;
-            _showLine = showLine;
-            _hideKeep = hideKeep;
-            _displayOn = displayOn;
+            _look = look;
+            _shown = shown;
             _showToggle = showToggle;
-            ZIndex = -10; // under Blish HUD's own windows
+            ZIndex = -10; // under Blish HUD's own windows, over the buttons (OverlayButton), so the advice line covers them
             SpriteBatchParameters = new SpriteBatchParameters(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
                 null, null, null, Matrix.Identity);
         }
@@ -124,7 +150,7 @@ namespace Bytex.InventoryCleanup.Overlay
                     next.X -= gap + d.Width;
                 }
                 else Toggle?.Place(null);
-                bool refresh = _displayOn();
+                bool refresh = (state.ButtonOverlays & _shown()) != Overlays.None;
                 Refresh?.Place(refresh ? next : (System.Drawing.Rectangle?)null);
                 if (refresh) placed.Add(next);
             }
@@ -143,12 +169,13 @@ namespace Bytex.InventoryCleanup.Overlay
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
         {
             var state = State;
-            if (state == null || HiddenForCapture || state.Marks.Count == 0 || !_displayOn()) return;
+            if (state == null || HiddenForCapture) return;
+            var on = _shown();
+            if (on == Overlays.None || state.MarkGroups.Count == 0) return;
             var pixel = ContentService.Textures.Pixel;
-            var style = _style();
-            bool hideKeep = _hideKeep();
             var mouse = Microsoft.Xna.Framework.Input.Mouse.GetState();
             Mark hovered = null;
+            bool hoveredAtVendor = false, hoveredLine = false;
             // Made once a frame, not once a marker.
             Action<Rectangle, Color> fill = (r, c) => spriteBatch.Draw(pixel, r, c);
             Action<string, BitmapFont, Rectangle, Color> text = (t, font, box, c) =>
@@ -157,33 +184,59 @@ namespace Bytex.InventoryCleanup.Overlay
                 spriteBatch.DrawString(font, t, new Vector2((int)(box.X + (box.Width - size.Width) / 2), (int)(box.Y + (box.Height - size.Height) / 2)), c);
             };
 
-            foreach (var mark in state.Marks)
+            foreach (var (overlay, marks) in state.MarkGroups)
             {
-                var advice = mark.Verdict.Advice;
-                if (hideKeep && !Advices.IsAction(advice)) continue;
-                var rect = new Rectangle(mark.Bounds.X, mark.Bounds.Y, mark.Bounds.Width, mark.Bounds.Height);
-                if (rect.Contains(mouse.X, mouse.Y)) hovered = mark;
-                var color = mark.Unsure ? Color.White : Advices.ColorOf(advice);
-                Markers.Draw(style, rect, color, mark.Unsure ? "" : Advices.Glyph(advice), fill, text);
-                if (mark.Unsure) DrawText(spriteBatch, "?", GameService.Content.DefaultFont14, new Vector2(rect.X + UnsureInset, rect.Bottom - UnsureRise), Color.White);
+                // A window whose overlay is off: its markers are kept, so turning it on shows them at once.
+                if ((overlay & on) == 0) continue;
+                // Each window's markers by its own overlay's settings (the vault's by its tab).
+                var look = _look(overlay & on);
+                foreach (var mark in marks) DrawMark(mark, overlay == Overlays.Vendor, look);
             }
 
-            if (hovered != null && _showLine()) DrawAdviceLine(spriteBatch, pixel, hovered);
+            if (hovered != null && hoveredLine) DrawAdviceLine(spriteBatch, pixel, hovered, hoveredAtVendor, mouse.Position);
+
+            void DrawMark(Mark mark, bool atVendor, OverlayLook look)
+            {
+                var advice = mark.Verdict.Advice;
+                // Hidden advice isn't looked for, but a marker found before it was hidden may still be held.
+                if (look.Hidden.Contains(advice)) return;
+                var rect = new Rectangle(mark.Bounds.X, mark.Bounds.Y, mark.Bounds.Width, mark.Bounds.Height);
+                if ((mark.HoverBounds ?? mark.Bounds).Contains(mouse.X, mouse.Y))
+                {
+                    hovered = mark;
+                    hoveredAtVendor = atVendor;
+                    hoveredLine = look.ShowLine;
+                }
+                var color = mark.Unsure ? Color.White : Advices.ColorOf(advice);
+                Markers.Draw(look.Style, rect, color, mark.Unsure ? "" : Advices.Glyph(advice), fill, text);
+                if (mark.Unsure && look.Style != MarkerStyle.Off) DrawText(spriteBatch, "?", GameService.Content.DefaultFont14, new Vector2(rect.X + UnsureInset, rect.Bottom - UnsureRise), Color.White);
+            }
         }
 
         /// <summary>
         /// The advice by the cursor where Wiki Search's hint goes (below and right of it), below any module's hint
-        /// while one is shown.
+        /// while one is shown. At a vendor it's above the cursor instead (below it if there's no room), as the game's
+        /// own item tooltip there is below and right of it.
         /// </summary>
-        private void DrawAdviceLine(SpriteBatch spriteBatch, Texture2D pixel, Mark mark)
+        private void DrawAdviceLine(SpriteBatch spriteBatch, Texture2D pixel, Mark mark, bool above, Point cursor)
         {
             if (mark != _lineFor) LayOutAdviceLine(mark);
             var lines = _lines;
             int width = _lineWidth, height = _lineHeight;
-            // Placed in UI units, as the hints are; drawn in screen pixels.
-            float scale = GameService.Graphics.UIScaleMultiplier;
-            var at = HintBox.NearCursorAfterHints(new Point((int)Math.Ceiling(width / scale), (int)Math.Ceiling(height / scale)));
-            int x = (int)Math.Round(at.X * scale), y = (int)Math.Round(at.Y * scale);
+            int x, y;
+            if (above && cursor.Y - AboveCursorGap - height >= 0)
+            {
+                x = Math.Max(0, Math.Min(cursor.X, Width - width));
+                y = cursor.Y - AboveCursorGap - height;
+            }
+            else
+            {
+                // Placed in UI units, as the hints are; drawn in screen pixels.
+                float scale = GameService.Graphics.UIScaleMultiplier;
+                var at = HintBox.NearCursorAfterHints(new Point((int)Math.Ceiling(width / scale), (int)Math.Ceiling(height / scale)));
+                x = (int)Math.Round(at.X * scale);
+                y = (int)Math.Round(at.Y * scale);
+            }
             var box = new Rectangle(x, y, width, height);
             spriteBatch.Draw(pixel, box, Color.Black * 0.85f);
             Markers.Frame(box, lines[0].color * 0.8f, 1, (r, c) => spriteBatch.Draw(pixel, r, c));
@@ -220,7 +273,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 lines.Add((Advices.Label(verdict.Advice) + (verdict.Chosen ? " (your choice)" : ""), title, Advices.ColorOf(verdict.Advice), null));
                 foreach (string row in LinesControl.Wrap(verdict.Reason, body, LineWidth - 16)) lines.Add((row, body, Color.White, null));
                 if (verdict.TradingPost is int tp) lines.Add(("Trading Post, after fees", body, Color.LightGray, tp));
-                if (verdict.Vendor is int vendor) lines.Add(("Merchant", body, Color.LightGray, vendor));
+                if (verdict.Vendor is int vendor) lines.Add(("Vendor", body, Color.LightGray, vendor));
                 if (verdict.SalvageEstimate is int salvage) lines.Add(("Salvage, about", body, Color.LightGray, salvage));
                 if (mark.Moved) lines.Add(("Moved since the API's last update.", small, Color.LightGray, null));
             }

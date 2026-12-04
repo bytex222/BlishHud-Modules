@@ -75,8 +75,8 @@ namespace Bytex.ModuleShared
         public const int MinScoreSize = 16;
 
         // Templates by icon, size and mask: the same icon is searched for again and again during one use.
-        private static readonly ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int size, bool mask), Template>> Templates =
-            new ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int, bool), Template>>();
+        private static readonly ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int size, bool mask, bool corner), Template>> Templates =
+            new ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int, bool, bool), Template>>();
 
         /// <summary>
         /// The best match for <paramref name="icon"/> (the item's 64 px icon from the API) drawn at about
@@ -89,19 +89,24 @@ namespace Bytex.ModuleShared
         /// The most likely candidate is checked first, so this rarely changes the answer and saves most of the time.</param>
         /// <param name="minSize">The smallest size tried. Item icons need 16 px to be told apart; a simple picture
         /// (a button) can be found smaller.</param>
+        /// <param name="accept">Only a match this accepts is returned (the best of those): for a picture that also
+        /// appears elsewhere, where something around it tells the right one apart. Null accepts any.</param>
+        /// <param name="coarseSize">The picture's size in the coarse search (0: <see cref="CoarseIconSize"/>): bigger
+        /// for a small, sparse picture that shrunk to 14 px looks like too much else.</param>
+        /// <param name="candidates">How many of the coarse search's best spots are checked at full size (0: <see cref="Candidates"/>).</param>
         public static IconMatch? Find(BgraImage screen, BgraImage icon, int expectedSize, bool slotMask = true, double sizeSpread = 0.05,
-            double goodEnough = -1, int minSize = 16)
+            double goodEnough = -1, int minSize = 16, Func<IconMatch, bool> accept = null, int coarseSize = 0, int candidates = 0)
         {
             if (expectedSize < minSize || screen.Width < expectedSize || screen.Height < expectedSize) return null;
 
             // Coarse: both shrunk by the same factor.
-            double factor = Math.Min(1.0, (double)CoarseIconSize / expectedSize);
+            double factor = Math.Min(1.0, (double)(coarseSize > 0 ? coarseSize : CoarseIconSize) / expectedSize);
             int smallWidth = Math.Max(1, (int)Math.Round(screen.Width * factor));
             int smallHeight = Math.Max(1, (int)Math.Round(screen.Height * factor));
             var smallScreen = Resample(screen, smallWidth, smallHeight);
             var coarse = TemplateFor(icon, Math.Max(4, (int)Math.Round(expectedSize * factor)), slotMask);
-            var candidates = CoarseCandidates(smallScreen, smallWidth, smallHeight, coarse);
-            if (candidates.Count == 0) return null;
+            var spots = CoarseCandidates(smallScreen, smallWidth, smallHeight, coarse, candidates > 0 ? candidates : Candidates);
+            if (spots.Count == 0) return null;
 
             // Fine: around each candidate at full size. Read straight from the screenshot's bytes, as a float copy of
             // a whole 1440p screen would be 44 MB.
@@ -127,13 +132,14 @@ namespace Bytex.ModuleShared
             }
 
             // The likeliest candidate first: it's almost always the item.
-            var first = Refine(candidates[0]);
+            var first = Refine(spots[0]);
+            if (first != null && accept != null && !accept(first.Value)) first = null;
             if (first != null && first.Value.Score <= goodEnough) return first;
 
-            var bests = new IconMatch?[candidates.Count];
+            var bests = new IconMatch?[spots.Count];
             bests[0] = first;
-            Parallel.For(1, candidates.Count, index => bests[index] = Refine(candidates[index]));
-            return bests.Where(b => b != null).OrderBy(b => b.Value.Score).FirstOrDefault();
+            Parallel.For(1, spots.Count, index => bests[index] = Refine(spots[index]));
+            return bests.Where(b => b != null && (accept == null || accept(b.Value))).OrderBy(b => b.Value.Score).FirstOrDefault();
         }
 
         /// <summary>The best match of the template centred within <paramref name="radius"/> of a spot, or <paramref name="best"/> if none beats it.</summary>
@@ -158,19 +164,28 @@ namespace Bytex.ModuleShared
         /// How far off <paramref name="icon"/> drawn at <paramref name="size"/> pixels, centred on the given spot, is
         /// from the screen there, scored as in <see cref="Find"/>: a quick check where something was found before.
         /// </summary>
-        public static double ScoreAt(BgraImage screen, BgraImage icon, int centreX, int centreY, int size, bool slotMask = true)
+        /// <param name="cornerMark">Leave out the top left corner too (<see cref="CornerMarkSize"/>), where the Hero
+        /// window draws a chain over bound items.</param>
+        public static double ScoreAt(BgraImage screen, BgraImage icon, int centreX, int centreY, int size, bool slotMask = true,
+            bool cornerMark = false)
         {
             if (size < MinScoreSize) return 1;
             int left = centreX - size / 2, top = centreY - size / 2;
             if (left < 0 || top < 0 || left + size > screen.Width || top + size > screen.Height) return 1;
-            var template = TemplateFor(icon, size, slotMask);
+            var template = TemplateFor(icon, size, slotMask, cornerMark);
             return Score(screen.Pixels, (top * screen.Width + left) * 4, template.ScreenOffsets(screen.Width), template);
         }
 
-        private static Template TemplateFor(BgraImage icon, int size, bool slotMask) =>
-            Templates.GetOrCreateValue(icon).GetOrAdd((size, slotMask), key => Template.Create(icon, key.size, key.mask));
+        private static Template TemplateFor(BgraImage icon, int size, bool slotMask, bool cornerMark = false) =>
+            Templates.GetOrCreateValue(icon).GetOrAdd((size, slotMask, cornerMark), key => Template.Create(icon, key.size, key.mask, key.corner));
 
-        private static List<(int x, int y, double score)> CoarseCandidates(float[] screen, int width, int height, Template template)
+        /// <summary>
+        /// The square at an icon's top left that a bound item's chain covers in the Hero window (about 14 px of a 50 px
+        /// icon, its shadow included), for an icon <paramref name="size"/> pixels wide.
+        /// </summary>
+        public static int CornerMarkSize(int size) => (int)Math.Round(size * 0.34);
+
+        private static List<(int x, int y, double score)> CoarseCandidates(float[] screen, int width, int height, Template template, int count)
         {
             int columns = width - template.Size + 1, rows = height - template.Size + 1;
             if (columns <= 0 || rows <= 0) return new List<(int, int, double)>();
@@ -187,7 +202,7 @@ namespace Bytex.ModuleShared
             Array.Sort(scores, order);
             var picked = new List<(int x, int y, double score)>();
             int spacing = Math.Max(2, template.Size / 2);
-            for (int k = 0; k < order.Length && picked.Count < Candidates; k++)
+            for (int k = 0; k < order.Length && picked.Count < count; k++)
             {
                 int x = order[k] % columns, y = order[k] / columns;
                 if (picked.Any(p => Math.Abs(p.x - x) < spacing && Math.Abs(p.y - y) < spacing)) continue;
@@ -267,11 +282,17 @@ namespace Bytex.ModuleShared
                 return offsets;
             }
 
-            public static Template Create(BgraImage icon, int size, bool slotMask)
+            public static Template Create(BgraImage icon, int size, bool slotMask, bool cornerMark = false)
             {
                 var color = Resample(ToFloat(icon), icon.Width, icon.Height, size, size);
                 var alpha = Resample(AlphaToFloat(icon), icon.Width, icon.Height, size, size, channels: 1);
                 var mask = slotMask ? SlotMask(size) : Enumerable.Repeat(true, size * size).ToArray();
+                if (cornerMark)
+                {
+                    int corner = CornerMarkSize(size);
+                    for (int y = 0; y < corner; y++)
+                        for (int x = 0; x < corner; x++) mask[y * size + x] = false;
+                }
                 for (int i = 0; i < mask.Length; i++) mask[i] &= alpha[i] > 250; // see-through edges show the slot behind
 
                 var pixels = Enumerable.Range(0, mask.Length).Where(i => mask[i]).ToArray();

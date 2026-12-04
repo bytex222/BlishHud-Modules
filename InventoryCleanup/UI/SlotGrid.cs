@@ -23,6 +23,8 @@ namespace Bytex.InventoryCleanup.UI
         IEnumerable<ContextMenuStripItem> MenuFor(Slot slot);
         /// <summary>How advice is marked on the slots.</summary>
         Overlay.MarkerStyle MarkerStyle { get; }
+        /// <summary>Whether slots with this advice get a marker.</summary>
+        bool ShowsMark(AdviceKind advice);
         /// <summary>The tooltip of a slot with an item.</summary>
         Tooltip TooltipFor(Slot slot);
     }
@@ -238,7 +240,7 @@ namespace Bytex.InventoryCleanup.UI
                         HorizontalAlignment.Right, VerticalAlignment.Top);
 
                 // Equipped items have no advice; they're marked as Currently Equipped.
-                if (Advices.Marked(slot))
+                if (Advices.Marked(slot) && _host.ShowsMark(Advices.Of(slot)))
                 {
                     var advice = Advices.Of(slot);
                     Overlay.Markers.Draw(_host.MarkerStyle, rect, Advices.ColorOf(advice), Advices.Glyph(advice),

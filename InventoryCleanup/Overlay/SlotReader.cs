@@ -71,6 +71,8 @@ namespace Bytex.InventoryCleanup.Overlay
         private const int MaxRows = 40;
         // Columns not found in a row in a row before giving up on it: covered by a menu or a tooltip.
         private const int MaxMisses = 4;
+        // The share of a frame's top and left sides from its top left corner that a corner mark may cover (Grey.Whole).
+        private const double CornerMarkShare = 0.4;
 
         // How far from a known grid's places a slot's frame may be found by Check: as far as Read places frames.
         private const int CheckSlack = 2;
@@ -89,11 +91,13 @@ namespace Bytex.InventoryCleanup.Overlay
             /// <param name="iconSize">The icon's expected size in pixels (<see cref="InventorySpot.ExpectedIconSize"/>).</param>
             /// <param name="regionLeft">Left of this (and above <paramref name="regionTop"/>) nothing is read: the inventory's
             /// grid is right of and below its emblem.</param>
-            public Picture(BgraImage image, int iconSize, int regionLeft = 0, int regionTop = 0)
+            /// <param name="cornerMarks">The slots may have a mark over their frame's top left corner (the Hero window's
+            /// chain on bound items): only the rest of the top and left sides must be whole lines.</param>
+            public Picture(BgraImage image, int iconSize, int regionLeft = 0, int regionTop = 0, bool cornerMarks = false)
             {
                 Image = image;
                 IconSize = iconSize;
-                Grey = new Grey(image, LineWidth(iconSize), regionLeft, regionTop);
+                Grey = new Grey(image, LineWidth(iconSize), regionLeft, regionTop, cornerMarks: cornerMarks);
             }
         }
 
@@ -175,8 +179,11 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <inheritdoc cref="Read(BgraImage, int, int, int, SlotGridOnScreen, int, int)"/>
         /// <param name="xSlack">How far either side of <paramref name="firstX"/> the first slot's frame is looked for.</param>
         /// <param name="maxRight">No frame is read past this x (the next pane of a window with two), or -1 for the picture's edge.</param>
+        /// <param name="knownStep">The distance from one slot to the next, in whole pixels, where the window's grid is
+        /// known to have it (the Hero window's), so a grid of one slot, or a first row found with one slot, still reads;
+        /// 0 to work it out from the frames.</param>
         public static SlotGridOnScreen Read(Picture picture, int firstX, int firstY, SlotGridOnScreen previous = null,
-            int xSlack = 4, int maxRight = -1)
+            int xSlack = 4, int maxRight = -1, int knownStep = 0)
         {
             var image = picture.Image;
             int rightEdge = maxRight < 0 ? image.Width - 2 : Math.Min(image.Width - 2, maxRight);
@@ -226,7 +233,7 @@ namespace Bytex.InventoryCleanup.Overlay
             }
 
             // The spacing, roughly: where the next frame is, right of the first, or below it in a window one slot wide.
-            int step = BestStep(grey, left0, top0, frame, horizontal: true);
+            int step = knownStep > 0 ? knownStep : BestStep(grey, left0, top0, frame, horizontal: true);
             if (step == 0) step = BestStep(grey, left0, top0, frame, horizontal: false);
             if (step == 0) return null;
 
@@ -388,11 +395,16 @@ namespace Bytex.InventoryCleanup.Overlay
             private readonly int _x0, _y0, _w, _h, _right, _bottom;
             // How far either side of a frame's edge the line test looks: the frame lines' width.
             private readonly int _d;
+            // A mark may cover each frame's top left corner: Whole skips that much of the top and left sides.
+            private readonly bool _cornerMarks;
 
             /// <param name="right">Right of this (and below <paramref name="bottom"/>) nothing is read either; -1: the picture's edges.</param>
             /// <param name="small">A small strip, in a buffer of its own, so a whole picture made this look stays readable.</param>
-            public Grey(BgraImage image, int lineWidth, int left = 0, int top = 0, int right = -1, int bottom = -1, bool small = false)
+            /// <param name="cornerMarks">See <see cref="Picture"/>.</param>
+            public Grey(BgraImage image, int lineWidth, int left = 0, int top = 0, int right = -1, int bottom = -1, bool small = false,
+                bool cornerMarks = false)
             {
+                _cornerMarks = cornerMarks;
                 _x0 = Math.Max(0, Math.Min(left, image.Width - 1));
                 _y0 = Math.Max(0, Math.Min(top, image.Height - 1));
                 _right = right < 0 ? image.Width : Math.Max(_x0 + 1, Math.Min(right, image.Width));
@@ -460,7 +472,9 @@ namespace Bytex.InventoryCleanup.Overlay
             /// Whether each side is a line nearly all along: a frame's sides are straight lines from corner to corner
             /// (at least 91 % of each side's pixels, the corners aside), where the world seen past the window's edge
             /// (cobblestone cracks, the scrollbar's edge) can score as well on average but is a line along only part of a
-            /// side (63 % at most on its weakest).
+            /// side (63 % at most on its weakest). With corner marks (the Hero window's chain on bound items, which covers
+            /// up to a third of the top and left sides from the corner: they scored 0.67 there, 0.91 or more elsewhere),
+            /// the top and left sides are measured only past <see cref="CornerMarkShare"/> of their length.
             /// </summary>
             public bool Whole(int left, int top, int size)
             {
@@ -468,16 +482,17 @@ namespace Bytex.InventoryCleanup.Overlay
                 if (left - d < _x0 || top - d < _y0 || right + d >= _right || bottom + d >= _bottom) return false;
                 int bl = left - _x0, br = right - _x0, bt = top - _y0, bb = bottom - _y0, w = _w;
                 var g = _grey;
+                int skip = _cornerMarks ? (int)Math.Round(size * CornerMarkShare) : 0;
                 int l = 0, r = 0, t = 0, b = 0;
                 for (int i = 0; i < size; i++)
                 {
                     int y = (bt + i) * w, x = bl + i;
-                    if (Line(g[y + bl], g[y + bl - d], g[y + bl + d]) > CoverLine) l++;
+                    if (i >= skip && Line(g[y + bl], g[y + bl - d], g[y + bl + d]) > CoverLine) l++;
                     if (Line(g[y + br], g[y + br + d], g[y + br - d]) > CoverLine) r++;
-                    if (Line(g[bt * w + x], g[(bt - d) * w + x], g[(bt + d) * w + x]) > CoverLine) t++;
+                    if (i >= skip && Line(g[bt * w + x], g[(bt - d) * w + x], g[(bt + d) * w + x]) > CoverLine) t++;
                     if (Line(g[bb * w + x], g[(bb + d) * w + x], g[(bb - d) * w + x]) > CoverLine) b++;
                 }
-                return Math.Min(Math.Min(l, r), Math.Min(t, b)) >= size * MinCover;
+                return Math.Min(l, t) >= (size - skip) * MinCover && Math.Min(r, b) >= size * MinCover;
             }
 
             /// <summary>The frame with the best score within <paramref name="slack"/> px of x, y (and <paramref name="vertical"/> px up or down), if one passes.</summary>

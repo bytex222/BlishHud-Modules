@@ -331,7 +331,7 @@ namespace Bytex.InventoryCleanup.UI
             }
         }
 
-        /// <summary>One item's worth, in copper: its Trading Post sell listing, else what a merchant pays.</summary>
+        /// <summary>One item's worth, in copper: its Trading Post sell listing, else what a vendor pays.</summary>
         public static int UnitValue(CleanupResult result, Slot slot)
         {
             if (result.Prices.TryGetValue(slot.ItemId, out var price) && price.Sell > 0) return price.Sell;

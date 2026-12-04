@@ -8,7 +8,7 @@ namespace Bytex.InventoryCleanup.Overlay
 {
     /// <summary>
     /// The Refresh button in the game's inventory, left of the Display in Inventory toggle and as big as the Deposit All
-    /// Materials button: reads the character's bags from the API again. Shown only while Display in Inventory is on.
+    /// Materials button: reads the character's bags from the API again. Shown only while the window's overlay is on.
     /// </summary>
     internal sealed class RefreshButton : OverlayButton
     {

@@ -14,7 +14,9 @@ namespace Bytex.InventoryCleanup.Overlay
         protected OverlayButton()
         {
             Visible = false;
-            ZIndex = -9; // over the markers, under Blish HUD's windows
+            // Under the markers' overlay (-10), so the advice line by the cursor is drawn over the buttons; the overlay
+            // never takes the mouse, so they're still clicked. Markers are only over slots, never over the buttons.
+            ZIndex = -11;
         }
 
         protected override CaptureType CapturesInput() => CaptureType.Mouse;

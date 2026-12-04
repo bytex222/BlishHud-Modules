@@ -6,30 +6,39 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Bytex.InventoryCleanup.Overlay
 {
     /// <summary>
-    /// The game's bag, as big as the Deposit All Materials button and just left of it: turns Display in Inventory on
-    /// or off. Shown whenever the inventory and that button are found (unless its setting hides it), greyed out while
-    /// the display is off.
+    /// The game's bag, as big as the Deposit All Materials button and just left of it (or of the vault's or vendor's
+    /// close button): turns the markers of the overlays its window shows on or off (the inventory's, the bank's or the
+    /// material storage's, the vendor's). Shown whenever the window and that button are found (unless its setting
+    /// hides it), greyed out while they're off.
     /// </summary>
     internal sealed class DisplayToggleButton : OverlayButton
     {
-        private const string OnText = "Display in Inventory is on. Click to turn it off.";
-        private const string OffText = "Display in Inventory is off. Click to turn it on.";
-
         // The game's bag (asset 156670), bundled.
         private readonly Texture2D _bag;
+        private readonly Func<Overlays> _overlays;
         private readonly Func<bool> _on;
 
-        public DisplayToggleButton(Texture2D bag, Func<bool> on)
+        /// <param name="overlays">The overlays the button's window shows now.</param>
+        /// <param name="on">Whether any of them is on.</param>
+        public DisplayToggleButton(Texture2D bag, Func<Overlays> overlays, Func<bool> on)
         {
             _bag = bag;
+            _overlays = overlays;
             _on = on;
-            BasicTooltipText = on() ? OnText : OffText;
+            BasicTooltipText = Text();
+        }
+
+        private string Text()
+        {
+            string names = OverlayNames.List(_overlays());
+            names = names.Length == 0 ? "The markers" : names + " markers";
+            return _on() ? $"{names} are on. Click to turn them off." : $"{names} are off. Click to turn them on.";
         }
 
         public override void DoUpdate(GameTime gameTime)
         {
             base.DoUpdate(gameTime);
-            string text = _on() ? OnText : OffText;
+            string text = Text();
             if (BasicTooltipText != text) BasicTooltipText = text;
         }
 
