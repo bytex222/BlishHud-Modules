@@ -227,6 +227,8 @@ namespace Bytex.InventoryCleanup.UI
                 Icon = iconOf(slot.ItemId),
             };
             string kind = item == null ? "" : $"{item.Rarity} {ItemSearch.Spaced(item.Details?.Type is string d && d != "Default" && d != "None" ? d : item.Type)}";
+            // A bag always says how big it is: "Basic Bag – 20 Slots".
+            if (item?.Type == "Bag" && item.Details?.Size is int size) kind += $" – {size} {(size == 1 ? "Slot" : "Slots")}";
             yield return new Line
             {
                 Text = (slot.Count > 1 ? $"{slot.Count:N0} × " : "") + kind + (item?.Level > 0 ? $", level {item.Level}" : ""),
