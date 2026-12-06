@@ -173,6 +173,15 @@ namespace Bytex.InventoryCleanup.Advice
                 && main.Advice != AdviceKind.UseToUnlock && main.Also.All(a => a.Advice != AdviceKind.UseToUnlock))
                 main.Also.Insert(0, new Verdict(AdviceKind.UseToUnlock, "Equip it to add its skin to your wardrobe; it becomes bound to you."));
             AddAlternatives(main, item);
+            // Delete is advised only when nothing else is: with any other advice, that comes first and Delete goes.
+            if (main.Advice == AdviceKind.Delete && main.Also.Count > 0)
+            {
+                var first = main.Also[0];
+                first.Also.AddRange(main.Also.Skip(1));
+                first.Notes.AddRange(main.Notes);
+                first.Collections ??= main.Collections;
+                main = first;
+            }
             if (main.Also.Count > MaxAlso) main.Also.RemoveRange(MaxAlso, main.Also.Count - MaxAlso);
             return main;
         }
