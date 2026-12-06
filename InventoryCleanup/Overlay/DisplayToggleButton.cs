@@ -9,7 +9,7 @@ namespace Bytex.InventoryCleanup.Overlay
     /// The game's bag, as big as the Deposit All Materials button and just left of it (or of the vault's or vendor's
     /// close button): turns the markers of the overlays its window shows on or off (the inventory's, the bank's or the
     /// material storage's, the vendor's). Shown whenever the window and that button are found (unless its setting
-    /// hides it), greyed out while they're off.
+    /// hides it), greyed out while they're off. Right-clicking it opens the Inventory Cleanup window (the module's handler).
     /// </summary>
     internal sealed class DisplayToggleButton : OverlayButton
     {
@@ -32,7 +32,8 @@ namespace Bytex.InventoryCleanup.Overlay
         {
             string names = OverlayNames.List(_overlays());
             names = names.Length == 0 ? "The markers" : names + " markers";
-            return _on() ? $"{names} are on. Click to turn them off." : $"{names} are off. Click to turn them on.";
+            return (_on() ? $"{names} are on. Click to turn them off." : $"{names} are off. Click to turn them on.")
+                   + "\nRight-click to open the Inventory Cleanup window.";
         }
 
         public override void DoUpdate(GameTime gameTime)

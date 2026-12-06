@@ -535,13 +535,18 @@ namespace Bytex.InventoryCleanup
             _window = new CleanupWindow(this, _icon, _searchIcon, _savedSearchIcon, _inventoryIcon, _bagIcon,
                 _walkthroughIcon, _sharedSlotsIcon, _bankIcon, _tradingPostIcon);
 
-            _refreshButton = new RefreshButton(_refreshArrows, () => Loader?.Loading == true) { Parent = GameService.Graphics.SpriteScreen };
+            _refreshButton = new RefreshButton(_refreshArrows,
+                () => Loader?.Loading == true ? Loader.FetchMessage ?? "Working out the advice again…" : null)
+            {
+                Parent = GameService.Graphics.SpriteScreen,
+            };
             _refreshButton.Click += RefreshButton_Click;
             _toggleButton = new DisplayToggleButton(_bagIcon, ButtonOverlays, () => (ButtonOverlays() & ShownOverlays()) != Overlays.None)
             {
                 Parent = GameService.Graphics.SpriteScreen,
             };
             _toggleButton.Click += ToggleButton_Click;
+            _toggleButton.RightMouseButtonReleased += ToggleButton_RightClick;
             _overlay = new InventoryOverlay(LookOf, ShownOverlays,
                 // Not for a window none of whose overlays is allowed (the vault's Bank tab with only Material Storage allowed).
                 () => _showToggle.Value && ButtonOverlays() != Overlays.None)
@@ -712,7 +717,11 @@ namespace Bytex.InventoryCleanup
             if (_refreshButton != null) _refreshButton.Click -= RefreshButton_Click;
             _refreshButton?.Dispose();
             _refreshButton = null;
-            if (_toggleButton != null) _toggleButton.Click -= ToggleButton_Click;
+            if (_toggleButton != null)
+            {
+                _toggleButton.Click -= ToggleButton_Click;
+                _toggleButton.RightMouseButtonReleased -= ToggleButton_RightClick;
+            }
             _toggleButton?.Dispose();
             _toggleButton = null;
             _cornerIcon?.Dispose();
@@ -1077,6 +1086,22 @@ namespace Bytex.InventoryCleanup
 
         private void ToggleButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e) => ToggleOverlays(ButtonOverlays(), quiet: true);
 
+        /// <summary>
+        /// Right-clicking a window's bag opens the Inventory Cleanup window at what that window shows: the bank or
+        /// material storage in the Account Vault or at a crafting station (by its tab), else this character's bags.
+        /// </summary>
+        private void ToggleButton_RightClick(object sender, Blish_HUD.Input.MouseEventArgs e)
+        {
+            var state = _overlay?.State;
+            if (state?.ButtonsFor is WindowKind kind && (kind == WindowKind.AccountVault || kind == WindowKind.Workstation))
+            {
+                bool materials = (state.ButtonOverlays & (Overlays.Bank | Overlays.MaterialStorage)) == Overlays.MaterialStorage;
+                _window.OpenAt(materials ? PlaceKind.Materials : PlaceKind.Bank, null);
+                return;
+            }
+            _window.OpenAt(PlaceKind.Character, GameService.Gw2Mumble.PlayerCharacter.Name);
+        }
+
         private void Loader_ResultChanged()
         {
             if (ShownOverlays() != Overlays.None && Loader?.Current?.HasAdvice == true) _watcher.DataArrived();
@@ -1088,7 +1113,8 @@ namespace Bytex.InventoryCleanup
         private void RefreshButton_Click(object sender, Blish_HUD.Input.MouseEventArgs e)
         {
             string name = GameService.Gw2Mumble.PlayerCharacter.Name;
-            if (Loader == null) return;
+            // A load already running would do nothing with it: its arrows turn and its tooltip says what it's doing.
+            if (Loader == null || Loader.Loading) return;
             // In the Account Vault or at a crafting station, the bank and material storage are shown too.
             if (_overlay.State?.ButtonsFor is WindowKind kind && (kind == WindowKind.AccountVault || kind == WindowKind.Workstation))
             {

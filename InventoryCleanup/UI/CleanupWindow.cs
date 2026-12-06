@@ -67,6 +67,7 @@ namespace Bytex.InventoryCleanup.UI
         private readonly StandardWindow _window;
         private readonly Menu _places;
         private readonly TextBox _search;
+        private readonly StandardButton _refresh;
         private readonly Label _status;
         private readonly AdviceChips _chips;
         private readonly Panel _view;
@@ -155,15 +156,21 @@ namespace Bytex.InventoryCleanup.UI
                 _search.Text = "";
                 _search.Focused = true;
             };
-            var refresh = new StandardButton
+            // Greyed out while a load runs (see Loader_StatusChanged), when pressing it would do nothing.
+            _refresh = new StandardButton
             {
                 Parent = _window, Location = new Point(clear.Right + BarGap, 0), Width = RefreshWidth, Text = "Refresh",
                 BasicTooltipText = "Read your bags, bank and material storage again. The GW2 API updates them every few minutes, so very recent changes may not show yet.",
+                Enabled = !_host.Loader.Loading,
             };
-            refresh.Click += (_, __) => _ = _host.Loader.RefreshAsync();
+            _refresh.Click += (_, __) =>
+            {
+                if (_host.Loader.Loading) return;
+                _ = _host.Loader.RefreshAsync();
+            };
             var settings = new StandardButton
             {
-                Parent = _window, Location = new Point(refresh.Right + BarGap, 0), Width = SettingsWidth, Text = "Settings",
+                Parent = _window, Location = new Point(_refresh.Right + BarGap, 0), Width = SettingsWidth, Text = "Settings",
                 BasicTooltipText = "Open Inventory Cleanup's settings: Display in Inventory, prices, and the items you chose to keep.",
             };
             settings.Click += (_, __) => _host.OpenSettings();
@@ -206,6 +213,22 @@ namespace Bytex.InventoryCleanup.UI
             if (_host.FocusSearchOnOpen) FocusSearch();
             var current = Result;
             if (current == null || current.FromCache || DateTime.UtcNow - current.Account.LoadedUtc > TimeSpan.FromMinutes(Math.Max(1, _host.RefreshMinutes))) _ = _host.Loader.RefreshAsync();
+        }
+
+        /// <summary>
+        /// Opens the window (never closes it) at a place: a character's by <paramref name="name"/>, else the first of
+        /// <paramref name="kind"/>. With no such place yet (nothing loaded), it opens at what it showed last.
+        /// </summary>
+        public void OpenAt(PlaceKind kind, string name)
+        {
+            var place = Result?.Account.Places.FirstOrDefault(p => p.Kind == kind && (kind != PlaceKind.Character || p.Name == name));
+            if (place != null)
+            {
+                _selected = Key(place);
+                _highlight = null;
+            }
+            if (_window.Visible) Rebuild();
+            else Open();
         }
 
         /// <summary>Shows the Search (the one last shown, saved or not), with the cursor in the search box, its text selected.</summary>
@@ -259,6 +282,7 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>Only the status line: rebuilding the view would close any menu, list or tooltip the player has open.</summary>
         private void Loader_StatusChanged()
         {
+            _refresh.Enabled = !_host.Loader.Loading;
             if (_window.Visible) SetStatus(StatusText());
         }
 

@@ -17,22 +17,28 @@ namespace Bytex.InventoryCleanup.Overlay
 
         // The game's sync arrows (156329) in the Deposit All Materials button's colours: its parchment face and dark edge.
         private readonly Texture2D _arrows;
-        private readonly Func<bool> _loading;
+        private const string IdleText = "Read this character's bags from the GW2 API again. The API can be a few minutes behind.";
+
+        private readonly Func<string> _busy;
         private float _angle;
 
-        public RefreshButton(Texture2D arrows, Func<bool> loading)
+        /// <param name="busy">While a load runs, what it's doing; null otherwise.</param>
+        public RefreshButton(Texture2D arrows, Func<string> busy)
         {
             _arrows = arrows;
-            _loading = loading;
-            BasicTooltipText = "Read this character's bags from the GW2 API again. The API can be a few minutes behind.";
+            _busy = busy;
+            BasicTooltipText = IdleText;
         }
 
         public override void DoUpdate(GameTime gameTime)
         {
             base.DoUpdate(gameTime);
+            string busy = _busy();
             // Anticlockwise, the way its arrows point (a positive angle turns clockwise on screen, y being down).
-            if (_loading()) _angle = (_angle - (float)gameTime.ElapsedGameTime.TotalSeconds / TurnSeconds * MathHelper.TwoPi) % MathHelper.TwoPi;
+            if (busy != null) _angle = (_angle - (float)gameTime.ElapsedGameTime.TotalSeconds / TurnSeconds * MathHelper.TwoPi) % MathHelper.TwoPi;
             else _angle = 0;
+            string text = busy == null ? IdleText : $"{busy} Refresh can be used again once it's done.";
+            if (BasicTooltipText != text) BasicTooltipText = text;
         }
 
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
