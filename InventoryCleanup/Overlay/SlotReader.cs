@@ -57,10 +57,11 @@ namespace Bytex.InventoryCleanup.Overlay
         // strong edge (a bag heading's end, the window's border: 60 or more) with nothing on the other sides can lift a
         // square's average over MinEdge.
         private const float MinSide = 6;
-        // A frame found along a row or down a column must be a line (a step over CoverLine) along at least MinCover of
-        // each side (Grey.Whole). Measured at Normal interface size, 1080p: frames 0.91–1.00, the world past the
-        // window's edge 0.54–0.63 on its weakest side.
-        private const float CoverLine = 4;
+        // A frame found along a row or down a column must be a line (a difference over CoverLine in some colour
+        // channel to both sides) along at least MinCover of each side (Grey.Whole). Measured at Normal interface size,
+        // 1080p, on three pictures with the window over busy, colourful ground: frames 0.89 or more on their weakest
+        // side, masterwork green ones and empty slots included; the world past the window's edge 0.69 at most.
+        private const float CoverLine = 12;
         private const float MinCover = 0.8f;
         // An empty slot is a flat tile: its inside's brightness varies by 2–8; an icon's, by 40 or more.
         private const double EmptySpread = 14;
@@ -86,7 +87,7 @@ namespace Bytex.InventoryCleanup.Overlay
         private const int CheckSlack = 2;
 
         /// <summary>
-        /// A picture made ready for reading: its brightness worked out once, for <see cref="Read(Picture, int, int, SlotGridOnScreen)"/>
+        /// A picture made ready for reading, for <see cref="Read(Picture, int, int, SlotGridOnScreen)"/>
         /// and <see cref="Check"/> on the same look. Its buffer is reused by the next picture made, so only the latest
         /// one can be read.
         /// </summary>
@@ -114,12 +115,6 @@ namespace Bytex.InventoryCleanup.Overlay
 
         /// <summary>The width of a slot frame's lines, for icons of this size: how far either side the line test looks.</summary>
         private static int LineWidth(int iconSize) => Math.Max(1, (int)Math.Round((iconSize + FrameInset * 2) / FramePerLine));
-
-        /// <summary>
-        /// Lets go of the buffers the brightness is worked out in (many megabytes at high resolutions): for when the
-        /// watcher stops. The next picture makes them again.
-        /// </summary>
-        public static void ReleaseBuffers() => Grey.Release();
 
         /// <param name="firstX">The first visible slot's centre (<see cref="InventorySpot.X"/>), in the picture.</param>
         /// <param name="iconSize">The icon's expected size in pixels (<see cref="InventorySpot.ExpectedIconSize"/>).</param>
@@ -179,7 +174,7 @@ namespace Bytex.InventoryCleanup.Overlay
             // past where FindBelow looks (two and a half rows, and a frame).
             int margin = LineWidth(iconSize) + CheckSlack + 1;
             var grey = new Grey(image, LineWidth(iconSize), left - margin, y - margin,
-                left + grid.Frame + margin, y + step * 3 + grid.Frame + margin, small: true);
+                left + grid.Frame + margin, y + step * 3 + grid.Frame + margin);
             if (grey.BestNear(left, y, grid.Frame, CheckSlack).spot != null) return true;
             return FindBelow(grey, left, y, grid.Frame, step, height) != null;
         }
@@ -243,6 +238,13 @@ namespace Bytex.InventoryCleanup.Overlay
             // The spacing, roughly: where the next frame is, right of the first, or below it in a window one slot wide.
             int step = knownStep > 0 ? knownStep : BestStep(grey, left0, top0, frame, horizontal: true);
             if (step == 0) step = BestStep(grey, left0, top0, frame, horizontal: false);
+            // A row of one slot with a bag's heading under it (a 20-slot bag's last row, 19 columns wide): the search can
+            // take it over the full row above (36.9 to 36.6 at 1080p Normal), and only that row has the next frame. The
+            // search for rows above then starts the grid there.
+            if (step == 0) step = BestStep(grey, left0, top0, frame, horizontal: false, back: true);
+            // Scrolled so that row is the top one shown: the spacing along the next row, past the heading.
+            if (step == 0 && FindBelow(grey, left0, top0, frame, frame * 11 / 10, image.Height) is (int, int) next)
+                step = BestStep(grey, next.x, next.y, frame, horizontal: true);
             if (step == 0) return null;
 
             // The search reaches a row below the first slot's place, so with the grid scrolled to the top it can take
@@ -398,19 +400,25 @@ namespace Bytex.InventoryCleanup.Overlay
             return (found, best);
         }
 
-        /// <summary>The distance to the next frame right of (or below) the one at left, top; 0 if there's none.</summary>
-        private static int BestStep(Grey grey, int left, int top, int frame, bool horizontal)
+        /// <summary>
+        /// The distance to the next whole frame right of (or below) the one at left, top; 0 if there's none. Whole: next
+        /// to an empty slot, whose frame scores low, a square from inside it across to the next slot's frame scored more
+        /// (69 px against 59 at 1080p Normal).
+        /// </summary>
+        /// <param name="back">Look left of (or above) it instead.</param>
+        private static int BestStep(Grey grey, int left, int top, int frame, bool horizontal, bool back = false)
         {
             float best = MinEdge;
             int step = 0;
             for (int gap = 0; gap <= MaxGap; gap++)
             {
-                int d = frame + gap;
-                float score = horizontal ? grey.FrameScore(left + d, top, frame) : grey.FrameScore(left, top + d, frame);
-                if (score > best)
+                int d = back ? -(frame + gap) : frame + gap;
+                int x = horizontal ? left + d : left, y = horizontal ? top : top + d;
+                float score = grey.FrameScore(x, y, frame);
+                if (score > best && grey.Whole(x, y, frame))
                 {
                     best = score;
-                    step = d;
+                    step = Math.Abs(d);
                 }
             }
             return step;
@@ -446,99 +454,93 @@ namespace Bytex.InventoryCleanup.Overlay
         }
 
         /// <summary>
-        /// The picture's brightness right of and below a corner (and, for a strip, left of and above another; the rest
-        /// isn't read), worked out once, with the tests on it. Coordinates are the picture's. The buffer is kept for the
-        /// next look: the watcher reads one grid at a time.
+        /// The tests on a picture's pixels right of and below a corner (and, for a strip, left of and above another; the
+        /// rest isn't read). Coordinates are the picture's. Lines are measured by colour, not only brightness: a pixel
+        /// differs from another by the most any colour channel does. A rarity frame's green against the slots' brown
+        /// background is about as bright (90 to 87 as an average of the channels), so by brightness alone the frames of
+        /// masterwork items, and the bottom of some icons' frames over an orange glow, weren't seen; a grey frame scores
+        /// the same either way.
         /// </summary>
         internal sealed class Grey
         {
-            // Kept between looks, as the watcher reads one picture at a time: the region right of and below the emblem,
-            // and the small strip MoreBelow reads, each in its own so one doesn't spoil the other.
-            private static float[] _buffer, _smallBuffer;
-            private static readonly object BufferLock = new object();
-
-            public static void Release()
-            {
-                lock (BufferLock) _buffer = _smallBuffer = null;
-            }
-
-            private readonly float[] _grey;
-            // The part worked out: from (_x0, _y0) to the picture's right and bottom edges.
-            private readonly int _x0, _y0, _w, _h, _right, _bottom;
+            private readonly byte[] _p;
+            private readonly int _stride;
+            // The part read: from (_x0, _y0) to (_right, _bottom), exclusive.
+            private readonly int _x0, _y0, _right, _bottom;
             // How far either side of a frame's edge the line test looks: the frame lines' width.
             private readonly int _d;
             // A mark may cover each frame's top left corner: Whole skips that much of the top and left sides.
             private readonly bool _cornerMarks;
 
             /// <param name="right">Right of this (and below <paramref name="bottom"/>) nothing is read either; -1: the picture's edges.</param>
-            /// <param name="small">A small strip, in a buffer of its own, so a whole picture made this look stays readable.</param>
             /// <param name="cornerMarks">See <see cref="Picture"/>.</param>
-            public Grey(BgraImage image, int lineWidth, int left = 0, int top = 0, int right = -1, int bottom = -1, bool small = false,
-                bool cornerMarks = false)
+            public Grey(BgraImage image, int lineWidth, int left = 0, int top = 0, int right = -1, int bottom = -1, bool cornerMarks = false)
             {
+                _p = image.Pixels;
+                _stride = image.Width * 4;
                 _cornerMarks = cornerMarks;
                 _x0 = Math.Max(0, Math.Min(left, image.Width - 1));
                 _y0 = Math.Max(0, Math.Min(top, image.Height - 1));
                 _right = right < 0 ? image.Width : Math.Max(_x0 + 1, Math.Min(right, image.Width));
                 _bottom = bottom < 0 ? image.Height : Math.Max(_y0 + 1, Math.Min(bottom, image.Height));
-                _w = _right - _x0;
-                _h = _bottom - _y0;
                 _d = lineWidth;
-                int length = _w * _h;
-                lock (BufferLock)
-                {
-                    if (small)
-                    {
-                        if (_smallBuffer == null || _smallBuffer.Length < length) _smallBuffer = new float[length];
-                        _grey = _smallBuffer;
-                    }
-                    else
-                    {
-                        if (_buffer == null || _buffer.Length < length) _buffer = new float[length];
-                        _grey = _buffer;
-                    }
-                }
-                var p = image.Pixels;
-                for (int y = 0; y < _h; y++)
-                {
-                    int from = ((_y0 + y) * image.Width + _x0) * 4, to = y * _w;
-                    for (int x = 0; x < _w; x++, from += 4) _grey[to + x] = (p[from] + p[from + 1] + p[from + 2]) / 3f;
-                }
             }
 
-            private float At(int x, int y) => _grey[(y - _y0) * _w + x - _x0];
+            private int Index(int x, int y) => y * _stride + x * 4;
+
+            /// <summary>How much two pixels differ: the most any colour channel does.</summary>
+            private float Diff(int a, int b)
+            {
+                var p = _p;
+                int db = Math.Abs(p[a] - p[b]), dg = Math.Abs(p[a + 1] - p[b + 1]), dr = Math.Abs(p[a + 2] - p[b + 2]);
+                return Math.Max(db, Math.Max(dg, dr));
+            }
+
+            /// <summary>How much a pixel stands out as a line: the smaller of its differences to the pixels either side.</summary>
+            private float Line(int pixel, int outside, int inside) => Math.Min(Diff(pixel, outside), Diff(pixel, inside));
 
             /// <summary>
             /// How clearly the square's sides are lines, as a slot frame's are (as Shared/Links/IconCapture, but looking a
-            /// line's width either side): for each pixel of a side, the smaller of its brightness steps to the pixels that
-            /// far outside and inside, averaged along the side. An icon's own edge is a step, not a line, so it scores low.
+            /// line's width either side): for each pixel of a side, the smaller of its differences to the pixels that far
+            /// outside and inside, averaged along the side. An icon's own edge is a step, not a line, so it scores low.
             /// The weakest side counts double, so a square needs all four, and a square with a side under MinSide scores 0.
             /// 0 too if the square isn't wholly in the picture.
             /// </summary>
             public float FrameScore(int left, int top, int size)
             {
-                int right = left + size - 1, bottom = top + size - 1, d = _d;
-                if (left - d < _x0 || top - d < _y0 || right + d >= _right || bottom + d >= _bottom) return 0;
-                // In the buffer's own coordinates.
-                int bl = left - _x0, br = right - _x0, bt = top - _y0, bb = bottom - _y0, w = _w;
-                var g = _grey;
-                float l = 0, r = 0, t = 0, b = 0;
-                for (int i = 0; i < size; i++)
-                {
-                    int y = (bt + i) * w, x = bl + i;
-                    l += Line(g[y + bl], g[y + bl - d], g[y + bl + d]);
-                    r += Line(g[y + br], g[y + br + d], g[y + br - d]);
-                    t += Line(g[bt * w + x], g[(bt - d) * w + x], g[(bt + d) * w + x]);
-                    b += Line(g[bb * w + x], g[(bb + d) * w + x], g[(bb - d) * w + x]);
-                }
-                l /= size; r /= size; t /= size; b /= size;
+                int right = left + size - 1, bottom = top + size - 1;
+                if (left - _d < _x0 || top - _d < _y0 || right + _d >= _right || bottom + _d >= _bottom) return 0;
+                int dx = _d * 4, dy = _d * _stride;
+                // Side by side, stopping at the first too weak to be a frame's: most squares tried aren't frames.
+                float l = SideScore(Index(left, top), _stride, dx, size);
+                if (l < MinSide) return 0;
+                float t = SideScore(Index(left, top), 4, dy, size);
+                if (t < MinSide) return 0;
+                float r = SideScore(Index(right, top), _stride, dx, size);
+                if (r < MinSide) return 0;
+                float b = SideScore(Index(left, bottom), 4, dy, size);
+                if (b < MinSide) return 0;
                 float weakest = Math.Min(Math.Min(l, r), Math.Min(t, b));
-                if (weakest < MinSide) return 0;
                 return (l + r + t + b + weakest * 2) / 6;
             }
 
-            private static float Line(float pixel, float outside, float inside) =>
-                Math.Min(Math.Abs(pixel - outside), Math.Abs(pixel - inside));
+            /// <summary>A side's average line strength: <paramref name="size"/> pixels from <paramref name="start"/>,
+            /// <paramref name="along"/> bytes apart, each against the pixels <paramref name="across"/> bytes either side.</summary>
+            private float SideScore(int start, int along, int across, int size)
+            {
+                float sum = 0;
+                for (int i = 0, at = start; i < size; i++, at += along) sum += Line(at, at - across, at + across);
+                return sum / size;
+            }
+
+            /// <summary>How many of a side's pixels are lines (over <see cref="CoverLine"/>), from the <paramref name="skip"/>th on.</summary>
+            private int SideCover(int start, int along, int across, int size, int skip)
+            {
+                int count = 0;
+                for (int i = skip, at = start + skip * along; i < size; i++, at += along)
+                    if (Line(at, at - across, at + across) > CoverLine) count++;
+                return count;
+            }
 
             /// <summary>
             /// Whether each side is a line nearly all along: a frame's sides are straight lines from corner to corner
@@ -550,21 +552,15 @@ namespace Bytex.InventoryCleanup.Overlay
             /// </summary>
             public bool Whole(int left, int top, int size)
             {
-                int right = left + size - 1, bottom = top + size - 1, d = _d;
-                if (left - d < _x0 || top - d < _y0 || right + d >= _right || bottom + d >= _bottom) return false;
-                int bl = left - _x0, br = right - _x0, bt = top - _y0, bb = bottom - _y0, w = _w;
-                var g = _grey;
+                int right = left + size - 1, bottom = top + size - 1;
+                if (left - _d < _x0 || top - _d < _y0 || right + _d >= _right || bottom + _d >= _bottom) return false;
+                int dx = _d * 4, dy = _d * _stride;
                 int skip = _cornerMarks ? (int)Math.Round(size * CornerMarkShare) : 0;
-                int l = 0, r = 0, t = 0, b = 0;
-                for (int i = 0; i < size; i++)
-                {
-                    int y = (bt + i) * w, x = bl + i;
-                    if (i >= skip && Line(g[y + bl], g[y + bl - d], g[y + bl + d]) > CoverLine) l++;
-                    if (Line(g[y + br], g[y + br + d], g[y + br - d]) > CoverLine) r++;
-                    if (i >= skip && Line(g[bt * w + x], g[(bt - d) * w + x], g[(bt + d) * w + x]) > CoverLine) t++;
-                    if (Line(g[bb * w + x], g[(bb + d) * w + x], g[(bb - d) * w + x]) > CoverLine) b++;
-                }
-                return Math.Min(l, t) >= (size - skip) * MinCover && Math.Min(r, b) >= size * MinCover;
+                double marked = (size - skip) * MinCover, whole = size * MinCover;
+                return SideCover(Index(left, top), _stride, dx, size, skip) >= marked
+                    && SideCover(Index(left, top), 4, dy, size, skip) >= marked
+                    && SideCover(Index(right, top), _stride, dx, size, 0) >= whole
+                    && SideCover(Index(left, bottom), 4, dy, size, 0) >= whole;
             }
 
             /// <summary>The frame with the best score within <paramref name="slack"/> px of x, y (and <paramref name="vertical"/> px up or down), if one passes.</summary>
@@ -596,7 +592,8 @@ namespace Bytex.InventoryCleanup.Overlay
                     for (int x = left + inset; x < left + frame - inset; x += 2)
                     {
                         if (x < _x0 || y < _y0 || x >= _right || y >= _bottom) continue;
-                        float v = At(x, y);
+                        int i = Index(x, y);
+                        float v = (_p[i] + _p[i + 1] + _p[i + 2]) / 3f;
                         sum += v;
                         squares += v * v;
                         n++;

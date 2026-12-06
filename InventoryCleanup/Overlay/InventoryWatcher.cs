@@ -446,7 +446,6 @@ namespace Bytex.InventoryCleanup.Overlay
             }
             finally
             {
-                SlotReader.ReleaseBuffers();
                 _frame = null;
             }
         }
