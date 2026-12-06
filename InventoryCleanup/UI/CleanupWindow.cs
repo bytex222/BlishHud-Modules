@@ -355,7 +355,7 @@ namespace Bytex.InventoryCleanup.UI
             AddPlace(Walkthrough, "Walkthrough", _walkthroughIcon, result == null ? 0 : result.Counts().Where(c => Advices.IsAction(c.Key)).Sum(c => c.Value));
             // Nothing there is advised on, so it never has a count.
             if (result != null)
-                AddPlace(TradingPostKey, "Trading Post", _tradingPostIcon, 0).BasicTooltipText = "Your buy orders, sell orders and the items waiting to be picked up.";
+                AddPlace(TradingPostKey, "Trading Post", _tradingPostIcon, 0).BasicTooltipText = "The items waiting to be picked up, and your buy and sell orders.";
             foreach (var place in Ordered(result))
             {
                 int actions = place.Slots.Count(s => s.Verdict != null && Advices.IsAction(s.Verdict.Advice));
@@ -489,7 +489,7 @@ namespace Bytex.InventoryCleanup.UI
         }
 
         /// <summary>
-        /// The Trading Post: buy orders, sell orders and the items waiting in the delivery box, each under its heading with
+        /// The Trading Post: the items waiting in the delivery box, buy orders and sell orders, each under its heading with
         /// how many there are and what they're worth.
         /// </summary>
         private void BuildTradingPost(CleanupResult result)
@@ -518,7 +518,7 @@ namespace Bytex.InventoryCleanup.UI
 
         private static readonly (PlaceKind kind, string title)[] TradingPostSections =
         {
-            (PlaceKind.BuyOrders, "Buy Orders"), (PlaceKind.SellOrders, "Sell Orders"), (PlaceKind.TradingPostDelivery, "Items Waiting"),
+            (PlaceKind.TradingPostDelivery, "Items Waiting"), (PlaceKind.BuyOrders, "Buy Orders"), (PlaceKind.SellOrders, "Sell Orders"),
         };
 
         /// <summary>"Buy Orders: 3 orders, 250 items, 12g 40s in all"; "Items Waiting: 2 items, and 1g 5s to collect".</summary>
