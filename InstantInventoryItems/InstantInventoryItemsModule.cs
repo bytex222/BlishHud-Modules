@@ -20,7 +20,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 
-namespace Bytex.QuickItem
+namespace Bytex.InstantInventoryItems
 {
     /// <summary>What clicking the corner icon does.</summary>
     public enum IconAction
@@ -40,12 +40,12 @@ namespace Bytex.QuickItem
     }
 
     [Export(typeof(Module))]
-    public class QuickItemModule : Module, IBarHost, ILayoutHost
+    public class InstantInventoryItemsModule : Module, IBarHost, ILayoutHost
     {
-        private static readonly Logger Logger = Logger.GetLogger<QuickItemModule>();
+        private static readonly Logger Logger = Logger.GetLogger<InstantInventoryItemsModule>();
 
         // Structured PvP (the Heart of the Mists, arenas, tournaments) and World vs. World (the borderlands, Eternal
-        // Battlegrounds, Edge of the Mists, Armistice Bastion, Obsidian Sanctum). Quick Item does nothing on these maps.
+        // Battlegrounds, Edge of the Mists, Armistice Bastion, Obsidian Sanctum). Instant Inventory Items does nothing on these maps.
         private static readonly HashSet<MapType> PvpMaps = new HashSet<MapType>
         {
             MapType.Pvp, MapType.Gvg, MapType.Tournament, MapType.UserTournament,
@@ -116,9 +116,9 @@ namespace Bytex.QuickItem
         public event Action LayoutsChanged;
 
         [ImportingConstructor]
-        public QuickItemModule([Import("ModuleParameters")] ModuleParameters moduleParameters) : base(moduleParameters)
+        public InstantInventoryItemsModule([Import("ModuleParameters")] ModuleParameters moduleParameters) : base(moduleParameters)
         {
-            Blocked.ModuleName = "Quick Item";
+            Blocked.ModuleName = "Instant Inventory Items";
         }
 
         protected override void DefineSettings(SettingCollection settings)
@@ -173,7 +173,7 @@ namespace Bytex.QuickItem
                 () => "Close the inventory again after using an item. An inventory that was already open stays open.");
             _waitForInventoryMs = settings.DefineSlider("WaitForInventoryMs", 1000,
                 () => "Wait for Inventory (ms)",
-                () => "The longest to wait for the inventory to open. Quick Item carries on as soon as it's fully drawn; raise this if your inventory sometimes takes longer to appear.",
+                () => "The longest to wait for the inventory to open. Instant Inventory Items carries on as soon as it's fully drawn; raise this if your inventory sometimes takes longer to appear.",
                 200, 3000);
             _matchTolerance = settings.DefineSlider("MatchTolerance", 7,
                 () => "Match Tolerance",
@@ -185,7 +185,7 @@ namespace Bytex.QuickItem
                 20, 250);
             _scrollInventory = settings.DefineSetting("ScrollInventory", true,
                 () => "Scroll the Inventory",
-                () => "If the item isn't in view, scroll the inventory to look for it. Quick Item finds the inventory window by the bag at its top left, so keep that on screen.");
+                () => "If the item isn't in view, scroll the inventory to look for it. Instant Inventory Items finds the inventory window by the bag at its top left, so keep that on screen.");
             _scrollNotches = settings.DefineSlider("ScrollNotches", 2,
                 () => "Scroll Step (Notches)",
                 () => "Mouse wheel notches per scroll step. Lower it if items further down are skipped; raise it to scroll through large bags faster.",
@@ -238,7 +238,7 @@ namespace Bytex.QuickItem
         protected override Task LoadAsync()
         {
             ModuleLifetime.Begin();
-            string directory = ModuleParameters.DirectoriesManager.GetFullDirectoryPath("quickitem");
+            string directory = ModuleParameters.DirectoriesManager.GetFullDirectoryPath("instantinventoryitems");
             _screenshotDirectory = Path.Combine(directory, "screenshots");
             _store = new BarStore(directory);
             _store.Load();
@@ -263,12 +263,12 @@ namespace Bytex.QuickItem
                 InPvp = InPvp,
             }, _unloading.Token);
 
-            _icon = ModuleParameters.ContentsManager.GetTexture(@"textures\QuickItem.png");
-            _icon32 = ModuleParameters.ContentsManager.GetTexture(@"textures\QuickItem-32.png");
-            _iconHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\QuickItemHover-32.png");
-            // Greyed out in PvP and WvW, where Quick Item is off, as Wiki Search's is while it's off.
-            _iconDisabled32 = ModuleParameters.ContentsManager.GetTexture(@"textures\QuickItemDisabled-32.png");
-            _iconDisabledHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\QuickItemDisabledHover-32.png");
+            _icon = ModuleParameters.ContentsManager.GetTexture(@"textures\InstantInventoryItems.png");
+            _icon32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InstantInventoryItems-32.png");
+            _iconHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InstantInventoryItemsHover-32.png");
+            // Greyed out in PvP and WvW, where Instant Inventory Items is off, as Wiki Search's is while it's off.
+            _iconDisabled32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InstantInventoryItemsDisabled-32.png");
+            _iconDisabledHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InstantInventoryItemsDisabledHover-32.png");
             _depositTexture = ModuleParameters.ContentsManager.GetTexture(@"textures\DepositMaterialsIcon.png");
             _depositIcon = new AsyncTexture2D(_depositTexture);
             _picker = new ItemPicker(ModuleParameters.Gw2ApiManager, _icon, _depositIcon, _unloading.Token);
@@ -279,7 +279,7 @@ namespace Bytex.QuickItem
                 rightClickOnRelease: false, _iconLeftClick, _iconRightClick);
             _cornerIcon.ShowKeybind(_showBarsKey);
             // The same window as the other modules' settings, so they look alike.
-            _settingsWindow = new SettingsWindow("Quick Item", _icon, "bytex.quickitem.settings");
+            _settingsWindow = new SettingsWindow("Instant Inventory Items", _icon, "bytex.instantinventoryitems.settings");
             AddSettingsTabs();
             _barsShownSettings = new SettingsUsedWhen(() => _showBars.Value, _showInCombat, _showWhileMapOpen).On(_showBars);
             _scrollSettings = new SettingsUsedWhen(() => _scrollInventory.Value, _scrollNotches).On(_scrollInventory);
@@ -303,7 +303,7 @@ namespace Bytex.QuickItem
             {
                 AddBar(_layout);
                 _editBars.Value = true;
-                Notify.Show("Quick Item", "Click + on the new bar to add an item.");
+                Notify.Show("Instant Inventory Items", "Click + on the new bar to add an item.");
             }
             else
             {
@@ -324,7 +324,7 @@ namespace Bytex.QuickItem
             }
             if (_inPvp)
             {
-                Notify.Show("Quick Item", "Off in PvP and WvW.");
+                Notify.Show("Instant Inventory Items", "Off in PvP and WvW.");
                 return;
             }
             switch (action)
@@ -342,7 +342,7 @@ namespace Bytex.QuickItem
         }
 
         /// <summary>
-        /// Whether the player is in structured PvP or World vs. World, where Quick Item hides its bars, lets every key
+        /// Whether the player is in structured PvP or World vs. World, where Instant Inventory Items hides its bars, lets every key
         /// through to the game, and uses nothing. Mumble's competitive flag covers the matches; the map type covers the
         /// lobbies (the Heart of the Mists, Armistice Bastion) as well.
         /// </summary>
@@ -654,7 +654,7 @@ namespace Bytex.QuickItem
             catch (Exception ex)
             {
                 Logger.Warn(ex, "Couldn't open the screenshot folder.");
-                Notify.Warning("Quick Item", "Couldn't open the screenshot folder.");
+                Notify.Warning("Instant Inventory Items", "Couldn't open the screenshot folder.");
             }
         }
 
@@ -703,7 +703,7 @@ namespace Bytex.QuickItem
             // Over a character's or profession's layout until the character changes.
             _chosenOverRule = layout.Id;
             _store.Save();
-            if (announce) Notify.Show("Quick Item", $"Switched to the {layout.Name} layout.");
+            if (announce) Notify.Show("Instant Inventory Items", $"Switched to the {layout.Name} layout.");
         }
 
         private string UniqueLayoutName(string wanted)
@@ -910,7 +910,7 @@ namespace Bytex.QuickItem
             copy.Layout = layout.Id;
             _store.Bars.Add(copy);
             _store.Save();
-            Notify.Show("Quick Item", $"Copied the bar to the {layout.Name} layout.");
+            Notify.Show("Instant Inventory Items", $"Copied the bar to the {layout.Name} layout.");
         }
 
         IEnumerable<ContextMenuStripItem> IBarHost.LayoutMenuItems() => LayoutMenuItems();

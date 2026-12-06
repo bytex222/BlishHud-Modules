@@ -3,12 +3,12 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>bytex.quickitem</AssemblyName>
-    <RootNamespace>Bytex.QuickItem</RootNamespace>
+    <AssemblyName>bytex.instantinventoryitems</AssemblyName>
+    <RootNamespace>Bytex.InstantInventoryItems</RootNamespace>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <!-- The .bhm is named bytex.quickitem_<version>, the version read from manifest.json -->
+    <!-- The .bhm is named bytex.instantinventoryitems_<version>, the version read from manifest.json -->
     <ModuleVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\manifest.json')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</ModuleVersion>
-    <BlishHUDModuleFileName>bytex.quickitem_$(ModuleVersion)</BlishHUDModuleFileName>
+    <BlishHUDModuleFileName>bytex.instantinventoryitems_$(ModuleVersion)</BlishHUDModuleFileName>
   </PropertyGroup>
 
   <ItemGroup>

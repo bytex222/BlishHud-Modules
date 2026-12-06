@@ -93,7 +93,7 @@ namespace Bytex.ModuleShared
 
         /// <summary>
         /// Unloads the shown view and disposes its controls. WindowBase2 only takes them off the window, which would
-        /// leave lists in them (Blish Icon Manager's icons, Quick Item's layouts) following the module's events.
+        /// leave lists in them (Blish Icon Manager's icons, Instant Inventory Items's layouts) following the module's events.
         /// </summary>
         private void CloseView()
         {

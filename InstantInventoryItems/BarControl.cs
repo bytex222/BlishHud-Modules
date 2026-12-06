@@ -10,7 +10,7 @@ using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using MonoGame.Extended.BitmapFonts;
 
-namespace Bytex.QuickItem
+namespace Bytex.InstantInventoryItems
 {
     /// <summary>What a bar needs from the module.</summary>
     internal interface IBarHost

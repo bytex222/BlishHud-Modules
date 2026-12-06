@@ -13,7 +13,7 @@ namespace Bytex.ModuleShared
     /// </summary>
     internal static class IconCapture
     {
-        // An inventory icon's size in pixels at each interface size (Small, Normal, Large, Larger), as Quick Item
+        // An inventory icon's size in pixels at each interface size (Small, Normal, Large, Larger), as Instant Inventory Items
         // measured them, before the game's DPI scaling.
         private static readonly int[] IconSizes = { 45, 50, 56, 62 };
         // Sizes either side of the expected one that are tried too.

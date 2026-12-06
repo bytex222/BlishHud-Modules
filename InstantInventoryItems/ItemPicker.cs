@@ -16,7 +16,7 @@ using Point = Microsoft.Xna.Framework.Point;
 using Rectangle = Microsoft.Xna.Framework.Rectangle;
 using Color = Microsoft.Xna.Framework.Color;
 
-namespace Bytex.QuickItem
+namespace Bytex.InstantInventoryItems
 {
     /// <summary>An item the player can pick, with where they have it.</summary>
     internal sealed class PickerItem
@@ -80,10 +80,10 @@ namespace Bytex.QuickItem
             _window = new StandardWindow(AsyncTexture2D.FromAssetId(155997), new Rectangle(25, 26, 560, 640), new Rectangle(40, 50, 540, 590))
             {
                 Parent = GameService.Graphics.SpriteScreen,
-                Title = "Quick Item",
+                Title = "Instant Inventory Items",
                 Subtitle = "Choose Item",
                 Emblem = emblem,
-                Id = "bytex.quickitem.picker",
+                Id = "bytex.instantinventoryitems.picker",
                 SavesPosition = true,
             };
 
@@ -160,7 +160,7 @@ namespace Bytex.QuickItem
             {
                 if (!_api.HasPermissions(Needed))
                 {
-                    _ownedProblem = "To list your items, add an API key with the account, characters and inventories permissions in Blish HUD's settings (API Keys), and allow Quick Item to use them. Meanwhile, paste an item's chat link: shift-click the item into chat, then select and copy it.";
+                    _ownedProblem = "To list your items, add an API key with the account, characters and inventories permissions in Blish HUD's settings (API Keys), and allow Instant Inventory Items to use them. Meanwhile, paste an item's chat link: shift-click the item into chat, then select and copy it.";
                     return;
                 }
 

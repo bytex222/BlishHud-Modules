@@ -49,7 +49,7 @@ namespace Bytex.ModuleShared
         /// </summary>
         public bool Boxed { get; set; }
         /// <summary>
-        /// Boxed sections only: a plain dark box (Blish HUD's panel tint, as Quick Item's layouts list) instead of the
+        /// Boxed sections only: a plain dark box (Blish HUD's panel tint, as Instant Inventory Items's layouts list) instead of the
         /// bordered one.
         /// </summary>
         public bool Tinted { get; set; }

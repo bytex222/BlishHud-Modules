@@ -1,6 +1,6 @@
-# Quick Item
+# Instant Inventory Items
 
-Put bars of your inventory items anywhere on screen: food, utilities, boosters, gizmos, anything you double-click in your bags. Double-click one, or press its hotkey, and Quick Item opens your inventory, finds the item, uses it and closes the inventory again if it opened it. Your cursor goes back where it was.
+Put bars of your inventory items anywhere on screen: food, utilities, boosters, gizmos, anything you double-click in your bags. Double-click one, or press its hotkey, and Instant Inventory Items opens your inventory, finds the item, uses it and closes the inventory again if it opened it. Your cursor goes back where it was.
 
 Make as many bars as you like, each with its own size and columns, and show one on a single character if you want. Keep sets of bars as layouts for different jobs and switch with a hotkey or a menu, or let them switch by themselves for each character or profession. Each layout has its own item hotkeys, and a bar can be in every layout.
 
@@ -8,18 +8,18 @@ Give any item its own hotkey, which works even with the bars hidden. A bar or a 
 
 In large bags, items out of view are found by scrolling the inventory. Icons are matched in colour, so items that share a picture in different colours aren't mixed up.
 
-Hide the bars in combat or with the map open, or toggle them with a hotkey. If you alt-tab, open chat or hit a loading screen partway through a use, Quick Item stops and tells you why.
+Hide the bars in combat or with the map open, or toggle them with a hotkey. If you alt-tab, open chat or hit a loading screen partway through a use, Instant Inventory Items stops and tells you why.
 
 In structured PvP and World vs. World, lobbies included, the bars are hidden, the hotkeys let every key through to the game, and nothing is used.
 
 ## How to Use
 
-1. Right-click the Quick Item icon at the top left to edit the bars. The first time, an empty bar is already waiting in the middle of the screen.
+1. Right-click the Instant Inventory Items icon at the top left to edit the bars. The first time, an empty bar is already waiting in the middle of the screen.
 2. Click **+** and choose an item, or **Deposit All Materials** at the top of the list. With an API key, the items in your characters' bags and shared slots are listed; otherwise paste an item's chat link.
 3. Drag the bar's header to move it, and drag items to rearrange them. Right-click for columns, icon size, hotkeys and more. Bars stay in place, like the game's own interface, when you resize the window or change the resolution or Interface Size.
 4. Right-click the icon again to lock the bars, then double-click an item to use it.
 
-The item must be in this character's bags, and chat must be closed. If it isn't in view, Quick Item scrolls the inventory to find it. It finds the inventory window by the bag picture at its top left, so keep that on screen.
+The item must be in this character's bags, and chat must be closed. If it isn't in view, Instant Inventory Items scrolls the inventory to find it. It finds the inventory window by the bag picture at its top left, so keep that on screen.
 
 ## Credits
 

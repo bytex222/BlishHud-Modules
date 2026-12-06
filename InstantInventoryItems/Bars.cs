@@ -8,7 +8,7 @@ using Microsoft.Xna.Framework;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-namespace Bytex.QuickItem
+namespace Bytex.InstantInventoryItems
 {
     /// <summary>An item on a bar: what it is (from the API) and its optional hotkey. Or a built-in action instead.</summary>
     public sealed class BarItem

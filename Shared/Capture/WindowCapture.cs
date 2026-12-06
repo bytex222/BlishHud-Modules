@@ -10,7 +10,7 @@ namespace Bytex.ModuleShared
     /// <summary>
     /// Pictures of the game, as BGRA bytes (rows of width × 4, alpha 255): the game window's own picture, which has
     /// nothing of Blish HUD or anything else drawn over it, or else a copy of the screen, which has everything on top.
-    /// Blish HUD has no screen capture of its own. Used by Quick Item (finding items) and by Copy Item Name and Item
+    /// Blish HUD has no screen capture of its own. Used by Instant Inventory Items (finding items) and by Copy Item Name and Item
     /// Destruction (the clicked icon's picture); each module compiles its own copy, so each keeps its own
     /// <see cref="UseWindow"/>.
     /// </summary>

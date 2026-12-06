@@ -1,14 +1,14 @@
-# Quick Item
+# Instant Inventory Items
 
-Put bars of your inventory items anywhere on screen. Click one, or press its hotkey, and Quick Item opens your inventory, finds the item, double-clicks it and closes the inventory again. Your cursor goes back where it was. Keep different sets of bars in layouts that switch by themselves for each character or profession, and press the inventory's Deposit All Materials button from a bar or a hotkey.
+Put bars of your inventory items anywhere on screen. Click one, or press its hotkey, and Instant Inventory Items opens your inventory, finds the item, double-clicks it and closes the inventory again. Your cursor goes back where it was. Keep different sets of bars in layouts that switch by themselves for each character or profession, and press the inventory's Deposit All Materials button from a bar or a hotkey.
 
-**Quick Item is off in PvP and WvW:** in structured PvP (the Heart of the Mists, arenas, tournaments) and World vs. World (the borderlands, Eternal Battlegrounds, Edge of the Mists, Armistice Bastion, Obsidian Sanctum) its bars are hidden, its hotkeys let every key through to the game, and it uses nothing. The icon at the top left is greyed out while it's off.
+**Instant Inventory Items is off in PvP and WvW:** in structured PvP (the Heart of the Mists, arenas, tournaments) and World vs. World (the borderlands, Eternal Battlegrounds, Edge of the Mists, Armistice Bastion, Obsidian Sanctum) its bars are hidden, its hotkeys let every key through to the game, and it uses nothing. The icon at the top left is greyed out while it's off.
 
 A rewrite of Pentose's Quick Items, without its native screen-capture library and bundled item lists.
 
 ## How to Use
 
-1. Right-click the Quick Item icon at the top left to edit the bars. The first time, an empty bar is already waiting in the middle of the screen.
+1. Right-click the Instant Inventory Items icon at the top left to edit the bars. The first time, an empty bar is already waiting in the middle of the screen.
 2. Click **+** on a bar and choose an item. **Deposit All Materials** is always at the top of the list. With an API key, the items in your bags are listed (this character's first); otherwise paste an item's chat link (shift-click it into chat, then select and copy it) or its ID.
 3. Drag the bar's header to move it, and drag items to rearrange them. Right-click a bar or an item for more: columns, icon size, hotkeys, which layouts a bar is in, showing a bar on one character only, removing items and bars. Like the game's own interface, a bar keeps its distance from the screen edge (or the middle) it's nearest, so it stays in place when you resize the window or change the resolution or Interface Size.
 4. Right-click the icon again (or choose **Done Editing**) to lock the bars. Now double-click an item to use it.
@@ -28,21 +28,21 @@ Your bars from before layouts existed are in the first layout, **Main**.
 
 ### Deposit All Materials
 
-Quick Item can press the inventory's **Deposit All Materials** button (the box with an arrow at the window's top right) for you: put it on a bar (it's the first entry when adding an item) or give it a key with **Deposit All Materials Hotkey**. It opens the inventory if needed, finds the button next to the bag picture, clicks it and closes the inventory again.
+Instant Inventory Items can press the inventory's **Deposit All Materials** button (the box with an arrow at the window's top right) for you: put it on a bar (it's the first entry when adding an item) or give it a key with **Deposit All Materials Hotkey**. It opens the inventory if needed, finds the button next to the bag picture, clicks it and closes the inventory again.
 
 ### Large bags
 
-If the item isn't in view, Quick Item scrolls the inventory to find it: up to the top, then down to the bottom, stopping as soon as it's found and leaving it there (if it isn't found, it scrolls back to where you had it). It finds the inventory window by the bag picture at its top left, so keep that on screen. If the inventory is already open, Quick Item leaves it open, wherever you've moved it. The cursor goes over the inventory only for each turn of the wheel and the double-click; in between it waits in the game window's top right corner, so item tooltips don't cover the icons. When the use is done it goes back where you had it.
+If the item isn't in view, Instant Inventory Items scrolls the inventory to find it: up to the top, then down to the bottom, stopping as soon as it's found and leaving it there (if it isn't found, it scrolls back to where you had it). It finds the inventory window by the bag picture at its top left, so keep that on screen. If the inventory is already open, Instant Inventory Items leaves it open, wherever you've moved it. The cursor goes over the inventory only for each turn of the wheel and the double-click; in between it waits in the game window's top right corner, so item tooltips don't cover the icons. When the use is done it goes back where you had it.
 
 ### How the item is found
 
-Quick Item takes a screenshot of the Guild Wars 2 window alone, without Blish HUD or anything else drawn over it, and looks for the item's icon, in colour, so items that share a picture in different colours aren't confused. If a bar covers the item, it's hidden for a moment so it doesn't take the click. Other Blish HUD windows over the item can still get in the way of the click.
+Instant Inventory Items takes a screenshot of the Guild Wars 2 window alone, without Blish HUD or anything else drawn over it, and looks for the item's icon, in colour, so items that share a picture in different colours aren't confused. If a bar covers the item, it's hidden for a moment so it doesn't take the click. Other Blish HUD windows over the item can still get in the way of the click.
 
-If Windows can't provide the game window's own picture (it comes back blank on some systems), Quick Item copies the screen over the game window instead, hiding your bars for that moment.
+If Windows can't provide the game window's own picture (it comes back blank on some systems), Instant Inventory Items copies the screen over the game window instead, hiding your bars for that moment.
 
 ## Settings
 
-Left-click the Quick Item icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. The settings are in tabs down the window's left side: Bars, Layouts and Using Items, then **Information and Help** (the version, how to use the module and troubleshooting) and **Updates** (what's new in each version). Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
+Left-click the Instant Inventory Items icon at the top left to open the settings, or press **Settings** on the module's page in Blish HUD's settings. The settings are in tabs down the window's left side: Bars, Layouts and Using Items, then **Information and Help** (the version, how to use the module and troubleshooting) and **Updates** (what's new in each version). Each slider has a box to type its value in, and a **Default** button (greyed out at the default) that puts it back.
 
 ### Bars
 
@@ -62,7 +62,7 @@ Editing and Using:
 
 Corner Icon:
 
-- **Register Corner Icon** (on) – show the Quick Item icon at the top left. Its tooltip shows the Show or Hide Bars Hotkey in square brackets after its name while one is set. Off: edit the bars with Edit Bars in the settings.
+- **Register Corner Icon** (on) – show the Instant Inventory Items icon at the top left. Its tooltip shows the Show or Hide Bars Hotkey in square brackets after its name while one is set. Off: edit the bars with Edit Bars in the settings.
 - **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Edit Bars) – Open Settings, Edit Bars, Show or Hide Bars, Choose Layout (a menu of the layouts) or Nothing.
 
 ### Layouts
@@ -81,8 +81,8 @@ Deposit All Materials:
 Inventory:
 
 - **Inventory Key** (I) – your game's Inventory key (Options, Control Options).
-- **Close Inventory Afterwards** (on) – close the inventory again if Quick Item opened it.
-- **Wait for Inventory (ms)** (1000, 200–3000) – the longest to wait for the inventory to open. Quick Item carries on as soon as the inventory is fully drawn; raise this if it sometimes takes longer to appear.
+- **Close Inventory Afterwards** (on) – close the inventory again if Instant Inventory Items opened it.
+- **Wait for Inventory (ms)** (1000, 200–3000) – the longest to wait for the inventory to open. Instant Inventory Items carries on as soon as the inventory is fully drawn; raise this if it sometimes takes longer to appear.
 - **Scroll the Inventory** (on) – scroll the inventory to find items that aren't in view.
 - **Scroll Step (Notches)** (2, 1–10) – mouse wheel notches per scroll step. Lower it if items further down are skipped; raise it to get through large bags faster.
 
@@ -108,17 +108,17 @@ Listing your items needs an API key with the **account**, **characters** and **i
 - **The wrong item is used:** lower Match Tolerance.
 - **The inventory doesn't open:** set Inventory Key to your game's key, or raise Key Press Delay.
 - **"Couldn't find Deposit All Materials":** the button at the inventory's top right is covered, or the window is too narrow to show it. Turn on Save Search Screenshots and try again to see where it looked.
-- **The bars are gone and hotkeys do nothing:** if the icon is greyed out, you're in PvP or WvW (including the Heart of the Mists and Armistice Bastion), where Quick Item is off. Or the layout in use has no bars: switch layouts, or check which layout is set for this character.
+- **The bars are gone and hotkeys do nothing:** if the icon is greyed out, you're in PvP or WvW (including the Heart of the Mists and Armistice Bastion), where Instant Inventory Items is off. Or the layout in use has no bars: switch layouts, or check which layout is set for this character.
 
 ## Install
 
-Build `bytex.quickitem_<version>.bhm` (see the [main README](../README.md#build)) and copy it into Blish HUD's `modules` folder (`Documents/Guild Wars 2/addons/blishhud/modules`).
+Build `bytex.instantinventoryitems_<version>.bhm` (see the [main README](../README.md#build)) and copy it into Blish HUD's `modules` folder (`Documents/Guild Wars 2/addons/blishhud/modules`).
 
 ## Credits
 
 Based on the idea of [Quick Items](https://github.com/tentose/Gw2QuickItem) by Pentose (MIT licence).
 ## Legal
 
-Quick Item is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by ArenaNet or NCSOFT.
+Instant Inventory Items is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by ArenaNet or NCSOFT.
 
 © ArenaNet LLC. All rights reserved. NCSOFT, ArenaNet, Guild Wars, Guild Wars 2, GW2, Heart of Thorns, Path of Fire, End of Dragons, Secrets of the Obscure, Janthir Wilds, Visions of Eternity, and all associated logos, designs, and composite marks are trademarks or registered trademarks of NCSOFT Corporation. All other trademarks are the property of their respective owners.

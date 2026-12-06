@@ -12,7 +12,7 @@ using static Bytex.ModuleShared.ChatInput;
 using Mouse = Blish_HUD.Controls.Intern.Mouse;
 using MouseButton = Blish_HUD.Controls.Intern.MouseButton;
 
-namespace Bytex.QuickItem
+namespace Bytex.InstantInventoryItems
 {
     /// <summary>The settings <see cref="ItemUser"/> reads, read again on every use.</summary>
     internal sealed class UseOptions
@@ -34,7 +34,7 @@ namespace Bytex.QuickItem
         public BgraImage InventoryEmblem;
         /// <summary>The middle of the inventory's Deposit All Materials button.</summary>
         public BgraImage DepositButton;
-        /// <summary>Whether the player is in PvP or WvW, where Quick Item does nothing.</summary>
+        /// <summary>Whether the player is in PvP or WvW, where Instant Inventory Items does nothing.</summary>
         public Func<bool> InPvp;
     }
 
@@ -127,7 +127,7 @@ namespace Bytex.QuickItem
                     await DepositMaterialsAsync(fromHotkey);
                     return;
                 }
-                if (item.Action != null) throw new AbortException("This Quick Item version can't do that.");
+                if (item.Action != null) throw new AbortException("This version can't do that.");
 
                 var (icon, iconSource) = await _icons.GetAsync(item.AssetId, item.Icon, _unloading);
                 Step($"icon from {iconSource}");
@@ -180,7 +180,7 @@ namespace Bytex.QuickItem
             catch (AbortException ex)
             {
                 outcome = ex.Message;
-                Notify.Warning("Quick Item", ex.Message);
+                Notify.Warning("Instant Inventory Items", ex.Message);
             }
             catch (OperationCanceledException) when (_unloading.IsCancellationRequested)
             {
@@ -190,7 +190,7 @@ namespace Bytex.QuickItem
             {
                 outcome = "failed";
                 Logger.Warn(ex, $"Using {item.Name} failed.");
-                Notify.Warning("Quick Item", "Something went wrong. See the Blish HUD log.");
+                Notify.Warning("Instant Inventory Items", "Something went wrong. See the Blish HUD log.");
             }
             finally
             {

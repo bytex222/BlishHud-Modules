@@ -30,7 +30,7 @@ namespace Bytex.InventoryCleanup.Overlay
 
     /// <summary>
     /// Looks at the game while a window with item slots is open: the Inventory, the Account Vault or a crafting station
-    /// (<see cref="WindowKind"/>), each found by its emblem (as Quick Item finds the inventory), and the button the
+    /// (<see cref="WindowKind"/>), each found by its emblem (as Instant Inventory Items finds the inventory), and the button the
     /// overlay's buttons go by (the inventory's Deposit All Materials, the vault's cog). While Display in Inventory is on,
     /// it reads each window's slot grids (the vault has two: the character's bags and the bank or material storage),
     /// works out which item is in each visible slot (predicted from the API, checked against the icons) and gives the

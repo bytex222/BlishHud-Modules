@@ -5,7 +5,7 @@ using Blish_HUD.Controls;
 using Bytex.ModuleShared;
 using Microsoft.Xna.Framework;
 
-namespace Bytex.QuickItem
+namespace Bytex.InstantInventoryItems
 {
     /// <summary>What the layout list needs from the module.</summary>
     internal interface ILayoutHost

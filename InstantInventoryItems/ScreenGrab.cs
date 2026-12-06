@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using Bytex.ModuleShared;
 
-namespace Bytex.QuickItem
+namespace Bytex.InstantInventoryItems
 {
     /// <summary>
     /// Screenshots of the game's client area, through the shared <see cref="WindowCapture"/>: preferably the game
