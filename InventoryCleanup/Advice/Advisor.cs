@@ -233,10 +233,12 @@ namespace Bytex.InventoryCleanup.Advice
             yield return (() => SalvageItem(item, slot), true);
             yield return (() => Refine(item), true);
             yield return (() => TradingPostSale(item, slot), true);
-            yield return (() => Convert(item), true);
+            yield return (() => Convert(item, slot), true);
             yield return (() => VendorOnly(item, slot), false);
             yield return (() => CollectionOnly(item), false);
-            yield return (() => PlayToUse(item, slot), true);
+            // Never listed under another: its reason is only the item's description, which a Use reason already
+            // gives and Convert carries.
+            yield return (() => PlayToUse(item, slot), false);
             yield return (() => Leftover(item), false);
         }
 
@@ -405,7 +407,7 @@ namespace Bytex.InventoryCleanup.Advice
                     : new Verdict(AdviceKind.Keep, "A bag. Equip it in place of a smaller one, or keep it spare.");
             if (item.Type == "Tool" || item.Type == "Gathering")
                 return new Verdict(AdviceKind.Keep, item.Type == "Tool" ? "A salvage kit or other tool." : "A gathering tool.");
-            if (item.Type == "Consumable" && (details == "Food" || details == "Utility"))
+            if (item.Type == "Consumable" && (details == "Food" || details == "Utility") && !IsBooster(item))
                 return new Verdict(AdviceKind.Keep, "Food or a utility: use it in play, or keep it for when you need it.");
             bool skins = item.Details?.Skins != null && item.Details.Skins.Count > 0;
             if (item.Type == "Consumable" && (details == "Transmutation" && !skins || details == "UpgradeRemoval" || details == "TeleportToFriend" || details == "AppearanceChange"))
@@ -449,6 +451,20 @@ namespace Bytex.InventoryCleanup.Advice
         private bool IsEssenceOfLuck(ItemInfo item) =>
             _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Page != null && wiki.Page.EndsWith("Essence of Luck", StringComparison.OrdinalIgnoreCase);
 
+        private static readonly System.Text.RegularExpressions.Regex BoosterWord =
+            new System.Text.RegularExpressions.Regex(@"\bBooster\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// A booster (experience, karma, magic find, celebration…). The API has no booster type, so, as with Essences
+        /// of Luck, by its wiki page's name, the same in every game language; with no wiki page, by its English name.
+        /// </summary>
+        private bool IsBooster(ItemInfo item)
+        {
+            if (item.Type != "Consumable") return false;
+            if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Page != null) return BoosterWord.IsMatch(wiki.Page);
+            return _options.Language == "en" && BoosterWord.IsMatch(item.Name ?? "");
+        }
+
         /// <summary>An Essence of Luck while the account's luck is at its cap: using it does nothing.</summary>
         private bool WastedLuck(ItemInfo item) => _in.Account.Luck is long luck && luck >= LuckCap && IsEssenceOfLuck(item);
 
@@ -458,6 +474,8 @@ namespace Bytex.InventoryCleanup.Advice
             if (WastedLuck(item)) return null;
             if (UseVerdict(item) is Verdict use)
             {
+                // A booster is always for using; a sale worth making is listed under it.
+                if (IsBooster(item)) return use;
                 // Something that can be sold, or crafted with, isn't used up first: the rules below weigh that, and Use
                 // is listed under them.
                 bool unbound = !item.AlwaysBound && slot.Binding == null;
@@ -467,12 +485,16 @@ namespace Bytex.InventoryCleanup.Advice
             return null;
         }
 
-        /// <summary>A consumable that turns into what it gives (currency, karma, luck, unlocks); null if it isn't one.</summary>
-        private static Verdict UseVerdict(ItemInfo item)
+        /// <summary>
+        /// A consumable that turns into what it gives (currency, karma, luck, unlocks), or a booster; null if it isn't
+        /// one.
+        /// </summary>
+        private Verdict UseVerdict(ItemInfo item)
         {
             if (item.Type != "Consumable") return null;
             string details = item.Details?.Type;
-            if (!(item.HasFlag("BulkConsume") || details == "Currency" || details == "RandomUnlock" || details == "MountRandomUnlock")) return null;
+            if (!(item.HasFlag("BulkConsume") || details == "Currency" || details == "RandomUnlock" || details == "MountRandomUnlock" || IsBooster(item)))
+                return null;
             string what = Clean(item.Description);
             return new Verdict(AdviceKind.Use, string.IsNullOrEmpty(what) ? "Use it: it turns into what it gives." : $"Use it. {what}");
         }
@@ -696,12 +718,17 @@ namespace Bytex.InventoryCleanup.Advice
             return null;
         }
 
-        /// <summary>A vendor takes it in exchange for something else (a trade contract's vendor, a token's).</summary>
-        private Verdict Convert(ItemInfo item)
+        /// <summary>
+        /// A vendor takes it in exchange for something else (a trade contract's vendor, a token's). The item's own
+        /// description, which Play to Use would give (often where the vendor is), is added to the reason.
+        /// </summary>
+        private Verdict Convert(ItemInfo item, Slot slot)
         {
             if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.ExchangedAt == null || wiki.ExchangedAt.Count == 0) return null;
             var vendors = wiki.ExchangedAt;
-            return new Verdict(AdviceKind.Convert, $"{Names(vendors)} {(vendors.Count == 1 ? "takes" : "take")} it in exchange for other things.");
+            string reason = $"{Names(vendors)} {(vendors.Count == 1 ? "takes" : "take")} it in exchange for other things.";
+            if (PlayText(item, slot) is string description && !reason.Contains(description)) reason += " " + description;
+            return new Verdict(AdviceKind.Convert, reason);
         }
 
         private Verdict VendorOnly(ItemInfo item, Slot slot)
@@ -720,13 +747,19 @@ namespace Bytex.InventoryCleanup.Advice
             return new Verdict(AdviceKind.Delete, "It was only for a collection, and no collection needs it now.");
         }
 
-        private Verdict PlayToUse(ItemInfo item, Slot slot)
+        private Verdict PlayToUse(ItemInfo item, Slot slot) =>
+            PlayText(item, slot) is string description ? new Verdict(AdviceKind.PlayToUse, description) : null;
+
+        /// <summary>
+        /// For a bound trophy, gizmo or consumable used in play, its description, which says how; null for anything
+        /// else.
+        /// </summary>
+        private string PlayText(ItemInfo item, Slot slot)
         {
             if (Tradeable(item, slot) || UsedInCrafting(item)) return null;
             if (item.Type != "Trophy" && item.Type != "Gizmo" && item.Type != "Consumable") return null;
             string description = Clean(item.Description);
-            if (string.IsNullOrEmpty(description)) return null;
-            return new Verdict(AdviceKind.PlayToUse, description);
+            return string.IsNullOrEmpty(description) ? null : description;
         }
 
         private Verdict Leftover(ItemInfo item)
