@@ -260,7 +260,7 @@ namespace Bytex.InventoryCleanup.Overlay
             var verdict = mark.Verdict;
             var title = GameService.Content.DefaultFont16;
             var body = GameService.Content.DefaultFont14;
-            var small = GameService.Content.DefaultFont12;
+            var small = GameService.Content.DefaultFont14;
             var lines = new List<(string text, BitmapFont font, Color color, int? coins)>();
             if (mark.Unsure)
             {

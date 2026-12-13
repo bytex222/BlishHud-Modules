@@ -180,7 +180,7 @@ namespace Bytex.InventoryCleanup.UI
             _status = new Label
             {
                 Parent = _window, Location = new Point(left, ButtonRowHeight + 2), Size = new Point(width, 16),
-                Font = GameService.Content.DefaultFont12, WrapText = true, TextColor = Color.LightGray, VerticalAlignment = VerticalAlignment.Top,
+                Font = GameService.Content.DefaultFont14, WrapText = true, TextColor = Color.LightGray, VerticalAlignment = VerticalAlignment.Top,
             };
             // As tall as its rows of chips (see AdviceChips.Layout); the view below follows it.
             _chips = new AdviceChips(_hidden) { Parent = _window, Location = new Point(left, _status.Bottom + RowGap), Size = new Point(width, AdviceChips.ChipHeight) };
@@ -902,7 +902,7 @@ namespace Bytex.InventoryCleanup.UI
         private static List<Line> TradingPostLines(Slot slot)
         {
             if (!slot.Place.OnTradingPost) return null;
-            var font = GameService.Content.DefaultFont12;
+            var font = GameService.Content.DefaultFont14;
             string where = slot.Place.Kind switch
             {
                 PlaceKind.BuyOrders => "Trading Post, buy order",
@@ -1047,7 +1047,7 @@ namespace Bytex.InventoryCleanup.UI
         private void Layout()
         {
             _chips.Clear();
-            var font = GameService.Content.DefaultFont12;
+            var font = GameService.Content.DefaultFont14;
             int x = 0, y = 0;
             foreach (var advice in Advices.All.Where(_counts.ContainsKey))
             {
@@ -1084,7 +1084,7 @@ namespace Bytex.InventoryCleanup.UI
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)
         {
             var pixel = ContentService.Textures.Pixel;
-            var font = GameService.Content.DefaultFont12;
+            var font = GameService.Content.DefaultFont14;
             var mouse = RelativeMousePosition;
             foreach (var (rect, advice, text) in _chips)
             {

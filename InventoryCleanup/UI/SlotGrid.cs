@@ -223,7 +223,7 @@ namespace Bytex.InventoryCleanup.UI
                 }
                 spriteBatch.DrawStringOnCtrl(this, title, content.DefaultFont16, new Rectangle(left, rect.Y, rect.Width - left, rect.Height - 4),
                     ContentService.Colors.ColonialWhite, false, HorizontalAlignment.Left, VerticalAlignment.Middle);
-                if (ShowSectionCounts) spriteBatch.DrawStringOnCtrl(this, count, content.DefaultFont12, new Rectangle(0, rect.Y, rect.Width - 4, rect.Height - 4),
+                if (ShowSectionCounts) spriteBatch.DrawStringOnCtrl(this, count, content.DefaultFont14, new Rectangle(0, rect.Y, rect.Width - 4, rect.Height - 4),
                     Color.LightGray, false, HorizontalAlignment.Right, VerticalAlignment.Middle);
             }
 

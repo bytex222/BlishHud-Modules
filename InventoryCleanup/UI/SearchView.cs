@@ -356,7 +356,7 @@ namespace Bytex.InventoryCleanup.UI
         /// <summary>Where a result is, for its tooltip; null for a plain slot (its place and "Also in").</summary>
         private List<Line> WhereLines(Slot slot)
         {
-            var font = GameService.Content.DefaultFont12;
+            var font = GameService.Content.DefaultFont14;
             var result = Result;
             if (_shown != null && _shown.Merged.TryGetValue(slot, out var merged))
             {

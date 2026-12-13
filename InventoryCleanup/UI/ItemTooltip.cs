@@ -239,9 +239,9 @@ namespace Bytex.InventoryCleanup.UI
                 yield return new Line { Text = binding, Color = Color.LightGray };
             if (where != null)
                 foreach (var line in where) yield return line;
-            else yield return new Line { Text = slot.WhereText, Color = Color.LightGray, Font = content.DefaultFont12 };
+            else yield return new Line { Text = slot.WhereText, Color = Color.LightGray, Font = content.DefaultFont14 };
             if (slot.Tabs != null && slot.Tabs.Count > 0)
-                yield return new Line { Text = $"Equipment {(slot.Tabs.Count == 1 ? "template" : "templates")} {string.Join(", ", slot.Tabs)}", Color = Color.LightGray, Font = content.DefaultFont12 };
+                yield return new Line { Text = $"Equipment {(slot.Tabs.Count == 1 ? "template" : "templates")} {string.Join(", ", slot.Tabs)}", Color = Color.LightGray, Font = content.DefaultFont14 };
 
             if (verdict != null)
             {
@@ -297,7 +297,7 @@ namespace Bytex.InventoryCleanup.UI
             var elsewhere = result.Account.AllSlots.Where(s => s.ItemId == slot.ItemId && s != slot && s.Count > 0)
                 .GroupBy(s => s.Place.Name).Select(g => $"{g.Key} ({g.Sum(s => s.Count):N0})").ToList();
             if (elsewhere.Count > 0)
-                yield return new Line { Text = "Also in: " + string.Join(", ", elsewhere.Take(6)) + (elsewhere.Count > 6 ? ", …" : ""), Font = content.DefaultFont12, Color = Color.LightGray, SpaceBefore = 6 };
+                yield return new Line { Text = "Also in: " + string.Join(", ", elsewhere.Take(6)) + (elsewhere.Count > 6 ? ", …" : ""), Font = content.DefaultFont14, Color = Color.LightGray, SpaceBefore = 6 };
         }
 
         /// <summary>
@@ -307,14 +307,14 @@ namespace Bytex.InventoryCleanup.UI
         private static IEnumerable<Line> SalvageLines(List<SalvagePart> parts, CleanupResult result, Func<int, AsyncTexture2D> iconOf)
         {
             if (parts == null) yield break;
-            var font = GameService.Content.DefaultFont12;
+            var font = GameService.Content.DefaultFont14;
             foreach (var part in parts.Where(p => p.Each != null))
                 yield return new Line
                 {
                     Text = $"{part.Amount.ToString("0.##", CultureInfo.CurrentCulture)} × {part.Name}",
                     Coins = (int)Math.Round(part.Each.Value * part.Amount),
                     Font = font, Color = Color.LightGray, SpaceBefore = 2,
-                    Icon = part.ItemId > 0 && result.Item(part.ItemId) != null ? iconOf(part.ItemId) : null, IconSize = 18,
+                    Icon = part.ItemId > 0 && result.Item(part.ItemId) != null ? iconOf(part.ItemId) : null, IconSize = 20,
                 };
             var others = parts.Where(p => p.Each == null).Select(p => p.Name).Distinct().ToList();
             if (others.Count > 0)
