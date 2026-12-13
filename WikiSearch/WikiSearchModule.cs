@@ -51,6 +51,13 @@ namespace Bytex.WikiSearch
         private SettingEntry<bool> _overwriteUnsentText;
         private SettingEntry<bool> _returnFocusToGame;
         private SettingEntry<int> _keyDelayMs;
+        private SettingEntry<int> _waitForLinkMs;
+        private SettingEntry<int> _openChatDelayMs;
+        private SettingEntry<int> _readChatDelayMs;
+        private SettingEntry<int> _restoreClipboardMs;
+        private SettingEntry<int> _returnToGameMs;
+        private SettingsUsedWhen _readChatSettings;
+        private SettingsUsedWhen _returnSettings;
         private SettingEntry<bool> _waitForShiftRelease;
         private SettingEntry<bool> _showHint;
         private SettingEntry<bool> _hideHintOverWindows;
@@ -103,10 +110,30 @@ namespace Bytex.WikiSearch
             _returnFocusToGame = settings.DefineSetting("ReturnFocusToGame", false,
                 () => "Return to the Game After Searching",
                 () => "Switch back to Guild Wars 2 after the wiki opens in your browser.");
-            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 60,
-                () => "Key Press Delay (ms)",
-                () => "Time between simulated key presses. Raise it if the /wiki command is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
-                20, 250);
+            _waitForLinkMs = settings.DefineSlider("WaitForLinkMs", 50,
+                () => "Wait for the Link (ms)",
+                () => "How long to wait after the shift-click for the game to open chat and put the link in it, before chat is checked. Raise it if a shift-click sometimes does nothing.",
+                0, 1000);
+            _openChatDelayMs = settings.DefineSlider("OpenChatDelayMs", 20,
+                () => "Wait Before Typing (ms)",
+                () => "How long to wait once chat holds the link (and you've let go of Shift, with Wait for Shift Release Before Sending), before the /wiki command is typed. Raise it if the start of the command is sometimes missing.",
+                0, 1000);
+            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 30,
+                () => "Wait Between Key Presses (ms)",
+                () => "How long to wait between simulated key presses, and how long Shift or Ctrl is held for a shortcut. Raise it if the /wiki command is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
+                0, 250);
+            _readChatDelayMs = settings.DefineSlider("ReadChatDelayMs", 20,
+                () => "Wait Before Checking the Chat Box (ms)",
+                () => "With chat already open: how long to wait after the chat box's text is copied before it's read for the link. Used only while Overwrite Unsent Chat Text is on.",
+                0, 1000);
+            _restoreClipboardMs = settings.DefineSlider("RestoreClipboardMs", 300,
+                () => "Wait Before Restoring the Clipboard (ms)",
+                () => "How long to wait after the /wiki command is sent before your clipboard is put back, so the game reads the command and opens the browser. Raise it if the wiki sometimes doesn't open.",
+                0, 2000);
+            _returnToGameMs = settings.DefineSlider("ReturnToGameMs", 500,
+                () => "Wait Before Returning to the Game (ms)",
+                () => "How long to wait after the clipboard is put back before switching back to Guild Wars 2, so the browser has opened. Used only while Return to the Game After Searching is on.",
+                0, 3000);
             _waitForShiftRelease = settings.DefineSetting("WaitForShiftRelease", false,
                 () => "Wait for Shift Release Before Sending",
                 () => "Only type the /wiki command after you let go of Shift. Turn on if the command is sometimes missing or the item link gets replaced.");
@@ -129,8 +156,11 @@ namespace Bytex.WikiSearch
                 new SettingsSection("Turning On and Off", new SettingEntry[] { _enabled, _toggleKey, _turnOffOnRightClick }),
                 new SettingsSection("Searching", new SettingEntry[] { _language, _returnFocusToGame }),
                 new SettingsSection("Hint", new SettingEntry[] { _showHint, _hideHintOverWindows }),
-                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _waitForShiftRelease, _keyDelayMs }),
+                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _waitForShiftRelease }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
+            // Every wait, in the order the steps happen.
+            _settingsWindow.AddTab("Timing", SettingsWindow.Icons.Hourglass, () => new SettingsWithValuesView(
+                new SettingsSection("Searching", new SettingEntry[] { _waitForLinkMs, _openChatDelayMs, _keyDelayMs, _readChatDelayMs, _restoreClipboardMs, _returnToGameMs })));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
@@ -154,6 +184,8 @@ namespace Bytex.WikiSearch
                 Visible = false,
             };
             _hintSettings = new SettingsUsedWhen(() => _showHint.Value, _hideHintOverWindows).On(_showHint);
+            _readChatSettings = new SettingsUsedWhen(() => _overwriteUnsentText.Value, _readChatDelayMs).On(_overwriteUnsentText);
+            _returnSettings = new SettingsUsedWhen(() => _returnFocusToGame.Value, _returnToGameMs).On(_returnFocusToGame);
             _waitForShiftRelease.SettingChanged += WaitForShiftRelease_SettingChanged;
 
             // Greyed out while Wiki Search is off, so the corner icon shows whether it's on.
@@ -193,6 +225,10 @@ namespace Bytex.WikiSearch
             _enabled.SettingChanged -= Enabled_SettingChanged;
             _hintSettings?.Dispose();
             _hintSettings = null;
+            _readChatSettings?.Dispose();
+            _readChatSettings = null;
+            _returnSettings?.Dispose();
+            _returnSettings = null;
             _hint?.Dispose();
             _hint = null;
             _cornerIcon?.Dispose();
@@ -330,18 +366,19 @@ namespace Bytex.WikiSearch
             try
             {
                 int delay = _keyDelayMs.Value;
+                var delays = new ChatDelays(_openChatDelayMs.Value, 0, delay, _readChatDelayMs.Value, "Wait Between Key Presses");
 
                 // Let GW2 open chat and put the item link in it. No chat means the click wasn't on an item.
-                await Task.Delay(50);
+                await Task.Delay(_waitForLinkMs.Value);
                 if (!await WaitAsync(() => GameService.Gw2Mumble.UI.IsTextInputFocused, 1000)) return;
                 if (_waitForShiftRelease.Value && !await WaitAsync(() => !IsShiftDown(), 5000)) return;
-                await Task.Delay(delay);
+                await Task.Delay(delays.OpenChat);
 
                 saved = await SavedClipboard.SaveAsync();
 
                 if (chatWasOpen)
                 {
-                    var (link, _) = await ClickedLink.TakeAsync(delay);
+                    var (link, _) = await ClickedLink.TakeAsync(delays);
                     if (link == null) return; // the click didn't add a link, so it wasn't on an item
 
                     // All the text is selected, so the paste replaces it, including any unsent text.
@@ -358,12 +395,12 @@ namespace Bytex.WikiSearch
                 Stroke(VirtualKeyShort.RETURN);
 
                 // Give GW2 time to read the command and open the browser before the clipboard changes back.
-                await Task.Delay(300);
+                await Task.Delay(_restoreClipboardMs.Value);
                 await saved.RestoreAsync();
 
                 if (_returnFocusToGame.Value)
                 {
-                    await Task.Delay(500);
+                    await Task.Delay(_returnToGameMs.Value);
                     if (!ModuleLifetime.Ended) GameService.GameIntegration.Gw2Instance.FocusGw2();
                 }
             }

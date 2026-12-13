@@ -39,16 +39,28 @@ Chat:
 
 - **Overwrite Unsent Chat Text** (off) – also search when chat is already open, deleting any text you typed but didn't send. That text can't be recovered. Off: with chat open, shift-click links items into your message as usual.
 - **Wait for Shift Release Before Sending** (off) – turn it on if the command goes missing or the link gets replaced.
-- **Key Press Delay (ms)** (60, 20–250) – raise it if the command is sometimes typed wrong.
 
 Corner Icon:
 
 - **Register Corner Icon** (on) – show the Wiki Search icon at the top left. Its tooltip shows the Toggle Hotkey in square brackets after its name while one is set.
 - **Corner Icon Left Click Action** (Open Settings) and **Corner Icon Right Click Action** (Toggle Wiki Search) – Open Settings, Toggle Wiki Search, Open Wiki (the wiki's main page) or Nothing.
 
+### Timing
+
+Every wait, in the order the steps happen. Raise the one for a step that sometimes goes wrong. Each can go down to 0 ms, but below one game frame (about 16 ms at 60 FPS) keys and clicks may be missed.
+
+Searching:
+
+- **Wait for the Link (ms)** (50, 0–1000) – after the shift-click, for the game to open chat and put the link in it, before chat is checked. Raise it if a shift-click sometimes does nothing.
+- **Wait Before Typing (ms)** (20, 0–1000) – once chat holds the link (and you've let go of Shift, with Wait for Shift Release Before Sending), before the /wiki command is typed.
+- **Wait Between Key Presses (ms)** (30, 0–250) – between simulated key presses, and how long Shift or Ctrl is held for a shortcut. Raise it if the command is sometimes typed wrong.
+- **Wait Before Checking the Chat Box (ms)** (20, 0–1000) – after the chat box's text is copied, before it's read. Only with chat already open; greyed out while Overwrite Unsent Chat Text is off.
+- **Wait Before Restoring the Clipboard (ms)** (300, 0–2000) – after the command is sent, so the game reads it and opens the browser before your clipboard is put back.
+- **Wait Before Returning to the Game (ms)** (500, 0–3000) – then before switching back to the game. Greyed out while Return to the Game After Searching is off.
+
 ## Troubleshooting
 
-- **The command is typed wrong or not sent:** raise Key Press Delay, or turn on Wait for Shift Release Before Sending.
+- **The command is typed wrong or not sent:** raise Wait Between Key Presses or Wait Before Typing (Timing tab), or turn on Wait for Shift Release Before Sending.
 - **Nothing happens:** check that Wiki Search is on (the icon isn't greyed out), and that chat was closed when you clicked, unless Overwrite Unsent Chat Text is on.
 
 ## Install

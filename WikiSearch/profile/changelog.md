@@ -1,3 +1,7 @@
+## 1.0.3
+
+- **A wait for each step:** a new Timing tab sets each wait in the order it happens: for the link, before typing, between key presses, before checking the chat box, before restoring the clipboard and before returning to the game, each from 0 ms. Key Press Delay is now Wait Between Key Presses.
+
 ## 1.0.2
 
 - **No searching while the map is open,** as chat can't be used there. Work While the Map Is Open is gone, and a search stops if the map opens partway through.
