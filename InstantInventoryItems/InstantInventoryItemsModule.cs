@@ -72,6 +72,13 @@ namespace Bytex.InstantInventoryItems
         private SettingEntry<int> _waitForInventoryMs;
         private SettingEntry<int> _matchTolerance;
         private SettingEntry<int> _keyDelayMs;
+        private SettingEntry<int> _scrollWaitMs;
+        private SettingEntry<int> _notchGapMs;
+        private SettingEntry<int> _scrollAfterMs;
+        private SettingEntry<int> _hideBarsMs;
+        private SettingEntry<int> _clickWaitMs;
+        private SettingEntry<int> _holdClickMs;
+        private SettingEntry<int> _clickGapMs;
         private SettingEntry<bool> _saveScreenshots;
         private SettingEntry<bool> _scrollInventory;
         private SettingEntry<int> _scrollNotches;
@@ -174,15 +181,43 @@ namespace Bytex.InstantInventoryItems
             _waitForInventoryMs = settings.DefineSlider("WaitForInventoryMs", 1000,
                 () => "Wait for Inventory (ms)",
                 () => "The longest to wait for the inventory to open. Instant Inventory Items carries on as soon as it's fully drawn; raise this if your inventory sometimes takes longer to appear.",
-                200, 3000);
+                0, 3000);
             _matchTolerance = settings.DefineSlider("MatchTolerance", 7,
                 () => "Match Tolerance",
                 () => "How different from its icon an item on screen may look and still be used. Raise it if items in your inventory aren't found; lower it if the wrong item is used. Save Search Screenshots shows each search's score.",
                 1, 30);
-            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 60,
-                () => "Key Press Delay (ms)",
-                () => "Time between simulated key presses and clicks. Raise it if the inventory doesn't open or the item isn't used. Below one game frame (about 16 ms at 60 FPS) input may be missed.",
-                20, 250);
+            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 30,
+                () => "Wait Between Key Presses (ms)",
+                () => "How long an Inventory Key modifier (Shift, Ctrl or Alt) is held before the key is pressed. Raise it if the inventory sometimes doesn't open. Below one game frame (about 16 ms at 60 FPS) input may be missed.",
+                0, 250);
+            _scrollWaitMs = settings.DefineSlider("ScrollWaitMs", 60,
+                () => "Wait Before Scrolling (ms)",
+                () => "How long the cursor rests on the inventory before each scroll step, so the game sees it there. Used only while Scroll the Inventory is on.",
+                0, 1000);
+            _notchGapMs = settings.DefineSlider("NotchGapMs", 20,
+                () => "Wait Between Scroll Notches (ms)",
+                () => "How long to wait between the mouse wheel notches of one scroll step (Scroll Step). Used only while Scroll the Inventory is on.",
+                0, 250);
+            _scrollAfterMs = settings.DefineSlider("ScrollAfterMs", 60,
+                () => "Wait After Scrolling (ms)",
+                () => "How long to wait after each scroll step before the next, or before the inventory is looked at again (it's then watched until it stops moving). Used only while Scroll the Inventory is on.",
+                0, 1000);
+            _hideBarsMs = settings.DefineSlider("HideBarsMs", 50,
+                () => "Wait After Hiding the Bars (ms)",
+                () => "When a bar covers the item about to be clicked, or the screen has to be copied, the bars are hidden first: how long to wait for Blish HUD to draw without them.",
+                0, 1000);
+            _clickWaitMs = settings.DefineSlider("ClickWaitMs", 60,
+                () => "Wait Before Clicking (ms)",
+                () => "How long the cursor rests on the item (or Deposit All Materials) before it's clicked, so the game sees it there. Raise it if the item is found but not used.",
+                0, 1000);
+            _holdClickMs = settings.DefineSlider("HoldClickMs", 60,
+                () => "Hold Click For (ms)",
+                () => "How long the mouse button is held down for each click. Together with Wait Between Clicks it must stay within Windows' double-click time (500 ms unless you changed it).",
+                0, 200);
+            _clickGapMs = settings.DefineSlider("ClickGapMs", 60,
+                () => "Wait Between Clicks (ms)",
+                () => "How long to wait after each click is let go: between the double-click's two clicks, and after the last before the cursor is moved away.",
+                0, 200);
             _scrollInventory = settings.DefineSetting("ScrollInventory", true,
                 () => "Scroll the Inventory",
                 () => "If the item isn't in view, scroll the inventory to look for it. Instant Inventory Items finds the inventory window by the bag at its top left, so keep that on screen.");
@@ -214,9 +249,14 @@ namespace Bytex.InstantInventoryItems
                 }));
             _settingsWindow.AddTab("Using Items", SettingsWindow.Icons.Bag, () => new SettingsWithValuesView(
                 new SettingsSection("Deposit All Materials", new SettingEntry[] { _depositKey }),
-                new SettingsSection("Inventory", new SettingEntry[] { _inventoryKey, _closeInventory, _waitForInventoryMs, _scrollInventory, _scrollNotches }),
-                new SettingsSection("Troubleshooting", new SettingEntry[] { _matchTolerance, _keyDelayMs, _saveScreenshots },
+                new SettingsSection("Inventory", new SettingEntry[] { _inventoryKey, _closeInventory, _scrollInventory, _scrollNotches }),
+                new SettingsSection("Troubleshooting", new SettingEntry[] { _matchTolerance, _saveScreenshots },
                     ("Open Screenshot Folder", "Open the folder Save Search Screenshots saves to.", OpenScreenshotFolder))));
+            // Every wait, in the order the steps happen.
+            _settingsWindow.AddTab("Timing", SettingsWindow.Icons.Hourglass, () => new SettingsWithValuesView(
+                new SettingsSection("Opening the Inventory", new SettingEntry[] { _keyDelayMs, _waitForInventoryMs }),
+                new SettingsSection("Scrolling", new SettingEntry[] { _scrollWaitMs, _notchGapMs, _scrollAfterMs }),
+                new SettingsSection("Using the Item", new SettingEntry[] { _hideBarsMs, _clickWaitMs, _holdClickMs, _clickGapMs })));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
@@ -251,6 +291,13 @@ namespace Bytex.InstantInventoryItems
                 WaitForInventoryMs = () => _waitForInventoryMs.Value,
                 Tolerance = () => _matchTolerance.Value / 100.0,
                 KeyDelayMs = () => _keyDelayMs.Value,
+                ScrollWaitMs = () => _scrollWaitMs.Value,
+                NotchGapMs = () => _notchGapMs.Value,
+                ScrollAfterMs = () => _scrollAfterMs.Value,
+                HideBarsMs = () => _hideBarsMs.Value,
+                ClickWaitMs = () => _clickWaitMs.Value,
+                HoldClickMs = () => _holdClickMs.Value,
+                ClickGapMs = () => _clickGapMs.Value,
                 SaveScreenshots = () => _saveScreenshots.Value,
                 ScreenshotDirectory = _screenshotDirectory,
                 HideBars = hide => _hiddenForUse = hide,
@@ -282,7 +329,7 @@ namespace Bytex.InstantInventoryItems
             _settingsWindow = new SettingsWindow("Instant Inventory Items", _icon, "bytex.instantinventoryitems.settings");
             AddSettingsTabs();
             _barsShownSettings = new SettingsUsedWhen(() => _showBars.Value, _showInCombat, _showWhileMapOpen).On(_showBars);
-            _scrollSettings = new SettingsUsedWhen(() => _scrollInventory.Value, _scrollNotches).On(_scrollInventory);
+            _scrollSettings = new SettingsUsedWhen(() => _scrollInventory.Value, _scrollNotches, _scrollWaitMs, _notchGapMs, _scrollAfterMs).On(_scrollInventory);
 
             _showBarsKey.Value.Activated += ShowBarsKey_Activated;
             // Kept from the game, like the item hotkeys, so a key the game also uses does only this.

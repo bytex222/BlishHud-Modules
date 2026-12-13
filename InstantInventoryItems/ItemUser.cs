@@ -22,6 +22,7 @@ namespace Bytex.InstantInventoryItems
         public Func<int> WaitForInventoryMs;
         public Func<double> Tolerance;
         public Func<int> KeyDelayMs;
+        public Func<int> ScrollWaitMs, NotchGapMs, ScrollAfterMs, HideBarsMs, ClickWaitMs, HoldClickMs, ClickGapMs;
         public Func<bool> SaveScreenshots;
         public string ScreenshotDirectory;
         /// <summary>Hides (true) or shows again (false) the bars, so they're neither in a screen copy nor under the click.</summary>
@@ -48,8 +49,6 @@ namespace Bytex.InstantInventoryItems
 
         private const int MaxScreenshots = 10;
 
-        // Between the notches (each ChatInput.WheelNotch) of one scroll step, about a game frame apart.
-        private const int NotchGapMs = 20;
         // Scroll steps in one search, up and down together: the most a large inventory needs, and a limit on how far
         // the camera zooms if the wheel somehow misses the inventory.
         private const int MaxScrollSteps = 40;
@@ -392,7 +391,7 @@ namespace Bytex.InstantInventoryItems
             {
                 while (steps++ < MaxScrollSteps)
                 {
-                    await ScrollAsync(spot, direction, settleNext: true);
+                    await ScrollAsync(spot, direction); // then SettleAsync watches it stop
                     bool moved;
                     (shot, moved) = await SettleAsync(shot, spot);
                     Step($"scrolled {(direction < 0 ? "up" : "down")}{(moved ? "" : ", but nothing moved")}");
@@ -410,15 +409,12 @@ namespace Bytex.InstantInventoryItems
         /// Turns the mouse wheel over the spot by <paramref name="steps"/> steps (negative is up), with the cursor parked
         /// in a corner afterwards: an item's tooltip or hover highlight would change the next screenshot.
         /// </summary>
-        /// <param name="settleNext">The caller waits for the inventory to settle itself (<see cref="SettleAsync"/>),
-        /// so there's no need to wait a fixed time for it here.</param>
-        private async Task ScrollAsync(InventorySpot spot, int steps, bool settleNext = false)
+        private async Task ScrollAsync(InventorySpot spot, int steps)
         {
             if (spot == null || steps == 0) return;
             var window = GameService.GameIntegration.Gw2Instance.Gw2WindowHandle;
             if (!ScreenGrab.TryGetClientArea(window, out var area)) return;
             int x = area.X + spot.X, y = area.Y + spot.Y;
-            int delay = _options.KeyDelayMs();
             int distance = Math.Sign(steps) * -WheelNotch; // a positive wheel turn scrolls up
             int notches = Math.Max(1, _options.ScrollNotches());
 
@@ -430,10 +426,10 @@ namespace Bytex.InstantInventoryItems
                     EnsureAllowed();
                     EnsureSafe(chatOpen: false);
                     Mouse.SetPosition(x, y, true);
-                    await Task.Delay(delay); // GW2 must see the cursor over the inventory before the wheel turns
+                    await Task.Delay(_options.ScrollWaitMs()); // GW2 must see the cursor over the inventory before the wheel turns
                     for (int notch = 0; notch < notches; notch++)
                     {
-                        if (notch > 0) await Task.Delay(NotchGapMs);
+                        if (notch > 0) await Task.Delay(_options.NotchGapMs());
                         EnsureSafe(chatOpen: false);
                         // Blish HUD may still have a control (a bar, say) as the one under the cursor, and its mouse
                         // hook would keep the wheel from the game. The next mouse move works it out again.
@@ -441,16 +437,15 @@ namespace Bytex.InstantInventoryItems
                         // Sent as real input; the game ignores wheel messages posted to it.
                         Mouse.RotateWheel(distance, false, x, y, true);
                     }
-                    await Task.Delay(delay);
+                    // The tooltip and hover highlight go, and the scrolled inventory is drawn. When the caller then waits
+                    // for it to settle, this is only how soon it starts looking.
+                    await Task.Delay(_options.ScrollAfterMs());
                 }
             }
             finally
             {
                 ParkCursor(area);
             }
-            // The tooltip and hover highlight go, and the scrolled inventory is drawn. When the caller waits for it to
-            // settle, a shorter wait is enough to start looking.
-            await Task.Delay(settleNext ? PollMs : delay);
         }
 
         /// <summary>Whether the inventory around the spot looks different between two screenshots (<see cref="InventorySpot.ColumnMoved"/>).</summary>
@@ -478,7 +473,7 @@ namespace Bytex.InstantInventoryItems
             if (_barsHidden) return;
             _options.HideBars(true);
             _barsHidden = true;
-            await Task.Delay(50); // Blish HUD draws a frame or two without the bars
+            await Task.Delay(_options.HideBarsMs()); // Blish HUD draws a frame or two without the bars
         }
 
         /// <summary>
@@ -512,15 +507,15 @@ namespace Bytex.InstantInventoryItems
         private async Task PressInventoryKeyAsync()
         {
             int delay = _options.KeyDelayMs();
+            // Nothing is waited for after it: opening, the window is watched for (Wait for Inventory); closing ends the use.
             await PressBindingAsync(_options.InventoryKey(), delay, "Set Inventory Key in the settings.", EnsureAllowed);
             Step("pressed Inventory Key");
-            await Task.Delay(delay);
         }
 
         /// <summary>Clicks (or double-clicks) at a screen position, then parks the cursor in a corner.</summary>
         private async Task ClickAsync(int x, int y, int clicks)
         {
-            int delay = Math.Min(_options.KeyDelayMs(), 100); // both clicks must land within Windows' double-click time
+            int hold = _options.HoldClickMs(), gap = _options.ClickGapMs(); // both clicks must land within Windows' double-click time
             SavePlayerCursor();
             bool buttonDown = false;
             try
@@ -529,17 +524,17 @@ namespace Bytex.InstantInventoryItems
                 EnsureSafe(chatOpen: false);
                 // sendToSystem: screen coordinates, and real input, as GW2 needs the cursor over the item.
                 Mouse.SetPosition(x, y, true);
-                await Task.Delay(delay); // let GW2 see the cursor over the item first
+                await Task.Delay(_options.ClickWaitMs()); // let GW2 see the cursor over the item first
                 for (int click = 0; click < clicks; click++)
                 {
                     EnsureAllowed();
                     EnsureSafe(chatOpen: false);
                     Mouse.Press(MouseButton.LEFT, x, y, true);
                     buttonDown = true;
-                    await Task.Delay(delay); // GW2 reads input once per frame
+                    await Task.Delay(hold); // GW2 reads input once per frame
                     Mouse.Release(MouseButton.LEFT, x, y, true);
                     buttonDown = false;
-                    await Task.Delay(delay);
+                    await Task.Delay(gap);
                 }
             }
             finally

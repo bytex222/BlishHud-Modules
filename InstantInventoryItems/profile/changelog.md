@@ -1,3 +1,7 @@
+## 1.0.1
+
+- **A wait for each step:** a new Timing tab sets each wait in the order it happens: holding the Inventory Key's modifier, waiting for the inventory, before, between and after scroll notches, after hiding the bars, before clicking, holding the click and between clicks, each from 0 ms. Key Press Delay is now Wait Between Key Presses.
+
 ## 1.0.0
 
 - **First release:** bars of inventory items anywhere on screen; click one or press its hotkey to use it.

@@ -82,19 +82,39 @@ Inventory:
 
 - **Inventory Key** (I) – your game's Inventory key (Options, Control Options).
 - **Close Inventory Afterwards** (on) – close the inventory again if Instant Inventory Items opened it.
-- **Wait for Inventory (ms)** (1000, 200–3000) – the longest to wait for the inventory to open. Instant Inventory Items carries on as soon as the inventory is fully drawn; raise this if it sometimes takes longer to appear.
 - **Scroll the Inventory** (on) – scroll the inventory to find items that aren't in view.
 - **Scroll Step (Notches)** (2, 1–10) – mouse wheel notches per scroll step. Lower it if items further down are skipped; raise it to get through large bags faster.
 
 Troubleshooting:
 
 - **Match Tolerance** (7, 1–30) – how different from its icon the item on screen may look. Raise it if items aren't found; lower it if the wrong item is used.
-- **Key Press Delay (ms)** (60, 20–250) – time between simulated key presses and clicks. Raise it if the inventory doesn't open or the item isn't used.
 - **Save Search Screenshots** (off) – save each search's screenshot with the best match boxed and scored; the last 10 are kept. Each use's steps and timings also go in the Blish HUD log. **Open Screenshot Folder** opens them.
 
 ### Item Hotkeys
 
 Right-click an item and choose **Set Hotkey** to give it a key of its own. It works while the bars are hidden too, but not while you're typing in chat, and only while its bar's layout is in use. The key is kept from the game, so pick one you don't need for anything else. In PvP and WvW every hotkey is off, and the keys go to the game as usual.
+
+### Timing
+
+Every wait, in the order the steps happen. Raise the one for a step that sometimes goes wrong. Each can go down to 0 ms, but below one game frame (about 16 ms at 60 FPS) keys and clicks may be missed.
+
+Opening the Inventory:
+
+- **Wait Between Key Presses (ms)** (30, 0–250) – how long an Inventory Key modifier (Shift, Ctrl or Alt) is held before the key.
+- **Wait for Inventory (ms)** (1000, 0–3000) – the longest to wait for the inventory to open. Instant Inventory Items carries on as soon as the inventory is fully drawn; raise this if it sometimes takes longer to appear.
+
+Scrolling (greyed out while Scroll the Inventory is off):
+
+- **Wait Before Scrolling (ms)** (60, 0–1000) – how long the cursor rests on the inventory before each scroll step.
+- **Wait Between Scroll Notches (ms)** (20, 0–250) – between the mouse wheel notches of one step.
+- **Wait After Scrolling (ms)** (60, 0–1000) – after each step, before the next or before the inventory is looked at again.
+
+Using the Item:
+
+- **Wait After Hiding the Bars (ms)** (50, 0–1000) – when a bar covers the item or the screen has to be copied, for Blish HUD to draw without them.
+- **Wait Before Clicking (ms)** (60, 0–1000) – how long the cursor rests on the item (or Deposit All Materials) before it's clicked. Raise it if the item is found but not used.
+- **Hold Click For (ms)** (60, 0–200) – how long the button is held for each click.
+- **Wait Between Clicks (ms)** (60, 0–200) – after each click: between the double-click's two, and after the last. With Hold Click For it must stay within Windows' double-click time.
 
 ## API Key
 
@@ -106,7 +126,7 @@ Listing your items needs an API key with the **account**, **characters** and **i
 - **Items further down are skipped:** lower Scroll Step (Notches).
 - **"Not in your inventory":** check the item is in this character's bags. Turn on Save Search Screenshots and try again: if the box is on the right item, raise Match Tolerance above the score shown.
 - **The wrong item is used:** lower Match Tolerance.
-- **The inventory doesn't open:** set Inventory Key to your game's key, or raise Key Press Delay.
+- **The inventory doesn't open:** set Inventory Key to your game's key, or raise Wait Between Key Presses (Timing tab).
 - **"Couldn't find Deposit All Materials":** the button at the inventory's top right is covered, or the window is too narrow to show it. Turn on Save Search Screenshots and try again to see where it looked.
 - **The bars are gone and hotkeys do nothing:** if the icon is greyed out, you're in PvP or WvW (including the Heart of the Mists and Armistice Bastion), where Instant Inventory Items is off. Or the layout in use has no bars: switch layouts, or check which layout is set for this character.
 
