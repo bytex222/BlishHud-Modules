@@ -1,9 +1,6 @@
-## 1.0.3
-
-- **A wait for each step:** a new Timing tab sets each wait in the order it happens: after switching to the game, before typing, between key presses, before checking the chat box, before reopening chat, and the map's zoom steps, each from 0 ms. Key Press Delay is now Wait Between Key Presses.
-
 ## 1.0.2
 
+- **A wait for each step:** a new Timing tab sets each wait in the order it happens: after switching to the game, before typing, between key presses, before checking the chat box, before reopening chat, and the map's zoom steps, each from 0 ms. Key Press Delay is now Wait Between Key Presses.
 - **Paste into Chat and Whisper to Self wait for the map to close,** as chat can't be used there; they stop if the map opens partway through. Show on Map works as before.
 - **Websites in the menu:** `external-links.json` in the module's folder lists sites a result's menu opens, at the bottom (gw2efficiency, GW2BLTC and GW2TP for items to start with). Add your own with `@@name@@`, `@@chat@@` and `@@id@@`.
 - **Open Focused** (on): off leaves the search box unfocused when the window opens.

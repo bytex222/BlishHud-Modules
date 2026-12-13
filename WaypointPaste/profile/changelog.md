@@ -1,10 +1,7 @@
-## 1.0.3
+## 1.0.2
 
 - **A wait for each step:** the new Timing tab sets each wait in the order it happens: before typing, between key presses, before checking the chat box, before reopening chat, before clicking and how long the click is held, each from 0 ms. Key Press Delay is now Wait Between Key Presses. Wait Before Clicking Link is now Wait Before Clicking, with the cursor resting on the link meanwhile.
 - **Auto-click no longer stops when chat is left open:** if chat is open and empty after the whisper or before the click, it's closed and the link is clicked. Text you typed is never sent.
-
-## 1.0.2
-
 - **Waits for the map to close:** Paste Waypoint doesn't run while the world map is open, as chat can't be used there, and stops if the map opens partway through.
 
 ## 1.0.1
