@@ -56,7 +56,6 @@ Chat:
 
 - **Overwrite Unsent Chat Text** (off) – for Whisper to Yourself: if chat holds text you typed but didn't send, delete it and send the whisper. That text can't be recovered. Off: stop and leave your text in chat.
 - **Switch to /s After Whisper** (off) – switch chat back to /s after Whisper to Yourself, so your next message isn't whispered to yourself.
-- **Key Press Delay (ms)** (60, 20–250) – raise it if pasted or whispered text is sometimes typed wrong.
 
 Corner Icon:
 
@@ -126,6 +125,26 @@ Markers on the Minimap:
 - **Forget Learned Portals** button – removes every portal you've added.
 - **Forget Ignored Locations** button – asks again about portals you chose Do Not Ask Again for This Location for.
 - **Forget Ignored Destinations** button – asks again about portals to maps you chose Do Not Ask Again for This Destination for.
+
+### Timing
+
+Every wait, in the order the steps happen. Raise the one for a step that sometimes goes wrong. Each can go down to 0 ms, but below one game frame (about 16 ms at 60 FPS) keys and clicks may be missed.
+
+Switching to the Game:
+
+- **Wait After Switching to the Game (ms)** (60, 0–1000) – after the game takes focus back from the search window, before any key is pressed (Paste into Chat, Whisper to Yourself, opening the map).
+
+Chat:
+
+- **Wait Before Typing (ms)** (20, 0–1000) – after chat opens, before anything is typed.
+- **Wait Between Key Presses (ms)** (30, 0–250) – between simulated key presses, and how long Shift or Ctrl is held for a shortcut. Also how long a World Map Key modifier is held. Raise it if text is sometimes typed wrong.
+- **Wait Before Checking the Chat Box (ms)** (20, 0–1000) – after the chat box's text is copied, before it's read. For Whisper to Yourself: first for text you hadn't sent, then that the whisper was typed right.
+- **Wait Before Reopening Chat (ms)** (60, 0–1000) – for Whisper to Yourself: after chat closes, before it's opened again (chat open as the whisper started, switching back to /s).
+
+Opening the Map:
+
+- **Wait for the Map to Zoom (ms)** (200, 0–1000) – the longest each of the first zoom steps waits for the map to start zooming.
+- **Wait Between Zoom Steps (ms)** (20, 0–250) – between the rest of the zoom steps. Both greyed out unless Open Map After Show on Map and Zoom Out Map After Opening are on.
 
 ## Install
 

@@ -1,3 +1,7 @@
+## 1.0.3
+
+- **A wait for each step:** a new Timing tab sets each wait in the order it happens: after switching to the game, before typing, between key presses, before checking the chat box, before reopening chat, and the map's zoom steps, each from 0 ms. Key Press Delay is now Wait Between Key Presses.
+
 ## 1.0.2
 
 - **Paste into Chat and Whisper to Self wait for the map to close,** as chat can't be used there; they stop if the map opens partway through. Show on Map works as before.

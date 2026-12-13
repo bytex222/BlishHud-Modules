@@ -89,6 +89,13 @@ namespace Bytex.TyriaSearch
         private SettingEntry<bool> _overwriteUnsentText;
         private SettingEntry<bool> _switchBackToSay;
         private SettingEntry<int> _keyDelayMs;
+        private SettingEntry<int> _focusDelayMs;
+        private SettingEntry<int> _openChatDelayMs;
+        private SettingEntry<int> _readChatDelayMs;
+        private SettingEntry<int> _closeChatDelayMs;
+        private SettingEntry<int> _mapAnswerMs;
+        private SettingEntry<int> _zoomStepMs;
+        private SettingsUsedWhen _mapZoomTimingSettings;
         private SettingEntry<ResultAction> _leftClick;
         private SettingEntry<ResultAction> _rightClick;
         private SettingEntry<bool> _openFocused;
@@ -291,10 +298,34 @@ namespace Bytex.TyriaSearch
             _switchBackToSay = settings.DefineSetting("SwitchBackToSay", false,
                 () => "Switch to /s After Whisper",
                 () => "After Whisper to Yourself, switch chat back to /s, so the next message you type isn't also whispered to yourself. Off: chat stays on the whisper channel.");
-            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 60,
-                () => "Key Press Delay (ms)",
-                () => "Time between simulated key presses for Paste into Chat and Whisper to Yourself. Raise it if text is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
-                20, 250);
+            _focusDelayMs = settings.DefineSlider("FocusDelayMs", 60,
+                () => "Wait After Switching to the Game (ms)",
+                () => "How long to wait after the game takes focus back from the search window, before any key is pressed (Paste into Chat, Whisper to Yourself, and opening the map for Show on Map).",
+                0, 1000);
+            _openChatDelayMs = settings.DefineSlider("OpenChatDelayMs", 20,
+                () => "Wait Before Typing (ms)",
+                () => "How long to wait after chat opens before anything is typed into it. Raise it if the start of the text is sometimes missing.",
+                0, 1000);
+            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 30,
+                () => "Wait Between Key Presses (ms)",
+                () => "How long to wait between simulated key presses, and how long Ctrl or a World Map Key modifier is held for a shortcut. Raise it if text is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
+                0, 250);
+            _readChatDelayMs = settings.DefineSlider("ReadChatDelayMs", 20,
+                () => "Wait Before Checking the Chat Box (ms)",
+                () => "For Whisper to Yourself: how long to wait after the chat box's text is copied before it's checked, first for text you hadn't sent, then that the whisper was typed right. Raise it if you're told the whisper wasn't typed correctly when it looked fine.",
+                0, 1000);
+            _closeChatDelayMs = settings.DefineSlider("CloseChatDelayMs", 60,
+                () => "Wait Before Reopening Chat (ms)",
+                () => "For Whisper to Yourself: how long to wait after chat closes before it's opened again, when chat was open as the whisper started and when switching back to /s.",
+                0, 1000);
+            _mapAnswerMs = settings.DefineSlider("MapAnswerMs", 200,
+                () => "Wait for the Map to Zoom (ms)",
+                () => "For Zoom Out Map After Opening: the longest each of the first zoom steps waits for the map to start zooming, as it may still be opening. Used only while Open Map After Show on Map and Zoom Out Map After Opening are on.",
+                0, 1000);
+            _zoomStepMs = settings.DefineSlider("ZoomStepMs", 20,
+                () => "Wait Between Zoom Steps (ms)",
+                () => "For Zoom Out Map After Opening: once the map zooms, how long to wait between the rest of the zoom steps. Used only while Open Map After Show on Map and Zoom Out Map After Opening are on.",
+                0, 250);
             _leftClick = settings.DefineSetting("LeftClickAction", ResultAction.CopyChatLink,
                 () => "Left-Click a Result",
                 () => "What clicking a result does. When it can't be done for that result (no chat link, or no map position), the wiki page opens instead. Shift-click always shows the menu.");
@@ -319,7 +350,7 @@ namespace Bytex.TyriaSearch
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
                 new SettingsSection("Search Window", new SettingEntry[] { _openKey, _openFocused, _leftClick, _rightClick }),
-                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs }),
+                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _settingsWindow.AddTab("Search", _searchTabIcon, () => new SettingsWithValuesView(
                 new SettingsSection("Places", new SettingEntry[]
@@ -347,6 +378,11 @@ namespace Bytex.TyriaSearch
                     ("Forget Ignored Locations", "Ask again about portals at every spot you chose Do Not Ask Again for This Location for.", ForgetIgnoredLocations),
                     ("Forget Ignored Destinations", "Ask again about portals to every map you chose Do Not Ask Again for This Destination for. Portals to and from fractals, guild halls, homesteads, the Mistlock Sanctuary, PvP and WvW are never asked about.", ForgetIgnoredDestinations))
                 { BuildExtra = panel => LearnedPortalsList.Build(panel, _portalLearner) }));
+            // Every wait, in the order the steps happen.
+            _settingsWindow.AddTab("Timing", SettingsWindow.Icons.Hourglass, () => new SettingsWithValuesView(
+                new SettingsSection("Switching to the Game", new SettingEntry[] { _focusDelayMs }),
+                new SettingsSection("Chat", new SettingEntry[] { _openChatDelayMs, _keyDelayMs, _readChatDelayMs, _closeChatDelayMs }),
+                new SettingsSection("Opening the Map", new SettingEntry[] { _mapAnswerMs, _zoomStepMs })));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
@@ -386,6 +422,8 @@ namespace Bytex.TyriaSearch
                 point => (_portalPanelX.Value, _portalPanelY.Value) = (point.X, point.Y));
             SetPortals();
             _mapOpenSettings = new SettingsUsedWhen(() => _openMapOnShow.Value, _keepSearchOpenOnMap, _zoomOutMap).On(_openMapOnShow);
+            _mapZoomTimingSettings = new SettingsUsedWhen(() => _openMapOnShow.Value && _zoomOutMap.Value, _mapAnswerMs, _zoomStepMs)
+                .On(_openMapOnShow, _zoomOutMap);
             _minimapSettings = new SettingsUsedWhen(() => _showOnMinimap.Value,
                 _showDistanceOnMinimap, _pulseIconOnMinimap, _backingOpacityOnMinimap).On(_showOnMinimap);
             _minimapFlashSettings = new SettingsUsedWhen(() => _showOnMinimap.Value && _showDistanceOnMinimap.Value,
@@ -566,6 +604,7 @@ namespace Bytex.TyriaSearch
             _settingsWindow?.Dispose();
             _cornerIcon?.Dispose();
             _mapOpenSettings?.Dispose();
+            _mapZoomTimingSettings?.Dispose();
             _minimapSettings?.Dispose();
             _minimapFlashSettings?.Dispose();
             _mapMarker?.Dispose();
@@ -1242,12 +1281,12 @@ namespace Bytex.TyriaSearch
         }
 
         internal void PasteIntoChat(SearchItem item) =>
-            _ = RunChatActionAsync(delay => ChatActions.InsertIntoChatAsync(item.Entry.ChatLink, delay));
+            _ = RunChatActionAsync(delays => ChatActions.InsertIntoChatAsync(item.Entry.ChatLink, delays));
 
         internal void WhisperToSelf(SearchItem item) =>
-            _ = RunChatActionAsync(delay => ChatActions.WhisperToSelfAsync(item.Entry.ChatLink, delay, _overwriteUnsentText.Value, _switchBackToSay.Value));
+            _ = RunChatActionAsync(delays => ChatActions.WhisperToSelfAsync(item.Entry.ChatLink, delays, _overwriteUnsentText.Value, _switchBackToSay.Value));
 
-        private async Task RunChatActionAsync(Func<int, Task> action)
+        private async Task RunChatActionAsync(Func<ChatDelays, Task> action)
         {
             if (_busy) return;
             _busy = true;
@@ -1255,14 +1294,15 @@ namespace Bytex.TyriaSearch
             SavedClipboard saved = null;
             try
             {
-                int delay = _keyDelayMs.Value;
+                var delays = new ChatDelays(_openChatDelayMs.Value, _closeChatDelayMs.Value, _keyDelayMs.Value,
+                    _readChatDelayMs.Value, "Wait Between Key Presses");
                 _window.ReleaseFocus();
                 await ChatActions.FocusGameAsync();
                 if (GameService.Gw2Mumble.UI.IsMapOpen) throw new AbortException(ChatInput.MapOpenMessage);
-                await Task.Delay(delay);
+                await Task.Delay(_focusDelayMs.Value);
 
                 saved = await SavedClipboard.SaveAsync();
-                await action(delay);
+                await action(delays);
             }
             catch (AbortException ex)
             {
@@ -1294,10 +1334,9 @@ namespace Bytex.TyriaSearch
                 _window.ReleaseFocus(); // the map key must reach the game
                 if (!_keepSearchOpenOnMap.Value) _window.Hide(); // it would cover the map
                 await ChatActions.FocusGameAsync();
-                int delay = _keyDelayMs.Value;
-                await Task.Delay(delay);
+                await Task.Delay(_focusDelayMs.Value);
 
-                await ChatInput.PressBindingAsync(_gameMapKey.Value, delay, "Set World Map Key in Tyria Search's settings.");
+                await ChatInput.PressBindingAsync(_gameMapKey.Value, _keyDelayMs.Value, "Set World Map Key in Tyria Search's settings.");
                 if (_zoomOutMap.Value) await ZoomMapOutAsync();
             }
             catch (AbortException ex)
@@ -1315,16 +1354,15 @@ namespace Bytex.TyriaSearch
         private const int MaxZoomOutSteps = 15;
         // Notches sent one at a time, each waiting for the map to start zooming, before the rest are sent regardless:
         // the map may still be opening and miss the first.
+        // (Wait for the Map to Zoom); once the map takes the wheel, the rest are sent Wait Between Zoom Steps apart,
+        // about a game frame by default, like a quick flick of the wheel.
         private const int MaxUnansweredSteps = 2;
-        private const int AnswerTimeoutMs = 200;
-        // Once the map takes the wheel, the rest are sent about a game frame apart, like a quick flick of the wheel.
-        private const int FastStepMs = 20;
 
         /// <summary>
         /// Zooms the just-opened map all the way out, so the marker is on screen wherever it is. Sends a notch at a
         /// time until the map starts zooming, then the rest in a quick burst.
         /// </summary>
-        private static async Task ZoomMapOutAsync()
+        private async Task ZoomMapOutAsync()
         {
             var ui = GameService.Gw2Mumble.UI;
             if (!await ChatInput.WaitAsync(() => ui.IsMapOpen, 2000)) return;
@@ -1342,8 +1380,8 @@ namespace Bytex.TyriaSearch
                 // Negative, towards the player: zoom out. Sent as real input; the game ignores wheel messages posted to it.
                 Mouse.RotateWheel(-ChatInput.WheelNotch, false, -1, -1, true);
 
-                if (answered || step > MaxUnansweredSteps) await Task.Delay(FastStepMs);
-                else answered = await ChatInput.WaitAsync(() => ui.MapScale > startScale * 1.01, AnswerTimeoutMs);
+                if (answered || step > MaxUnansweredSteps) await Task.Delay(_zoomStepMs.Value);
+                else answered = await ChatInput.WaitAsync(() => ui.MapScale > startScale * 1.01, _mapAnswerMs.Value);
             }
         }
 
