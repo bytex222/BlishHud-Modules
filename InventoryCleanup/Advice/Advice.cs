@@ -17,6 +17,7 @@ namespace Bytex.InventoryCleanup.Advice
         [Description("Open")] Open,
         [Description("Use")] Use,
         [Description("Convert at a Vendor")] Convert,
+        [Description("Feed to Gobbler")] Gobbler,
         [Description("Sell to Vendor")] SellToVendor,
         [Description("Extract Upgrades")] ExtractUpgrades,
         [Description("Salvage")] Salvage,
@@ -37,7 +38,7 @@ namespace Bytex.InventoryCleanup.Advice
         public static readonly AdviceKind[] Actions =
         {
             AdviceKind.Deposit, AdviceKind.Stack, AdviceKind.UseToUnlock, AdviceKind.AddToCollection, AdviceKind.Open,
-            AdviceKind.Use, AdviceKind.Convert, AdviceKind.SellToVendor, AdviceKind.ExtractUpgrades, AdviceKind.Salvage, AdviceKind.SellOnTradingPost,
+            AdviceKind.Use, AdviceKind.Convert, AdviceKind.Gobbler, AdviceKind.SellToVendor, AdviceKind.ExtractUpgrades, AdviceKind.Salvage, AdviceKind.SellOnTradingPost,
             AdviceKind.Refine, AdviceKind.Delete, AdviceKind.PlayToUse,
         };
 
@@ -71,6 +72,7 @@ namespace Bytex.InventoryCleanup.Advice
             [AdviceKind.Open] = new Color(0x63, 0xD3, 0x5A),
             [AdviceKind.Use] = new Color(0xA6, 0xE8, 0x7C),
             [AdviceKind.Convert] = new Color(0x2E, 0xB8, 0x9A),
+            [AdviceKind.Gobbler] = new Color(0xD0, 0x5C, 0xF2),
             [AdviceKind.SellToVendor] = new Color(0xC4, 0xC4, 0xC4),
             [AdviceKind.ExtractUpgrades] = new Color(0xD6, 0xF2, 0x6B),
             [AdviceKind.Salvage] = new Color(0xFF, 0x8C, 0x32),
@@ -103,6 +105,7 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.Open => "O",
             AdviceKind.Use => "Us",
             AdviceKind.Convert => "Cv",
+            AdviceKind.Gobbler => "G",
             AdviceKind.SellToVendor => "V",
             AdviceKind.ExtractUpgrades => "E",
             AdviceKind.Salvage => "S",
@@ -126,6 +129,7 @@ namespace Bytex.InventoryCleanup.Advice
             AdviceKind.Open => "Double-click these to open them.",
             AdviceKind.Use => "Double-click these to turn them into what they give (luck, karma, currencies, unlocks).",
             AdviceKind.Convert => "Take these to the vendor that exchanges them for something else; each one's tooltip says which.",
+            AdviceKind.Gobbler => "Double-click the gobbler each tooltip names and trade these in. Most take only a few trades a day, and they take from your bank and material storage too.",
             AdviceKind.SellToVendor => "Sell these to any vendor: they're junk, or only worth their vendor price.",
             AdviceKind.ExtractUpgrades => "Take the runes, sigils or infusions out of these first, with an Upgrade Extractor or a Black Lion Salvage Kit: they're worth more than the gear.",
             AdviceKind.Salvage => "Salvage these for materials: worth more than a vendor pays, and they sell for too little on the Trading Post, or can't go there. Each one's tooltip says which salvage kit to use.",

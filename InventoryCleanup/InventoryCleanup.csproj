@@ -39,6 +39,8 @@
   <ItemGroup>
     <!-- Shown in the settings window's Information and Help and Updates tabs (Shared/ModuleInfoView.cs) -->
     <EmbeddedResource Include="profile\*.md;profile\summary.txt" LogicalName="%(Filename)%(Extension)" />
+    <!-- The built-in advice list (AdviceListStore), written out to the module's folder for players to edit. -->
+    <EmbeddedResource Include="Data\advice-list.json" LogicalName="advice-list.json" />
   </ItemGroup>
 
 </Project>

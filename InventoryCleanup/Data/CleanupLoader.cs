@@ -72,6 +72,7 @@ namespace Bytex.InventoryCleanup.Data
         private readonly Func<AdviceOptions> _options;
         private readonly Func<bool> _useWiki;
         private readonly AccountCache _cache;
+        private readonly AdviceListStore _list;
         private readonly SemaphoreSlim _one = new SemaphoreSlim(1, 1);
 
         private volatile CleanupResult _current;
@@ -121,6 +122,7 @@ namespace Bytex.InventoryCleanup.Data
             _game = new GameData(directory, _web);
             _wiki = new WikiData(directory, _web);
             _cache = new AccountCache(directory);
+            _list = new AdviceListStore(directory);
             _overrides = overrides;
             _options = options;
             _useWiki = useWiki;
@@ -346,6 +348,8 @@ namespace Bytex.InventoryCleanup.Data
                 .SelectMany(r => new[] { r.OutputItemId }.Concat((r.Ingredients ?? new List<Ingredient>()).Select(i => i.Id)))
                 .Concat(SalvageMaterialIds(useWiki))
                 .Concat(WikiSalvageIds())
+                // The built-in list's gobblers and what they take, for their names in the game's language.
+                .Concat(_list.Current().ItemIds())
                 .Where(id => id > 0 && !items.ContainsKey(id)).Distinct().ToList();
             if (extra.Count > 0)
                 foreach (var entry in await _game.ItemsAsync(extra, language, ct)) items[entry.Key] = entry.Value;
@@ -450,6 +454,7 @@ namespace Bytex.InventoryCleanup.Data
                 Salvage = _wikiUsed ? _wiki.Salvage : null,
                 Festivals = _wikiUsed ? _wiki.Festivals : null,
                 Overrides = _overrides,
+                List = _list.Current(),
                 Options = options,
             });
 

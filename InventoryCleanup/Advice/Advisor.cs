@@ -42,6 +42,8 @@ namespace Bytex.InventoryCleanup.Advice
         /// <summary>The festivals' dates, from the wiki; null without it.</summary>
         public List<Festival> Festivals;
         public Overrides Overrides;
+        /// <summary>Advice no API gives (gobblers): the module's built-in list, as the player may have changed it.</summary>
+        public AdviceList List = AdviceList.Empty;
         public AdviceOptions Options;
     }
 
@@ -83,6 +85,8 @@ namespace Bytex.InventoryCleanup.Advice
         private readonly Dictionary<int, int> _totals = new Dictionary<int, int>();
         private readonly int _storageSize;
         private readonly Dictionary<Slot, Verdict> _verdicts = new Dictionary<Slot, Verdict>();
+        // What the account holds anywhere it can use it from: bags, shared slots, bank, storage, worn gear.
+        private readonly HashSet<int> _owned;
         // The festivals on today (UTC), whose vendors are named first.
         private readonly List<FestivalVendors> _festivalsOn;
 
@@ -90,6 +94,8 @@ namespace Bytex.InventoryCleanup.Advice
         {
             _in = input;
             _options = input.Options;
+            _owned = new HashSet<int>(input.Account.Places.SelectMany(p => p.Equipment != null ? new[] { p, p.Equipment } : new[] { p })
+                .SelectMany(p => p.Slots).Where(s => !s.IsEmpty).Select(s => s.ItemId));
             _materials = new HashSet<int>(input.Static.Materials.SelectMany(c => c.Items ?? new List<int>()));
             _festivalsOn = FestivalVendors.On(DateTime.UtcNow, input.Festivals);
 
@@ -147,6 +153,10 @@ namespace Bytex.InventoryCleanup.Advice
             if (_in.Overrides.TryGet(item.Id, out var chosen))
                 return new Verdict(chosen, chosen == AdviceKind.Keep ? "You chose to always keep it." : "You chose this advice for it.") { Chosen = true };
 
+            // The built-in list's advice for it (not a gobbler's: those are weighed below with the rest).
+            if (_in.List.For(item.Id, item.Name).FirstOrDefault(e => e.Kind != AdviceKind.Gobbler) is AdviceListEntry listed)
+                return new Verdict(listed.Kind, listed.Reason);
+
             // What's in material storage stays there, unless it's better refined.
             if (slot.Place.Kind == PlaceKind.Materials)
                 return slot.Count == 0 ? new Verdict(AdviceKind.NoAdvice, "None stored.")
@@ -168,7 +178,8 @@ namespace Bytex.InventoryCleanup.Advice
                 if (!Advices.IsAction(verdict.Advice) || verdict.Advice == AdviceKind.Delete || verdict.Advice == AdviceKind.Stack
                     || verdict.Advice == main.Advice || main.Also.Any(a => a.Advice == verdict.Advice)) continue;
                 // Something to keep is offered only what turns it into more: a sale or an exchange.
-                if (main.Advice == AdviceKind.Keep && verdict.Advice != AdviceKind.SellOnTradingPost && verdict.Advice != AdviceKind.Convert) continue;
+                if (main.Advice == AdviceKind.Keep && verdict.Advice != AdviceKind.SellOnTradingPost && verdict.Advice != AdviceKind.Convert
+                    && verdict.Advice != AdviceKind.Gobbler) continue;
                 main.Collections ??= verdict.Collections;
                 main.Also.Add(new Verdict(verdict.Advice, verdict.Reason));
                 if (main.Also.Count >= MaxAlso) break;
@@ -200,6 +211,10 @@ namespace Bytex.InventoryCleanup.Advice
             if (main.Chosen) return;
             bool Has(AdviceKind advice) => main.Advice == advice || main.Also.Any(a => a.Advice == advice);
 
+            // A gobbler the account doesn't have that would take it.
+            if (!Has(AdviceKind.Gobbler) && main.Also.Count < MaxAlso && GobblerElsewhere(item) is Verdict elsewhere)
+                main.Also.Add(elsewhere);
+
             if (!Has(AdviceKind.Use) && (main.Advice == AdviceKind.Keep || main.Advice == AdviceKind.SellOnTradingPost || main.Advice == AdviceKind.Convert)
                 && !WastedLuck(item) && UseVerdict(item) is Verdict use && main.Also.Count < MaxAlso)
                 main.Also.Add(use);
@@ -228,6 +243,7 @@ namespace Bytex.InventoryCleanup.Advice
             yield return (() => Unlock(item, slot), true);
             yield return (() => Collection(item, slot), true);
             yield return (() => Deposit(item), true);
+            yield return (() => Gobbler(item), true);
             yield return (() => KeepByKind(item, slot), false);
             yield return (() => Luck(item), true);
             yield return (() => OpenOrUse(item, slot), true);
@@ -410,6 +426,7 @@ namespace Bytex.InventoryCleanup.Advice
                 return SpareBag(item)
                     ? Disposal(item, slot, "Every character already carries bags at least this big, and none has an empty bag slot.")
                     : new Verdict(AdviceKind.Keep, "A bag. Equip it in place of a smaller one, or keep it spare.");
+            if (GobblerItself(item) is Verdict gobbler) return gobbler;
             if (item.Type == "Tool" || item.Type == "Gathering")
                 return new Verdict(AdviceKind.Keep, item.Type == "Tool" ? "A salvage kit or other tool." : "A gathering tool.");
             if (item.Type == "Consumable" && (details == "Food" || details == "Utility") && !IsBooster(item))
@@ -777,6 +794,76 @@ namespace Bytex.InventoryCleanup.Advice
             }
             return $"{vendor.Vendor} gives any of {vendor.Count:N0} things for it, such as {Names(vendor.First.Take(2).Select(Thing))}.";
         }
+
+        // ---- Gobblers (the built-in advice list) ----
+
+        /// <summary>
+        /// Feed to Gobbler, when a gobbler the account has takes the item and there's enough of it (and of anything
+        /// else a trade takes) for one trade; null otherwise.
+        /// </summary>
+        private Verdict Gobbler(ItemInfo item)
+        {
+            var trades = GobblerTrades(item).Where(e => _owned.Contains(e.Gobbler.Id)).ToList();
+            if (trades.Count == 0) return null;
+            return new Verdict(AdviceKind.Gobbler, string.Join(" ", ByGobbler(trades).Select(g => TradeText(g, owned: true))));
+        }
+
+        /// <summary>The gobblers the account doesn't have that would take it, as advice to list under another.</summary>
+        private Verdict GobblerElsewhere(ItemInfo item)
+        {
+            var trades = GobblerTrades(item).Where(e => !_owned.Contains(e.Gobbler.Id)).ToList();
+            if (trades.Count == 0) return null;
+            return new Verdict(AdviceKind.Gobbler, string.Join(" ", ByGobbler(trades).Take(2).Select(g => TradeText(g, owned: false))));
+        }
+
+        /// <summary>The list's gobbler trades for the item that the account has enough for.</summary>
+        private IEnumerable<AdviceListEntry> GobblerTrades(ItemInfo item) =>
+            _in.List.For(item.Id, item.Name).Where(e => e.Kind == AdviceKind.Gobbler
+                && Have(item.Id) >= e.Gobbler.Takes
+                && (e.Gobbler.With == null || e.Gobbler.With.All(w => Have(w.Id) >= w.Count)));
+
+        private int Have(int id) => _totals.TryGetValue(id, out int n) ? n : 0;
+
+        /// <summary>The trades by gobbler, those with the most trades a day (no limit first) first.</summary>
+        private static IEnumerable<List<AdviceListEntry>> ByGobbler(List<AdviceListEntry> trades) =>
+            trades.GroupBy(e => e.Gobbler.Id).Select(g => g.ToList())
+                .OrderByDescending(g => g[0].Gobbler.DailyTrades ?? int.MaxValue);
+
+        /// <summary>
+        /// "Feed 50 to your Mawdrey II for a Gift from Mawdrey II, up to 5 times a day." (owned) or "A Mawdrey II, which
+        /// you don't have, takes 50 a day for …"; trades that take something else with it are joined with "or".
+        /// </summary>
+        private string TradeText(List<AdviceListEntry> trades, bool owned)
+        {
+            var first = trades[0].Gobbler;
+            string name = NameOf(first.Id, first.Name);
+            var withs = trades.Select(t => t.Gobbler.With == null || t.Gobbler.With.Count == 0 ? null
+                    : Names(t.Gobbler.With.Select(w => $"{w.Count:N0} {NameOf(w.Id, w.Item)}")))
+                .Where(w => w != null).Distinct().ToList();
+            string with = withs.Count == 0 ? "" : $" with {string.Join(" or ", withs)}";
+            string gives = string.IsNullOrWhiteSpace(first.Gives) ? "" : $" for {first.Gives}";
+            string daily = first.DailyTrades switch
+            {
+                null => "",
+                1 => ", once a day",
+                int n => $", up to {n} times a day",
+            };
+            return owned
+                ? $"Feed {first.Takes:N0}{with} to your {name}{gives}{daily}."
+                : $"A {name} (you don't have one) takes {first.Takes:N0}{with}{gives}{daily}.";
+        }
+
+        /// <summary>For a gobbler itself: kept, saying what it takes; null for anything else.</summary>
+        private Verdict GobblerItself(ItemInfo item)
+        {
+            var trades = _in.List.TradesOf(item.Id);
+            if (trades.Count == 0) return null;
+            var takes = trades.Select(t => $"{t.Gobbler.Takes:N0} {NameOf(t.Id ?? 0, t.Item)}").Distinct().ToList();
+            string gives = trades[0].Gobbler.Gives;
+            return new Verdict(AdviceKind.Keep,
+                $"A gobbler: it takes {string.Join(" or ", takes)}{(string.IsNullOrWhiteSpace(gives) ? "" : $" for {gives}")}.");
+        }
+
         private Verdict VendorOnly(ItemInfo item, Slot slot)
         {
             if (!CanVendor(item) || item.VendorValue <= 0 || Tradeable(item, slot)) return null;
@@ -820,6 +907,7 @@ namespace Bytex.InventoryCleanup.Advice
         /// </summary>
         private Verdict Disposal(ItemInfo item, Slot slot, string why)
         {
+            if (GobblerItself(item) is Verdict gobbler) return new Verdict(AdviceKind.Keep, $"{why} {gobbler.Reason}");
             var sale = TradingPostSale(item, slot, why);
             if (sale != null) return sale;
             // Still useful for crafting, whatever it was for: never a vendor's or the bin's.

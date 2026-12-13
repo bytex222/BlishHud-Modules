@@ -1,0 +1,384 @@
+{
+  "version": 2,
+  "about": "Advice Inventory Cleanup knows that no API gives. Add or fix entries here if the module is out of date. Entries with \"builtIn\": true are replaced when a module update brings a newer list; take that line out of an entry you change to keep your change. Your own Always Keep and Set Advice choices are in overrides.json, not here.",
+  "format": "Each entry: item (its name) and id (its game id; without one, the name is matched), advice (Gobbler, or any other advice: Deposit, Stack, UseToUnlock, AddToCollection, Open, Use, Convert, SellToVendor, ExtractUpgrades, Salvage, SellOnTradingPost, Refine, Delete, PlayToUse, Keep), reason (the sentence shown; needed for anything but Gobbler). A Gobbler entry has gobbler: name and id (the gizmo's), takes (how many a trade takes), with (anything else each trade takes, optional), dailyTrades (null: no limit), gives.",
+  "entries": [
+    {
+      "item": "Piece of Candy Corn",
+      "id": 36041,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Candy Corn Gobbler",
+        "id": 67393,
+        "takes": 3,
+        "dailyTrades": null,
+        "gives": "a random transformation or boost"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Snowflake",
+      "id": 86601,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Snowflake Gobbler",
+        "id": 92585,
+        "takes": 5,
+        "dailyTrades": null,
+        "gives": "a Wintersday Gift or a Festival Gobbler Boost"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Piece of Zhaitaffy",
+      "id": 43319,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Zhaitaffy Gobbler",
+        "id": 93704,
+        "takes": 25,
+        "dailyTrades": null,
+        "gives": "a Dragon Coffer or a Festival Gobbler Boost"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Shard of Glory",
+      "id": 70820,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Shards of Glory Converter",
+        "id": 79995,
+        "takes": 50,
+        "dailyTrades": 5,
+        "gives": "a Timeless Bag of Items"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Memory of Battle",
+      "id": 71581,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Memory Gobbler",
+        "id": 81512,
+        "takes": 50,
+        "dailyTrades": 5,
+        "gives": "a Timeless Bag of Items"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Pile of Bloodstone Dust",
+      "id": 46731,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Herta",
+        "id": 77093,
+        "takes": 250,
+        "dailyTrades": 1,
+        "gives": "a Glowing Stone"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Pile of Bloodstone Dust",
+      "id": 46731,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Mawdrey II",
+        "id": 66999,
+        "takes": 50,
+        "dailyTrades": 5,
+        "gives": "a Gift from Mawdrey II"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Dragonite Ore",
+      "id": 46733,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Princess",
+        "id": 69887,
+        "takes": 50,
+        "dailyTrades": 5,
+        "gives": "a Gunk-Covered Pellet"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Empyreal Fragment",
+      "id": 46735,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Star of Gratitude",
+        "id": 68369,
+        "takes": 50,
+        "dailyTrades": 5,
+        "gives": "a Generosity's Reward"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Eye of Kormir",
+      "id": 83103,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Spearmarshal's Plea",
+        "id": 83305,
+        "takes": 25,
+        "dailyTrades": 3,
+        "gives": "a Sunspear Redemption Wish"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Dragonite Ore",
+      "id": 46733,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Sentient Aberration",
+        "id": 79558,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Empyreal Fragment",
+            "id": 46735,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Empyreal Fragment",
+      "id": 46735,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Sentient Aberration",
+        "id": 79558,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Dragonite Ore",
+            "id": 46733,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Dragonite Ore",
+      "id": 46733,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Sentient Anomaly",
+        "id": 79197,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Pile of Bloodstone Dust",
+            "id": 46731,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Pile of Bloodstone Dust",
+      "id": 46731,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Sentient Anomaly",
+        "id": 79197,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Dragonite Ore",
+            "id": 46733,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Empyreal Fragment",
+      "id": 46735,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Sentient Oddity",
+        "id": 80144,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Pile of Bloodstone Dust",
+            "id": 46731,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Pile of Bloodstone Dust",
+      "id": 46731,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Sentient Oddity",
+        "id": 80144,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Empyreal Fragment",
+            "id": 46735,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Dragonite Ore",
+      "id": 46733,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Gleam of Sentience",
+        "id": 81780,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Empyreal Fragment",
+            "id": 46735,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Empyreal Fragment",
+      "id": 46735,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Gleam of Sentience",
+        "id": 81780,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Dragonite Ore",
+            "id": 46733,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Dragonite Ore",
+      "id": 46733,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Gleam of Sentience",
+        "id": 81780,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Pile of Bloodstone Dust",
+            "id": 46731,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Pile of Bloodstone Dust",
+      "id": 46731,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Gleam of Sentience",
+        "id": 81780,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Dragonite Ore",
+            "id": 46733,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Empyreal Fragment",
+      "id": 46735,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Gleam of Sentience",
+        "id": 81780,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Pile of Bloodstone Dust",
+            "id": 46731,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Pile of Bloodstone Dust",
+      "id": 46731,
+      "advice": "Gobbler",
+      "gobbler": {
+        "name": "Gleam of Sentience",
+        "id": 81780,
+        "takes": 25,
+        "with": [
+          {
+            "item": "Empyreal Fragment",
+            "id": 46735,
+            "count": 25
+          }
+        ],
+        "dailyTrades": 6,
+        "gives": "a Fluctuating Mass"
+      },
+      "builtIn": true
+    },
+    {
+      "item": "Ectoplasm-Infused Vision Crystal Notes",
+      "id": 88278,
+      "advice": "SellToVendor",
+      "reason": "The notes only describe a Mystic Forge recipe and aren't used in it: sell them to a vendor.",
+      "builtIn": true
+    }
+  ]
+}
