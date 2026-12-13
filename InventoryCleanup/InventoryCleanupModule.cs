@@ -325,7 +325,7 @@ namespace Bytex.InventoryCleanup
                 () => "Sell Listing: what listing an item to sell gives, once someone buys it (the lowest sell listing). Instant Sell: what selling it to the highest buy order gives right away. Both after the Trading Post's 15 % fees.");
             _sellThreshold = settings.DefineSlider("SellThresholdSilver", 5,
                 () => "Sell on Trading Post From (Silver)",
-                () => "Advise the Trading Post only for items that bring at least this much each, after fees. Cheaper ones are better sold to a vendor or salvaged.",
+                () => "Advise the Trading Post only for items that bring at least this much each, after fees. Cheaper ones are better sold to a vendor or salvaged; they're advised for the Trading Post only when nothing else brings anything for them.",
                 0, 100);
             _extractAbove = settings.DefineSlider("ExtractAboveSilver", 50,
                 () => "Extract Upgrades From (Silver)",

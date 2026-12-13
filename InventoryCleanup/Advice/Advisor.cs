@@ -160,7 +160,7 @@ namespace Bytex.InventoryCleanup.Advice
             // What's in material storage stays there, unless it's better refined.
             if (slot.Place.Kind == PlaceKind.Materials)
                 return slot.Count == 0 ? new Verdict(AdviceKind.NoAdvice, "None stored.")
-                    : Refine(item) ?? new Verdict(AdviceKind.NoAdvice, "Stored in material storage.");
+                    : Refine(item) ?? Stored(item, slot);
 
             // The first rule that applies decides; the next ones that ask for something else are listed under it.
             Verdict main = null;
@@ -200,6 +200,18 @@ namespace Bytex.InventoryCleanup.Advice
             }
             if (main.Also.Count > MaxAlso) main.Also.RemoveRange(MaxAlso, main.Also.Count - MaxAlso);
             return main;
+        }
+
+        /// <summary>
+        /// A material in storage that isn't better refined: kept there, where it takes no bag space. A sale worth making
+        /// is listed under it.
+        /// </summary>
+        private Verdict Stored(ItemInfo item, Slot slot)
+        {
+            var keep = new Verdict(AdviceKind.Keep, "Stored in material storage, where it takes no bag space and is ready for crafting.");
+            if (Gobbler(item) is Verdict gobbler) keep.Also.Add(gobbler);
+            if (TradingPostSale(item, slot) is Verdict sale) keep.Also.Add(sale);
+            return keep;
         }
 
         /// <summary>
@@ -260,7 +272,7 @@ namespace Bytex.InventoryCleanup.Advice
             // Never listed under another: its reason is only the item's description, which a Use reason already
             // gives and Convert carries.
             yield return (() => PlayToUse(item, slot), false);
-            yield return (() => Leftover(item), false);
+            yield return (() => Leftover(item, slot), false);
         }
 
         /// <summary>
@@ -429,6 +441,11 @@ namespace Bytex.InventoryCleanup.Advice
             if (GobblerItself(item) is Verdict gobbler) return gobbler;
             if (item.Type == "Tool" || item.Type == "Gathering")
                 return new Verdict(AdviceKind.Keep, item.Type == "Tool" ? "A salvage kit or other tool." : "A gathering tool.");
+            // Gizmos that are never used up (a Recharging Teleport to Friend), and keys for chests.
+            if (item.Type == "Gizmo" && details == "UnlimitedConsumable")
+                return new Verdict(AdviceKind.Keep, "It never runs out: keep it, in a shared slot if you have one free.");
+            if (item.Type == "Gizmo" && details == "ContainerKey")
+                return new Verdict(AdviceKind.Keep, "A key: keep it for the chests it opens.");
             if (item.Type == "Consumable" && (details == "Food" || details == "Utility") && !IsBooster(item))
                 return new Verdict(AdviceKind.Keep, "Food or a utility: use it in play, or keep it for when you need it.");
             bool skins = item.Details?.Skins != null && item.Details.Skins.Count > 0;
@@ -895,10 +912,29 @@ namespace Bytex.InventoryCleanup.Advice
             return string.IsNullOrEmpty(description) ? null : description;
         }
 
-        private Verdict Leftover(ItemInfo item)
+        /// <summary>
+        /// When no rule applies: kept if it's used in crafting (with its sale listed under it); else whatever still brings
+        /// something, even under Sell on Trading Post From: the Trading Post, a vendor, using it up; else kept.
+        /// </summary>
+        private Verdict Leftover(ItemInfo item, Slot slot)
         {
-            if (UsedInCrafting(item)) return new Verdict(AdviceKind.Keep, "Used in crafting.");
-            return new Verdict(AdviceKind.NoAdvice, "Nothing in the data says what to do with it.");
+            int vendor = CanVendor(item) ? item.VendorValue : 0;
+            int? tradingPost = Tradeable(item, slot) ? TradingPostValue(item.Id) : null;
+            if (UsedInCrafting(item))
+            {
+                var keep = new Verdict(AdviceKind.Keep, "Used in crafting.");
+                if (tradingPost is int each && each > vendor)
+                    keep.Also.Add(new Verdict(AdviceKind.SellOnTradingPost, $"If you won't craft with it: it sells for {Advices.Coins(each)} after fees."));
+                return keep;
+            }
+            if (tradingPost is int value && value > vendor)
+                return new Verdict(AdviceKind.SellOnTradingPost,
+                    $"Nothing else uses it. It sells for only {Advices.Coins(value)} after fees, under Sell on Trading Post From ({Advices.Coins(_options.SellThreshold)}), but that's the most it brings.");
+            if (vendor > 0)
+                return new Verdict(AdviceKind.SellToVendor, Noted(BoundNote(item, slot), $"Nothing else uses it: a vendor pays {Advices.Coins(vendor)}."));
+            if (item.Type == "Consumable")
+                return new Verdict(AdviceKind.Use, "Double-click it to use it up: the data doesn't say what else it's for.");
+            return new Verdict(AdviceKind.Keep, "Nothing in the data says what it's for, so keep it for now: Open Wiki, in its menu, says more.");
         }
 
         /// <summary>
@@ -924,6 +960,12 @@ namespace Bytex.InventoryCleanup.Advice
                 return new Verdict(AdviceKind.Salvage, $"{why} Salvage it for materials with {KitFor(item)}.");
             if (_in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.Historical)
                 return new Verdict(AdviceKind.Keep, $"{why} It can't be got again, though, so keep it if you like it.");
+            // A gizmo may still work after its collection (a teleport, a pass): a vendor that takes it decides, else what
+            // it does is the player's to weigh.
+            if (item.Type == "Gizmo" && Clean(item.Description) is string does && does.Length > 0)
+                return Convert(item, slot) is Verdict convert && convert.Advice == AdviceKind.Convert
+                    ? new Verdict(AdviceKind.Convert, $"{why} {convert.Reason}")
+                    : new Verdict(AdviceKind.Keep, $"{why} It may still be useful in play, though: {does}");
             return new Verdict(AdviceKind.Delete, $"{why} It can't be sold or salvaged.");
         }
 

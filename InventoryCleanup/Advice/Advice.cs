@@ -58,10 +58,12 @@ namespace Bytex.InventoryCleanup.Advice
 
         /// <summary>
         /// Whether a slot gets a mark: every item with advice, and equipped items, but not what's simply stored in
-        /// material storage (No Advice there means it's where it belongs).
+        /// material storage (Keep there, unless the player chose it, means it's where it belongs; No Advice, none stored).
         /// </summary>
         public static bool Marked(Data.Slot slot) =>
-            slot.Verdict != null ? !(slot.Place.Kind == Data.PlaceKind.Materials && slot.Verdict.Advice == AdviceKind.NoAdvice) : IsEquipped(slot);
+            slot.Verdict != null ? !(slot.Place.Kind == Data.PlaceKind.Materials
+                                     && (slot.Verdict.Advice == AdviceKind.NoAdvice || slot.Verdict.Advice == AdviceKind.Keep && !slot.Verdict.Chosen))
+                : IsEquipped(slot);
 
         private static readonly Dictionary<AdviceKind, Color> Colors = new Dictionary<AdviceKind, Color>
         {
