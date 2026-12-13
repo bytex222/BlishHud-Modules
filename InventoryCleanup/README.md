@@ -175,6 +175,7 @@ The items whose advice you chose, each with its advice to change and **Reset Adv
 ### Advanced
 
 - **Save Inventory Screenshots** (off) – while any markers are on, save a picture of the inventory (or the vault, station, vendor or Hero window) every few seconds, with the slots it found framed (green: marked, grey: not marked, red: empty, yellow: covered by a menu or tooltip), in the module's `screenshots` folder, each with a copy as captured (the last 10 of each). **Open Screenshots Folder** opens it.
+- **Export All Advice** – save every item on your account with its advice, the reason, other advice that also fits, notes, collections and prices (in copper) as a spreadsheet (CSV, one row per slot) in the module's `exports` folder, and show it in File Explorer. Before the API has answered, it's the last session's saved advice, without prices.
 
 ## Troubleshooting
 

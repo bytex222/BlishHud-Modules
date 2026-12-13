@@ -461,7 +461,8 @@ namespace Bytex.InventoryCleanup
                 }));
             _settingsWindow.AddTab("Advanced", SettingsWindow.Icons.Wrench, () => new SettingsWithValuesView(
                 new SettingsSection("Advanced", new SettingEntry[] { _saveScreenshots },
-                    ("Open Screenshots Folder", "Open the folder Save Inventory Screenshots saves to.", OpenScreenshotsFolder))));
+                    ("Open Screenshots Folder", "Open the folder Save Inventory Screenshots saves to.", OpenScreenshotsFolder),
+                    ("Export All Advice", "Save every item's advice, reasons and prices as a spreadsheet (CSV) in the module's exports folder, and show it.", ExportAdvice))));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
@@ -1147,6 +1148,40 @@ namespace Bytex.InventoryCleanup
                 if (ModuleLifetime.Ended) return;
                 if (_window.Visible || ShownOverlays() != Overlays.None) _ = Loader.RefreshAsync();
             });
+
+        private void ExportAdvice()
+        {
+            var result = Loader?.Current;
+            if (result == null || !result.HasAdvice)
+            {
+                Notify.Show(ModuleName, "No advice yet: wait for the list to load.");
+                return;
+            }
+
+            // The verdicts are read here, on the update thread, where re-advice puts new ones on the same slots.
+            var export = AdviceExport.Take(result);
+            string path = Path.Combine(_directory, "exports", $"advice {DateTime.Now:yyyy-MM-dd HHmmss}.csv");
+            bool stale = result.FromCache;
+            Task.Run(() =>
+            {
+                try
+                {
+                    export.Write(path);
+                    Logger.Info($"Exported the advice for {export.Count:N0} slots to {path}.");
+                    string message = stale
+                        ? $"Exported {export.Count:N0} items' saved advice, without prices."
+                        : $"Exported the advice for {export.Count:N0} items.";
+                    GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Show(ModuleName, message));
+                    if (!ModuleLifetime.Ended) System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, $"Couldn't export the advice to {path}.");
+                    Blocked.Check(ex, path);
+                    GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Warning(ModuleName, "Couldn't export the advice."));
+                }
+            });
+        }
 
         private void OpenScreenshotsFolder()
         {
