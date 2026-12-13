@@ -566,7 +566,7 @@ namespace Bytex.InventoryCleanup
                 NotFound = kinds => GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Show(ModuleName, NotFoundText(kinds))),
             }, Loader, _iconCache,
                 WindowSpec.All(LoadImage(@"textures\InventoryEmblem.png"), LoadImage(@"textures\VaultEmblem.png"), LoadImage(@"textures\CraftingEmblem.png"),
-                    LoadImage(@"textures\VendorSellTab.png"), LoadImage(@"textures\HeroEmblem.png")),
+                    LoadImage(@"textures\VendorSellTab.png"), LoadImage(@"textures\VendorEmblem.png"), LoadImage(@"textures\HeroEmblem.png")),
                 LoadImage(@"textures\DepositMaterials.png"), LoadImage(@"textures\PaneCog.png"), LoadImage(@"textures\CloseButton.png"), _overlay);
             _overlay.CursorNearGrid += _watcher.CursorCameNear;
             _watcher.Start();

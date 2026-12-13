@@ -184,6 +184,14 @@ namespace Bytex.InventoryCleanup.Overlay
         /// Sell tab wasn't among the spots checked.
         /// </summary>
         public int CoarseSize;
+        /// <summary>
+        /// For a window whose emblem (<see cref="Emblem"/>) isn't the one at its top left: that one, looked for first, as
+        /// it's bigger and surer to be found; null for none. The vendor's sack of goods, the Sell tab below it.
+        /// </summary>
+        public BgraImage Title;
+        /// <summary>The title emblem's size as drawn; and the emblem's centre from the title's when it's the first tab, in
+        /// icon sizes (a <see cref="ListSpec.TabPitch"/> further down for each tab above it).</summary>
+        public double TitlePerIcon, TitleRight, TitleDown;
         /// <summary>The grids, the left one first; a second one is right of the first, which is read only up to it.</summary>
         public PaneSpec[] Panes = new PaneSpec[0];
         /// <summary>The window's list, for a window with a list rather than grids; null for the others.</summary>
@@ -216,7 +224,7 @@ namespace Bytex.InventoryCleanup.Overlay
 
         /// <summary>Every kind, by <see cref="WindowKind"/>.</summary>
         public static WindowSpec[] All(BgraImage inventoryEmblem, BgraImage vaultEmblem, BgraImage craftingEmblem, BgraImage sellTab,
-            BgraImage heroEmblem) => new[]
+            BgraImage vendorEmblem, BgraImage heroEmblem) => new[]
         {
             new WindowSpec
             {
@@ -238,15 +246,18 @@ namespace Bytex.InventoryCleanup.Overlay
             {
                 // Measured at 1080p, Normal interface size: the tab's picture is 46 px (only the coins count, so the tab
                 // is found chosen or not); rows 38 px with a 32 px icon 3 px in, their left edge 51 px right
-                // of the tab's centre; tabs 44.5 px apart; the close button 20 px, 526 px right of the tab's centre and
-                // 68.5 px above the first tab's.
+                // of the tab's centre; tabs 44 px apart; the close button 20 px, 526 px right of the tab's centre and
+                // 69 px above the first tab's. The sack at the window's top left (100 px at 14, 4 of the game's own 128 px
+                // texture, asset 156032, less the specks beside it, which the window covers): the first tab 1 px right of
+                // and 84 px below its centre, the same on five screenshots of vendors with one and three tabs above Sell.
                 Kind = WindowKind.Vendor, Name = "vendor", Emblem = sellTab, EmblemPerIcon = 46 / 50.0, CoarseSize = 24,
+                Title = vendorEmblem, TitlePerIcon = 100 / 50.0, TitleRight = 1 / 50.0, TitleDown = 84 / 50.0,
                 Buttons = ButtonAnchor.Close, Check = (image, spot) => SellTabBackground(image, spot) != null,
                 ListShown = (image, spot) => SellTabBackground(image, spot) == true,
                 List = new ListSpec
                 {
                     Left = 51 / 50.0, RowHeight = 38 / 50.0, IconSize = 32 / 50.0, IconInset = 3 / 50.0,
-                    CloseRight = 526 / 50.0, CloseUp = 68.5 / 50.0, TabPitch = 44.5 / 50.0, MaxTabsAbove = 10, CloseSize = 20 / 50.0,
+                    CloseRight = 526 / 50.0, CloseUp = 69 / 50.0, TabPitch = 44 / 50.0, MaxTabsAbove = 10, CloseSize = 20 / 50.0,
                 },
             },
             new WindowSpec
@@ -470,6 +481,38 @@ namespace Bytex.InventoryCleanup.Overlay
         public static IconMatch? Search(BgraImage image, WindowSpec spec, double sizeSpread, double goodEnough, Func<IconMatch, bool> accept = null) =>
             IconFinder.Find(image, spec.Emblem, ExpectedEmblemSize(spec), slotMask: false, sizeSpread: sizeSpread, goodEnough: goodEnough, accept: accept,
                 coarseSize: spec.CoarseSize);
+
+        /// <summary>
+        /// The window's emblem found from its title emblem (<see cref="WindowSpec.Title"/>): the title's looked for
+        /// anywhere, then the emblem at each place it can be below it, one for each number of tabs above it, a few pixels
+        /// either way. The best of those <paramref name="accept"/> takes; null if the title isn't there or none is.
+        /// </summary>
+        public static IconMatch? SearchByTitle(BgraImage image, WindowSpec spec, double sizeSpread, double tolerance, double goodEnough, Func<IconMatch, bool> accept)
+        {
+            if (spec.Title == null || spec.List == null) return null;
+            int expected = (int)Math.Round(InventorySpot.ExpectedIconSize() * spec.TitlePerIcon);
+            if (!(IconFinder.Find(image, spec.Title, expected, slotMask: false, sizeSpread: sizeSpread, goodEnough: goodEnough) is IconMatch title)
+                || title.Score > tolerance) return null;
+
+            double icon = title.Size / spec.TitlePerIcon;
+            int size = (int)Math.Round(icon * spec.EmblemPerIcon), reach = Math.Max(2, (int)Math.Round(icon * 0.06));
+            int x = title.X + (int)Math.Round(icon * spec.TitleRight);
+            IconMatch? best = null;
+            for (int k = 0; k <= spec.List.MaxTabsAbove; k++)
+            {
+                int y = title.Y + (int)Math.Round(icon * (spec.TitleDown + spec.List.TabPitch * k));
+                IconMatch? here = null;
+                for (int s = size - 1; s <= size + 1; s++)
+                    for (int dy = -reach; dy <= reach; dy++)
+                        for (int dx = -reach; dx <= reach; dx++)
+                        {
+                            double score = IconFinder.ScoreAt(image, spec.Emblem, x + dx, y + dy, s, slotMask: false);
+                            if (here == null || score < here.Value.Score) here = new IconMatch(x + dx, y + dy, s, score);
+                        }
+                if (here is IconMatch m && m.Score <= tolerance && (best == null || m.Score < best.Value.Score) && accept(m)) best = m;
+            }
+            return best;
+        }
 
         public static WindowSpot At(WindowSpec spec, IconMatch match, BgraImage image) => new WindowSpot
         {

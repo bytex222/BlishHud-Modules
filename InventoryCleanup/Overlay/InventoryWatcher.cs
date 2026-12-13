@@ -1575,7 +1575,9 @@ namespace Bytex.InventoryCleanup.Overlay
                 // Candidates are checked in parallel; the close button of the one returned is found again below.
                 return FindClose(image, at, _close) is IconMatch c && c.Score <= CogTolerance;
             }
-            var match = WindowSpot.Search(image, spec, EmblemSizeSpread, goodEnough: EmblemSearchGoodEnough,
+            // By its title emblem first (the vendor's sack), then the emblem itself, for a window without one or with it covered.
+            var match = WindowSpot.SearchByTitle(image, spec, EmblemSizeSpread, tolerance, EmblemSearchGoodEnough, Accept)
+                ?? WindowSpot.Search(image, spec, EmblemSizeSpread, goodEnough: EmblemSearchGoodEnough,
                 accept: spec.Check == null && spec.Buttons != ButtonAnchor.Close ? null : (Func<IconMatch, bool>)Accept);
             if (match == null || match.Value.Score > tolerance) return null;
             var spot = WindowSpot.At(spec, match.Value, image);
