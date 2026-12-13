@@ -51,11 +51,16 @@ namespace Bytex.WaypointPaste
         private SettingEntry<int> _clickY;
         private SettingEntry<bool> _showClickPosition;
         private SettingEntry<int> _keyDelayMs;
+        private SettingEntry<int> _openChatDelayMs;
+        private SettingEntry<int> _readChatDelayMs;
+        private SettingEntry<int> _closeChatDelayMs;
+        private SettingEntry<int> _holdClickMs;
         private SettingEntry<bool> _registerCornerIcon;
         private SettingEntry<IconAction> _iconLeftClick;
         private SettingEntry<IconAction> _iconRightClick;
 
         private bool _busy;
+        private SettingsUsedWhen _reopenSettings;
 
         private Texture2D _icon;
         private Texture2D _icon32; // the corner icon's, drawn at 32 px
@@ -117,15 +122,36 @@ namespace Bytex.WaypointPaste
             _showClickPosition = settings.DefineSetting("ShowClickPosition", false,
                 () => "Show Click Position",
                 () => "Mark the saved click position on screen, to check it's over the chat link. Off: it's still shown for a few seconds after Set Click Position Hotkey is pressed or the position is changed.");
-            _clickWaitMs = settings.DefineSlider("ClickWaitMs", 500,
-                () => "Wait Before Clicking Link (ms)",
-                () => "Time for the whisper to show up in chat before the link is clicked. Raise it if the click sometimes misses the link.",
-                20, 3000);
-            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 60,
-                () => "Key Press Delay (ms)",
-                () => "Time between simulated key presses. Raise it if the whisper is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
-                20, 250);
+            _clickWaitMs = settings.DefineSlider("ClickWaitMs", 981,
+                () => "Wait Before Clicking (ms)",
+                () => "Once the whisper is sent, the cursor moves onto the link's spot and rests there this long, for the whisper to show up in chat and the game to see the cursor over it, before clicking. Raise it if the click happens before the whisper is there.",
+                0, 3000);
+            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 30,
+                () => KeysSettingName + " (ms)",
+                () => "How long to wait between simulated key presses while the whisper is typed, and how long Ctrl is held for Ctrl+V, Ctrl+A and Ctrl+C. Raise it if the whisper is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
+                0, 250);
+            _openChatDelayMs = settings.DefineSlider("OpenChatDelayMs", 20,
+                () => "Wait Before Typing (ms)",
+                () => "How long to wait after chat opens before anything is typed into it. Raise it if the start of the whisper is sometimes missing.",
+                0, 1000);
+            _readChatDelayMs = settings.DefineSlider("ReadChatDelayMs", 20,
+                () => "Wait Before Checking the Chat Box (ms)",
+                () => "How long to wait after the chat box's text is copied before it's checked: first for text you hadn't sent, then that the whisper was typed right. Raise it if you're told the whisper wasn't typed correctly when it looked fine.",
+                0, 1000);
+            _closeChatDelayMs = settings.DefineSlider("CloseChatDelayMs", 60,
+                () => "Wait Before Reopening Chat (ms)",
+                () => "How long to wait after the whisper is sent, before chat is opened again to switch back to /s. Used only while Switch to /s After Whisper is on.",
+                0, 1000);
+            _holdClickMs = settings.DefineSlider("HoldClickMs", 60,
+                () => "Hold Click For (ms)",
+                () => "How long the mouse button is held down to click the link, and how long to wait after it's let go before your cursor is put back.",
+                0, 1000);
         }
+
+        private const string KeysSettingName = "Wait Between Key Presses";
+
+        private ChatDelays Delays => new ChatDelays(_openChatDelayMs.Value, _closeChatDelayMs.Value, _keyDelayMs.Value,
+            _readChatDelayMs.Value, KeysSettingName);
 
         // Blish HUD's settings page only opens the module's own settings window.
         public override IView GetSettingsView() => new OpenSettingsView(OpenSettingsWindow);
@@ -134,11 +160,15 @@ namespace Bytex.WaypointPaste
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
                 new SettingsSection("Pasting", new SettingEntry[] { _pasteKey, _waypoint, _useClipboardFirst }),
-                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay, _keyDelayMs }),
+                new SettingsSection("Chat", new SettingEntry[] { _overwriteUnsentText, _switchBackToSay }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _settingsWindow.AddTab("Auto-Click", SettingsWindow.Icons.Mouse, () => new SettingsWithValuesView(
-                new SettingsSection("Auto-Click", new SettingEntry[] { _autoClickLink, _clickWaitMs }),
+                new SettingsSection("Auto-Click", new SettingEntry[] { _autoClickLink }),
                 new SettingsSection("Click Position", new SettingEntry[] { _setClickPositionKey, _clickX, _clickY, _showClickPosition })));
+            // Every wait, in the order the steps happen.
+            _settingsWindow.AddTab("Timing", SettingsWindow.Icons.Hourglass, () => new SettingsWithValuesView(
+                new SettingsSection("Whisper", new SettingEntry[] { _openChatDelayMs, _keyDelayMs, _readChatDelayMs, _closeChatDelayMs }),
+                new SettingsSection("Auto-Click", new SettingEntry[] { _clickWaitMs, _holdClickMs })));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
             _settingsWindow.AddTab("Updates", SettingsWindow.Icons.Updates, () => new ModuleUpdatesView());
         }
@@ -187,6 +217,8 @@ namespace Bytex.WaypointPaste
             _setClickPositionKey.Value.Activated += SetClickPositionKey_Activated;
             _clickX.SettingChanged += ClickPosition_SettingChanged;
             _clickY.SettingChanged += ClickPosition_SettingChanged;
+            // Chat is only reopened to switch back to /s: a paste never starts with chat open.
+            _reopenSettings = new SettingsUsedWhen(() => _switchBackToSay.Value, _closeChatDelayMs).On(_switchBackToSay);
 
             _clickMarker = new ClickMarker { Parent = GameService.Graphics.SpriteScreen, Visible = false };
         }
@@ -224,6 +256,8 @@ namespace Bytex.WaypointPaste
             _setClickPositionKey.Value.Activated -= SetClickPositionKey_Activated;
             _clickX.SettingChanged -= ClickPosition_SettingChanged;
             _clickY.SettingChanged -= ClickPosition_SettingChanged;
+            _reopenSettings?.Dispose();
+            _reopenSettings = null;
             _clickMarker?.Dispose();
             _clickMarker = null;
             _cornerIcon?.Dispose();
@@ -291,7 +325,7 @@ namespace Bytex.WaypointPaste
             SavedClipboard saved = null;
             try
             {
-                int delay = _keyDelayMs.Value;
+                ChatDelays delays = Delays;
                 saved = await SavedClipboard.SaveAsync();
                 string clipboard = saved.Text;
 
@@ -301,9 +335,9 @@ namespace Bytex.WaypointPaste
                 if (focusGame) await ChatActions.FocusGameAsync();
 
                 // Switching back to /s is part of the whisper, so it always happens before the link is clicked.
-                await ChatActions.WhisperToSelfAsync(waypoint, delay, _overwriteUnsentText.Value, _switchBackToSay.Value);
+                await ChatActions.WhisperToSelfAsync(waypoint, delays, _overwriteUnsentText.Value, _switchBackToSay.Value);
 
-                if (click) await ClickChatLinkAsync(delay);
+                if (click) await ClickChatLinkAsync(delays);
             }
             catch (AbortException ex)
             {
@@ -321,18 +355,19 @@ namespace Bytex.WaypointPaste
             }
         }
 
-        private async Task ClickChatLinkAsync(int delay)
+        private async Task ClickChatLinkAsync(ChatDelays delays)
         {
             if (_clickX.Value == 0 && _clickY.Value == 0)
                 throw new AbortException("Whisper sent, but no click position is saved. Hover over the link in chat and press Set Click Position Hotkey.");
 
-            // Time for the whisper to come back from the server and show up in chat.
-            await Task.Delay(_clickWaitMs.Value);
             EnsureSafe(chatOpen: false);
 
             // Real input at the link, as GW2 needs the cursor over it; the player gets their cursor back afterwards.
-            await ClickAtAsync(_clickX.Value, _clickY.Value, delay, () =>
+            // The cursor rests there while the whisper comes back from the server and shows up in chat.
+            await ClickAtAsync(_clickX.Value, _clickY.Value, _clickWaitMs.Value, _holdClickMs.Value, async () =>
             {
+                // Chat may be open again by now (an empty box); a click with it open goes to chat, not the link.
+                await ChatActions.CloseEmptyChatAsync(delays, "Chat has text in it, so the link wasn't clicked.", "before clicking the link");
                 EnsureSafe(chatOpen: false);
                 return true;
             });
