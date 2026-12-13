@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using Bytex.ModuleShared;
 
 namespace Bytex.InventoryCleanup.Overlay
@@ -15,12 +16,19 @@ namespace Bytex.InventoryCleanup.Overlay
         public int Right;
         /// <summary>Each whole row's icon; rows cut off by the list's top or bottom edge aren't in it.</summary>
         public List<Rectangle> Icons = new List<Rectangle>();
+        /// <summary>
+        /// Where the icons of the rows between those should be. Every other row has no band, so it can't be seen itself:
+        /// one of these may be a bag's name, blank space or a cut-off row instead, which only its icon tells.
+        /// </summary>
+        public List<Rectangle> Inferred = new List<Rectangle>();
     }
 
     /// <summary>
-    /// Reads a list's rows: each is a band darker than the window behind it (or, hovered or chosen, much lighter), from
-    /// the list's left edge, as tall as a row, with the item's icon at its left. Bag names between them are text on the window itself, starting left of the
-    /// rows' edge. No Blish HUD dependency, so it can be tried on saved pictures.
+    /// Reads a list's rows. They're striped: a bag's first row and every other one after it is a band darker than the
+    /// window behind it (any row hovered or chosen, much lighter), from the list's left edge, as tall as a row, with the
+    /// item's icon at its left. The rows between have nothing but the window behind them, so their places are worked out
+    /// from the bands. Bag names are text on the window itself, starting left of the rows' edge. No Blish HUD dependency,
+    /// so it can be tried on saved pictures.
     /// </summary>
     internal static class ListReader
     {
@@ -66,6 +74,7 @@ namespace Bytex.InventoryCleanup.Overlay
             // Runs of edge lines of one kind as tall as a row (a line or two either way, as rows are drawn at fractional
             // places): a lit row next to a dark one is two rows.
             int slack = Math.Max(2, rowHeight / 12);
+            var runs = new List<(Edge kind, int start, int end)>();
             for (int y = 0; y < best.Length;)
             {
                 var kind = best[y];
@@ -76,13 +85,44 @@ namespace Bytex.InventoryCleanup.Overlay
                 }
                 int start = y;
                 while (y < best.Length && best[y] == kind) y++;
-                int length = y - start;
-                // A run the list's top or bottom edge cuts off isn't a whole row.
-                if (Math.Abs(length - rowHeight) > slack || start == 0 || y == best.Length) continue;
-                // Centred in the run, so a line more or less at either end doesn't move it.
-                int rowTop = top + start + (length - rowHeight) / 2;
-                result.Icons.Add(new Rectangle(result.Left + inset, rowTop + inset, iconSize, iconSize));
+                // A smudge in the window's own picture breaks a band for a line or two: still one row (a bag's name
+                // leaves a much bigger gap).
+                var last = runs.Count > 0 ? runs[runs.Count - 1] : default;
+                if (runs.Count > 0 && last.kind == kind && start - last.end <= slack && y - last.start <= rowHeight + slack)
+                    runs[runs.Count - 1] = (kind, last.start, y);
+                else
+                    runs.Add((kind, start, y));
             }
+            runs.RemoveAll(r => r.end - r.start <= slack); // specks
+
+            Rectangle IconAt(int rowTop) => new Rectangle(result.Left + inset, top + rowTop + inset, iconSize, iconSize);
+            // A run the list's top or bottom edge cuts off isn't a whole row.
+            bool Whole((Edge kind, int start, int end) r) =>
+                Math.Abs(r.end - r.start - rowHeight) <= slack && r.start > 0 && r.end < best.Length;
+            foreach (var run in runs)
+                // Centred in the run, so a line more or less at either end doesn't move it.
+                if (Whole(run)) result.Icons.Add(IconAt(run.start + (run.end - run.start - rowHeight) / 2));
+
+            // The rows without a band: one right below each row (also below one cut off by the list's top), and one right
+            // above, where there's room.
+            var taken = runs.Select(r => (r.start, r.end)).ToList();
+            void Infer(int rowTop)
+            {
+                int rowEnd = rowTop + rowHeight;
+                if (rowTop < 0 || rowEnd > best.Length || taken.Any(t => rowTop < t.end - slack && rowEnd > t.start + slack)) return;
+                taken.Add((rowTop, rowEnd));
+                result.Inferred.Add(IconAt(rowTop));
+            }
+            for (int i = 0; i < runs.Count; i++)
+            {
+                if (i > 0 && !Whole(runs[i])) continue;
+                int below = runs[i].end;
+                // Centred between two bands a row apart, as rows are drawn at fractional places.
+                int spare = i + 1 < runs.Count ? runs[i + 1].start - below - rowHeight : 0;
+                Infer(Math.Abs(spare) <= slack ? below + spare / 2 : below);
+            }
+            foreach (var run in runs)
+                if (Whole(run)) Infer(run.start - rowHeight);
             return result;
         }
 

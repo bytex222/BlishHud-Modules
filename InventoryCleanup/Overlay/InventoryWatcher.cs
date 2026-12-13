@@ -166,7 +166,7 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <summary>A window's list (the vendor's Sell tab), and what's been found in it.</summary>
         private sealed class ListPane
         {
-            public readonly SlotMatcher Matcher = new SlotMatcher();
+            public readonly SlotMatcher Matcher = new SlotMatcher { WideCount = true };
             public ListOnScreen List;
             // The markers last shown, by icon, with when each icon's item was last found.
             public Dictionary<Rectangle, (Mark mark, DateTime found)> Held = new Dictionary<Rectangle, (Mark, DateTime)>();
@@ -849,7 +849,10 @@ namespace Bytex.InventoryCleanup.Overlay
             pane.List = list;
             pane.Matcher.Hidden = hidden;
             var marks = pane.Matcher.MatchList(image, list.Icons, icon,
-                result.Account.Places.Where(p => p.Kind == PlaceKind.SharedSlots).Prepend(result.Character(name)), candidates);
+                result.Account.Places.Where(p => p.Kind == PlaceKind.SharedSlots).Prepend(result.Character(name)), candidates, list.Inferred);
+            // Of the places between the banded rows, only those with an item are rows.
+            list.Inferred.RemoveAll(r => marks.All(m => m.Bounds != r));
+            int rows = list.Icons.Count + list.Inferred.Count;
             foreach (var mark in marks)
                 mark.HoverBounds = Rectangle.FromLTRB(list.Left, mark.Bounds.Top - inset, list.Right, mark.Bounds.Top - inset + rowHeight);
             marks = HoldList(pane, marks, image, icon, now);
@@ -859,9 +862,9 @@ namespace Bytex.InventoryCleanup.Overlay
             pane.LastPrintCandidates = candidates;
             pane.LastPrintSteady = steady;
             pane.LastPrintHidden = hidden;
-            pane.Text = $"list edge at {list.Left}, rows {rowHeight} px; {list.Icons.Count} rows, {marks.Count} marked";
+            pane.Text = $"list edge at {list.Left}, rows {rowHeight} px; {rows} rows, {marks.Count} marked";
             Logger.Debug($"{w.Spec.Name}: {pane.Text}; {pane.Matcher.LastScored} icon scores worked out.");
-            pane.Stale = pane.Matcher.LastMismatches >= MinMismatches && pane.Matcher.LastMismatches >= list.Icons.Count * MismatchShare;
+            pane.Stale = pane.Matcher.LastMismatches >= MinMismatches && pane.Matcher.LastMismatches >= rows * MismatchShare;
             return screenCopy ? ScreenCopyLookMs : OpenLookMs;
         }
 
@@ -870,7 +873,8 @@ namespace Bytex.InventoryCleanup.Overlay
         {
             if (list == null || list.Icons.Count == 0) return null;
             int margin = list.RowHeight;
-            int first = list.Icons.Min(r => r.Top), last = list.Icons.Max(r => r.Bottom);
+            var rows = list.Icons.Concat(list.Inferred).ToList();
+            int first = rows.Min(r => r.Top), last = rows.Max(r => r.Bottom);
             return Rectangle.FromLTRB(list.Left - margin, Math.Max(top, first - margin), Math.Max(list.Left, list.Right) + margin, Math.Min(bottom, last + margin));
         }
 
@@ -889,11 +893,11 @@ namespace Bytex.InventoryCleanup.Overlay
             foreach (var (old, found) in pane.Held.Values)
             {
                 var b = old.Bounds;
-                if (old.ItemId == 0 || marks.Any(m => Math.Abs(m.Bounds.Y - b.Y) < rowHeight)) continue;
+                if (old.ItemId == 0 || marks.Any(m => Math.Abs(m.Bounds.Y - b.Y) < rowHeight / 2)) continue;
                 bool hovered = cursor is Point c && (old.HoverBounds ?? b).Contains(c);
                 if (now - found > (hovered ? HoldHovered : HoldMark)) continue;
                 var icon = IconOf(old.ItemId);
-                if (icon == null || IconFinder.ScoreAt(image, icon, b.X + b.Width / 2, b.Y + b.Height / 2, iconSize) > HoldTolerance) continue;
+                if (icon == null || IconFinder.ScoreAt(image, icon, b.X + b.Width / 2, b.Y + b.Height / 2, iconSize, wideCount: true) > HoldTolerance) continue;
                 held[b] = (old, found);
                 result.Add(old);
             }
@@ -1662,6 +1666,7 @@ namespace Bytex.InventoryCleanup.Overlay
             lock (_iconsByItem) candidate.Icon = _iconsByItem[candidate.ItemId];
             candidate.Signature = candidate.Signature ?? SlotMatcher.SignatureOfIcon(candidate.Icon);
             candidate.CornerSignature = candidate.CornerSignature ?? SlotMatcher.SignatureOfIcon(candidate.Icon, skipCorner: true);
+            candidate.WideSignature = candidate.WideSignature ?? SlotMatcher.SignatureOfIcon(candidate.Icon, wideCount: true);
         }
 
         /// <summary>
@@ -1750,7 +1755,7 @@ namespace Bytex.InventoryCleanup.Overlay
                     Emblem = new Rectangle(spot.EmblemX - spot.EmblemSize / 2, spot.EmblemY - spot.EmblemSize / 2, spot.EmblemSize, spot.EmblemSize),
                     Panes = w.Panes.Select(p => (p.Grid.Grid, new HashSet<Rectangle>(p.ShownMarks.Select(m => m.Bounds)),
                         $"pane {p.Index + 1} at {spot.First(p.Spec).X},{spot.First(p.Spec).Y}: {p.Text}")).ToList(),
-                    ListIcons = w.List?.List?.Icons.ToList(),
+                    ListIcons = w.List?.List?.Icons.Concat(w.List.List.Inferred).ToList(),
                     ListMarked = w.List == null ? null : new HashSet<Rectangle>(w.List.ShownMarks.Select(m => m.Bounds)),
                     ListText = w.List?.Text,
                     Button = w.Button,

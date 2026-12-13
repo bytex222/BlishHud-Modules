@@ -35,6 +35,8 @@ namespace Bytex.InventoryCleanup.Overlay
         public float[] Signature;
         /// <summary>The same summary without the icon's top left corner, for slots that may have a chain there (<see cref="SlotMatcher.CornerMarks"/>).</summary>
         public float[] CornerSignature;
+        /// <summary>The same summary leaving out more for the stack count (<see cref="SlotMatcher.WideCount"/>).</summary>
+        public float[] WideSignature;
         /// <summary>Gear worn in another of the character's equipment templates, not in its bags: only the Hero window
         /// lists it (<see cref="SlotMatcher.UsesEquipped"/>), so no other grid takes a slot for it.</summary>
         public bool Equipped;
@@ -111,6 +113,12 @@ namespace Bytex.InventoryCleanup.Overlay
         /// corner is left out of the scores and the summaries, or bound items' icons don't match.
         /// </summary>
         public bool CornerMarks;
+
+        /// <summary>
+        /// The stack count covers more of the icon (the vendor's list: smaller icons, the count as big): more is left out
+        /// of the scores and the summaries, or stacks of 100 and more don't match. Not together with <see cref="CornerMarks"/>.
+        /// </summary>
+        public bool WideCount;
 
         /// <summary>Slots may hold gear worn in another equipment template (<see cref="Candidate.Equipped"/>): the Hero window's.</summary>
         public bool UsesEquipped;
@@ -196,21 +204,25 @@ namespace Bytex.InventoryCleanup.Overlay
         /// </summary>
         /// <param name="places">Where the list's items should be (the character's bags and the shared slots); an item
         /// found that isn't in them moved since the API's last update.</param>
+        /// <param name="inferred">Where more icons may be, or none (<see cref="ListOnScreen.Inferred"/>): nothing found at
+        /// one doesn't count as a mismatch.</param>
         public List<Mark> MatchList(BgraImage image, IReadOnlyList<System.Drawing.Rectangle> icons, int iconSize, IEnumerable<Place> places,
-            IReadOnlyList<Candidate> candidates)
+            IReadOnlyList<Candidate> candidates, IReadOnlyList<System.Drawing.Rectangle> inferred = null)
         {
+            var all = inferred == null ? icons : icons.Concat(inferred).ToList();
             StartLook(candidates, iconSize);
-            UpdateMemos(image, icons);
+            UpdateMemos(image, all);
             var own = new HashSet<int>(places.Where(p => p != null).SelectMany(p => p.Slots).Where(s => !s.IsEmpty).Select(s => s.ItemId));
             var marks = new List<Mark>();
             int mismatches = 0;
-            foreach (var bounds in icons)
+            for (int i = 0; i < all.Count; i++)
             {
+                var bounds = all[i];
                 var found = Identify(image, MemoAt(bounds), bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, iconSize, candidates);
                 bool mine = found != null && (own.Contains(found.ItemId) || found.Equipped);
                 // Not found, or not in the bags: the API's copy is behind (or the icon is still loading). With some advice
                 // hidden, an item not found is likely one of those, not looked for.
-                if (found == null ? Hidden.IsEmpty : !mine) mismatches++;
+                if (found == null ? Hidden.IsEmpty && i < icons.Count : !mine) mismatches++;
                 if (found?.Verdict == null) continue;
                 marks.Add(MarkFor(bounds, found, candidates, moved: !mine));
             }
@@ -392,7 +404,7 @@ namespace Bytex.InventoryCleanup.Overlay
             foreach (int size in SizesToTry(iconSize))
                 foreach (var (dx, dy) in Nudges)
                 {
-                    double score = IconFinder.ScoreAt(image, icon, cx + dx, cy + dy, size, cornerMark: CornerMarks);
+                    double score = IconFinder.ScoreAt(image, icon, cx + dx, cy + dy, size, cornerMark: CornerMarks, wideCount: WideCount);
                     if (double.IsNaN(score)) return score;
                     if (score < best) best = score;
                     if (score <= Sure)
@@ -482,14 +494,14 @@ namespace Bytex.InventoryCleanup.Overlay
         private Candidate IdentifyNow(BgraImage image, SlotMemo memo, int cx, int cy, int iconSize, IReadOnlyList<Candidate> candidates)
         {
             if (candidates.Count == 0) return null;
-            var signature = SignatureOfSlot(image, cx, cy, iconSize, CornerMarks);
+            var signature = SignatureOfSlot(image, cx, cy, iconSize, CornerMarks, WideCount);
             if (signature == null) return null;
             long key = Hash(signature);
             if (_identified.TryGetValue(key, out var known)) return known;
 
             Candidate found = null;
             double best = Tolerance;
-            float[] Of(Candidate k) => CornerMarks ? k.CornerSignature : k.Signature;
+            float[] Of(Candidate k) => CornerMarks ? k.CornerSignature : WideCount ? k.WideSignature : k.Signature;
             foreach (var candidate in candidates.Where(k => Of(k) != null && (UsesEquipped || !k.Equipped) && !IsHidden(k.Verdict))
                          .OrderBy(k => Distance(Of(k), signature)).Take(Shortlist))
             {
@@ -591,22 +603,22 @@ namespace Bytex.InventoryCleanup.Overlay
         /// A small summary of an icon: its colours averaged over a 6 × 6 grid, leaving out the top right where the stack
         /// count is written, made zero-mean and unit-length so the inventory's slight darkening doesn't matter.
         /// </summary>
-        public static float[] SignatureOfIcon(BgraImage icon, bool skipCorner = false) =>
-            Signature(icon, 0, 0, icon.Width, requireOpaque: true, skipCorner);
+        public static float[] SignatureOfIcon(BgraImage icon, bool skipCorner = false, bool wideCount = false) =>
+            Signature(icon, 0, 0, icon.Width, requireOpaque: true, skipCorner, wideCount);
 
-        private static float[] SignatureOfSlot(BgraImage image, int cx, int cy, int iconSize, bool skipCorner)
+        private static float[] SignatureOfSlot(BgraImage image, int cx, int cy, int iconSize, bool skipCorner, bool wideCount)
         {
             int left = cx - iconSize / 2, top = cy - iconSize / 2;
             if (left < 0 || top < 0 || left + iconSize > image.Width || top + iconSize > image.Height) return null;
-            return Signature(image, left, top, iconSize, requireOpaque: false, skipCorner);
+            return Signature(image, left, top, iconSize, requireOpaque: false, skipCorner, wideCount);
         }
 
-        private static float[] Signature(BgraImage image, int left, int top, int size, bool requireOpaque, bool skipCorner = false)
+        private static float[] Signature(BgraImage image, int left, int top, int size, bool requireOpaque, bool skipCorner, bool wideCount)
         {
             int corner = skipCorner ? IconFinder.CornerMarkSize(size) : 0;
             var sums = new double[SignatureCells * SignatureCells * 3];
             var counts = new int[SignatureCells * SignatureCells];
-            var (border, countLeft, countBottom) = IconFinder.SlotMaskBounds(size);
+            var (border, countLeft, countBottom) = IconFinder.SlotMaskBounds(size, wideCount);
             var p = image.Pixels;
             for (int y = border; y < size - border; y++)
                 for (int x = border; x < size - border; x++)

@@ -75,8 +75,8 @@ namespace Bytex.ModuleShared
         public const int MinScoreSize = 16;
 
         // Templates by icon, size and mask: the same icon is searched for again and again during one use.
-        private static readonly ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int size, bool mask, bool corner), Template>> Templates =
-            new ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int, bool, bool), Template>>();
+        private static readonly ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int size, bool mask, bool corner, bool wide), Template>> Templates =
+            new ConditionalWeakTable<BgraImage, ConcurrentDictionary<(int, bool, bool, bool), Template>>();
 
         /// <summary>
         /// The best match for <paramref name="icon"/> (the item's 64 px icon from the API) drawn at about
@@ -166,18 +166,20 @@ namespace Bytex.ModuleShared
         /// </summary>
         /// <param name="cornerMark">Leave out the top left corner too (<see cref="CornerMarkSize"/>), where the Hero
         /// window draws a chain over bound items.</param>
+        /// <param name="wideCount">Leave out more for the stack count (see <see cref="SlotMaskBounds"/>).</param>
         public static double ScoreAt(BgraImage screen, BgraImage icon, int centreX, int centreY, int size, bool slotMask = true,
-            bool cornerMark = false)
+            bool cornerMark = false, bool wideCount = false)
         {
             if (size < MinScoreSize) return 1;
             int left = centreX - size / 2, top = centreY - size / 2;
             if (left < 0 || top < 0 || left + size > screen.Width || top + size > screen.Height) return 1;
-            var template = TemplateFor(icon, size, slotMask, cornerMark);
+            var template = TemplateFor(icon, size, slotMask, cornerMark, wideCount);
             return Score(screen.Pixels, (top * screen.Width + left) * 4, template.ScreenOffsets(screen.Width), template);
         }
 
-        private static Template TemplateFor(BgraImage icon, int size, bool slotMask, bool cornerMark = false) =>
-            Templates.GetOrCreateValue(icon).GetOrAdd((size, slotMask, cornerMark), key => Template.Create(icon, key.size, key.mask, key.corner));
+        private static Template TemplateFor(BgraImage icon, int size, bool slotMask, bool cornerMark = false, bool wideCount = false) =>
+            Templates.GetOrCreateValue(icon).GetOrAdd((size, slotMask, cornerMark, wideCount),
+                key => Template.Create(icon, key.size, key.mask, key.corner, key.wide));
 
         /// <summary>
         /// The square at an icon's top left that a bound item's chain covers in the Hero window (about 14 px of a 50 px
@@ -282,11 +284,11 @@ namespace Bytex.ModuleShared
                 return offsets;
             }
 
-            public static Template Create(BgraImage icon, int size, bool slotMask, bool cornerMark = false)
+            public static Template Create(BgraImage icon, int size, bool slotMask, bool cornerMark = false, bool wideCount = false)
             {
                 var color = Resample(ToFloat(icon), icon.Width, icon.Height, size, size);
                 var alpha = Resample(AlphaToFloat(icon), icon.Width, icon.Height, size, size, channels: 1);
-                var mask = slotMask ? SlotMask(size) : Enumerable.Repeat(true, size * size).ToArray();
+                var mask = slotMask ? SlotMask(size, wideCount) : Enumerable.Repeat(true, size * size).ToArray();
                 if (cornerMark)
                 {
                     int corner = CornerMarkSize(size);
@@ -322,17 +324,19 @@ namespace Bytex.ModuleShared
         /// The slot mask's measurements for an icon <paramref name="size"/> pixels wide: the rarity frame's width all
         /// round, and the stack count's corner (from <c>countLeft</c> to the right edge, above <c>countBottom</c>).
         /// </summary>
-        public static (int border, int countLeft, int countBottom) SlotMaskBounds(int size) =>
-            (Math.Max(2, (int)Math.Round(size * 0.07)), (int)Math.Round(size * 0.40), (int)Math.Round(size * 0.32));
+        /// <param name="wideCount">For the vendor's list: its icons are smaller than a slot's but the count is written as
+        /// big, so three digits start 0.2 of the icon from its left and reach 0.36 down.</param>
+        public static (int border, int countLeft, int countBottom) SlotMaskBounds(int size, bool wideCount = false) =>
+            (Math.Max(2, (int)Math.Round(size * 0.07)), (int)Math.Round(size * (wideCount ? 0.18 : 0.40)), (int)Math.Round(size * (wideCount ? 0.40 : 0.32)));
 
         /// <summary>
         /// The part of a slot that shows only the icon: not the rarity frame around the edge, nor the top right,
         /// where the game writes the stack count.
         /// </summary>
-        private static bool[] SlotMask(int size)
+        private static bool[] SlotMask(int size, bool wideCount)
         {
             var mask = new bool[size * size];
-            var (border, countLeft, countBottom) = SlotMaskBounds(size);
+            var (border, countLeft, countBottom) = SlotMaskBounds(size, wideCount);
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                     mask[y * size + x] = x >= border && y >= border && x < size - border && y < size - border
