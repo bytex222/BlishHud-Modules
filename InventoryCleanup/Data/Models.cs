@@ -267,6 +267,16 @@ namespace Bytex.InventoryCleanup.Data
         [JsonProperty("w")] public Dictionary<string, string> Weapons { get; set; } = new Dictionary<string, string>();
     }
 
+    /// <summary>A festival's run this year, from the wiki's release calendar ("A Very Merry Wintersday 2026").</summary>
+    internal sealed class Festival
+    {
+        [JsonProperty("n")] public string Name { get; set; }
+        /// <summary>Its first day, UTC.</summary>
+        [JsonProperty("s")] public DateTime Start { get; set; }
+        /// <summary>Its last day, UTC (it ends during that day).</summary>
+        [JsonProperty("e")] public DateTime End { get; set; }
+    }
+
     /// <summary>One "Salvaged from" line of a material's wiki page: "Level 0-23 weapons and heavy armor".</summary>
     internal sealed class SalvageRule
     {
@@ -305,6 +315,31 @@ namespace Bytex.InventoryCleanup.Data
         [JsonProperty("g")] public bool GemStore { get; set; }
         /// <summary>Vendors that take it in exchange for something else (a few); empty if none, null if not asked.</summary>
         [JsonProperty("x")] public List<string> ExchangedAt { get; set; }
+        /// <summary>What those vendors give for it, a few offers each; empty if none, null if not asked.</summary>
+        [JsonProperty("o")] public List<VendorOffers> Offers { get; set; }
+    }
+
+    /// <summary>What one vendor gives in exchange for an item, from the wiki's vendor records.</summary>
+    internal sealed class VendorOffers
+    {
+        [JsonProperty("v")] public string Vendor { get; set; }
+        /// <summary>How many of the vendor's offers take the item.</summary>
+        [JsonProperty("n")] public int Count { get; set; }
+        /// <summary>The first few of them.</summary>
+        [JsonProperty("o")] public List<ExchangeOffer> First { get; set; } = new List<ExchangeOffer>();
+    }
+
+    /// <summary>One vendor offer that takes the item.</summary>
+    internal sealed class ExchangeOffer
+    {
+        /// <summary>What it gives (a wiki page).</summary>
+        [JsonProperty("g")] public string Gives { get; set; }
+        /// <summary>How many it gives.</summary>
+        [JsonProperty("q")] public int GivesCount { get; set; } = 1;
+        /// <summary>How many of the item it takes, as the wiki writes it.</summary>
+        [JsonProperty("t")] public string Takes { get; set; }
+        /// <summary>What else it costs ("50 Lump of Mistonium"); null if nothing.</summary>
+        [JsonProperty("w")] public List<string> With { get; set; }
     }
 
     /// <summary>One thing a container gives, from the wiki.</summary>

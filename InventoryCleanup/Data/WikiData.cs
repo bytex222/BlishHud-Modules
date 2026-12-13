@@ -36,6 +36,8 @@ namespace Bytex.InventoryCleanup.Data
         private const int MaxUses = 20, MaxContents = 30;
         // Kept per item: the vendors that take it in exchange (the tooltip names them).
         private const int MaxVendors = 3;
+        // Kept per vendor: the offers that take the item (the tooltip names a couple).
+        private const int MaxOffers = 3;
 
         private readonly string _path;
         private readonly RateLimitedHttp _web;
@@ -62,10 +64,15 @@ namespace Bytex.InventoryCleanup.Data
             public Dictionary<string, int> PageIds { get; set; } = new Dictionary<string, int>();
             /// <summary>What ordinary gear salvages into; null until fetched.</summary>
             public SalvageRules Salvage { get; set; }
+            /// <summary>The festivals from two months ago on, with their dates; null until fetched.</summary>
+            public List<Festival> Festivals { get; set; }
         }
 
         /// <summary>What ordinary gear salvages into, by kind and level; null if the wiki hasn't said yet.</summary>
         public SalvageRules Salvage => _cache?.Salvage;
+
+        /// <summary>The festivals the wiki's release calendar lists from two months ago on; null if it hasn't said yet.</summary>
+        public List<Festival> Festivals => _cache?.Festivals;
 
         /// <param name="usedInFor">The items to also look up recipe uses for (those the advice might say to throw away).</param>
         /// <param name="contentsFor">The containers to also look up contents for.</param>
@@ -84,7 +91,7 @@ namespace Bytex.InventoryCleanup.Data
                 var needUses = wanted.Where(id => usedInFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.UsedIn == null)
                     .Select(id => _cache.Items[id]).ToList();
                 // Vendors that take it in exchange, for the same items as recipe uses (not gear, materials or containers).
-                var needVendors = wanted.Where(id => usedInFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && w.ExchangedAt == null)
+                var needVendors = wanted.Where(id => usedInFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && (w.ExchangedAt == null || w.Offers == null))
                     .Select(id => _cache.Items[id]).ToList();
                 var needContents = wanted.Where(id => contentsFor.Contains(id) && _cache.Items.TryGetValue(id, out var w) && w.Page != null && (w.Contents == null || w.ContentParts == null))
                     .Select(id => _cache.Items[id]).ToList();
@@ -96,10 +103,11 @@ namespace Bytex.InventoryCleanup.Data
 
                 var work = Batches(needUses, UsesBatch).Select(batch => OneBatchAsync(() => FetchUsesAsync(batch, ct), batch.Count, "recipe uses", () => batch.ForEach(i => i.UsedIn = new List<string>())))
                     .Concat(Batches(needContents, UsesBatch).Select(batch => OneBatchAsync(() => FetchContentsAsync(batch, ct), batch.Count, "contents", () => batch.ForEach(i => { i.Contents = new List<string>(); i.ContentParts = new List<ContentPart>(); }))))
-                    .Concat(Batches(needVendors, UsesBatch).Select(batch => OneBatchAsync(() => FetchVendorsAsync(batch, ct), batch.Count, "vendors", () => batch.ForEach(i => i.ExchangedAt = new List<string>()))))
+                    .Concat(Batches(needVendors, UsesBatch).Select(batch => OneBatchAsync(() => FetchVendorsAsync(batch, ct), batch.Count, "vendors", () => batch.ForEach(i => { i.ExchangedAt = new List<string>(); i.Offers = new List<VendorOffers>(); }))))
                     .Concat(Batches(materialPages).Select(batch => FetchPageIdsAsync(batch, ct)))
                     .ToList();
                 if (_cache.Salvage == null) work.Add(OneBatchAsync(() => FetchSalvageRulesAsync(ct), 1, "salvage rules"));
+                if (_cache.Festivals == null) work.Add(OneBatchAsync(() => FetchFestivalsAsync(ct), 1, "festival dates"));
                 await Task.WhenAll(work);
 
                 // The game ids of what containers always give, to value it (known only once their contents are in).
@@ -174,27 +182,69 @@ namespace Bytex.InventoryCleanup.Data
             Keep(() => { foreach (var entry in found) _cache.Items[entry.Key] = entry.Value; });
         }
 
-        /// <summary>The vendors whose offers cost the item ("Has item cost" records naming it as the currency).</summary>
+        /// <summary>
+        /// The vendors whose offers cost the item ("Has item cost" records naming it as the currency), and what those
+        /// offers give ("Sells item", "Has item quantity") and cost besides.
+        /// </summary>
         private async Task FetchVendorsAsync(List<WikiItem> items, CancellationToken ct)
         {
             var byPage = items.ToDictionary(i => i.Page, StringComparer.OrdinalIgnoreCase);
             var vendors = items.ToDictionary(i => i, _ => new List<string>());
+            var offers = items.ToDictionary(i => i, _ => new List<VendorOffers>());
             var response = await _web.AskWikiAsync(
-                $"[[Has item cost.Has item currency::{string.Join("||", items.Select(i => i.Page))}]]|?Has item cost|?Has vendor|limit=500", ct);
+                $"[[Has item cost.Has item currency::{string.Join("||", items.Select(i => i.Page))}]]|?Has item cost|?Has vendor|?Sells item|?Has item quantity|limit=500", ct);
             foreach (var (_, printouts) in Results(response))
             {
                 var names = PageNames(printouts["Has vendor"]).Select(v => v.Split('/')[0]).ToList();
                 if (names.Count == 0) continue;
-                foreach (var cost in printouts["Has item cost"] as JArray ?? new JArray())
+                string gives = PageNames(printouts["Sells item"]).FirstOrDefault();
+                int givesCount = Numbers(printouts["Has item quantity"]).FirstOrDefault();
+                var costs = (printouts["Has item cost"] as JArray ?? new JArray())
+                    .Select(cost => (currency: cost["Has item currency"]?["item"]?.FirstOrDefault()?.Value<string>(),
+                                     value: cost["Has item value"]?["item"]?.FirstOrDefault()?.Value<string>()))
+                    .Where(c => c.currency != null).ToList();
+                foreach (var (currency, value) in costs)
                 {
-                    string currency = cost["Has item currency"]?["item"]?.FirstOrDefault()?.Value<string>();
-                    if (currency == null || !byPage.TryGetValue(currency, out var item)) continue;
+                    if (!byPage.TryGetValue(currency, out var item)) continue;
                     var list = vendors[item];
                     foreach (string name in names)
-                        if (list.Count < MaxVendors && !list.Contains(name)) list.Add(name);
+                    {
+                        if (!list.Contains(name))
+                        {
+                            if (list.Count >= MaxVendors) continue;
+                            list.Add(name);
+                        }
+                        if (gives == null) continue;
+                        var vendor = offers[item].FirstOrDefault(o => o.Vendor == name);
+                        if (vendor == null) offers[item].Add(vendor = new VendorOffers { Vendor = name });
+                        vendor.Count++;
+                        if (vendor.First.Count >= MaxOffers) continue;
+                        var others = costs.Where(c => !string.Equals(c.currency, currency, StringComparison.OrdinalIgnoreCase))
+                            .Select(c => CostText(c.currency, c.value)).ToList();
+                        vendor.First.Add(new ExchangeOffer
+                        {
+                            Gives = gives,
+                            GivesCount = Math.Max(1, givesCount),
+                            Takes = string.IsNullOrEmpty(value) ? "1" : value,
+                            With = others.Count == 0 ? null : others,
+                        });
+                    }
                 }
             }
-            Keep(() => { foreach (var entry in vendors) entry.Key.ExchangedAt = entry.Value; });
+            Keep(() =>
+            {
+                foreach (var entry in vendors) entry.Key.ExchangedAt = entry.Value;
+                foreach (var entry in offers) entry.Key.Offers = entry.Value;
+            });
+        }
+
+        /// <summary>"50 Lump of Mistonium"; coin as the game writes it ("1g 50s").</summary>
+        private static string CostText(string currency, string value)
+        {
+            if (string.Equals(currency, "Coin", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse((value ?? "").Replace(",", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out int copper))
+                return Advice.Advices.Coins(copper);
+            return string.IsNullOrEmpty(value) ? currency : $"{value} {currency}";
         }
 
         private async Task FetchUsesAsync(List<WikiItem> items, CancellationToken ct)
@@ -314,6 +364,34 @@ namespace Bytex.InventoryCleanup.Data
             }
             Logger.Debug($"Salvage rules from the wiki: {rules.Materials.Count} materials, {rules.Weapons.Count} weapon types.");
             Keep(() => _cache.Salvage = rules);
+        }
+
+        /// <summary>
+        /// The festivals (the release calendar's releases with an end date) that started from two months ago on, so the
+        /// one running now and those coming within the cache's week are known.
+        /// </summary>
+        private async Task FetchFestivalsAsync(CancellationToken ct)
+        {
+            string since = DateTime.UtcNow.AddMonths(-2).ToString("d MMMM yyyy", CultureInfo.InvariantCulture);
+            var response = await _web.AskWikiAsync(
+                $"[[Has context::Release]][[Has end date::+]][[Has release date::>{since}]]|?Has release date|?Has end date|limit=50", ct);
+            var festivals = new List<Festival>();
+            foreach (var (page, printouts) in Results(response))
+            {
+                var start = Date(printouts["Has release date"]);
+                var end = Date(printouts["Has end date"]);
+                if (start != null && end != null) festivals.Add(new Festival { Name = page, Start = start.Value, End = end.Value });
+            }
+            Logger.Debug($"Festivals from the wiki: {string.Join(", ", festivals.Select(f => $"{f.Name} {f.Start:yyyy-MM-dd}–{f.End:yyyy-MM-dd}"))}.");
+            Keep(() => _cache.Festivals = festivals);
+        }
+
+        /// <summary>A date property's first value (its Unix timestamp), UTC; null if it has none.</summary>
+        private static DateTime? Date(JToken values)
+        {
+            var first = (values as JArray)?.FirstOrDefault();
+            string stamp = first?.Type == JTokenType.Object ? first["timestamp"]?.ToString() : null;
+            return long.TryParse(stamp, out long seconds) ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime : (DateTime?)null;
         }
 
         /// <summary>"* Level 0-23 [[weapon]]s and [[heavy armor]]" under the page's Salvaged From heading.</summary>

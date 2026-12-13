@@ -39,6 +39,8 @@ namespace Bytex.InventoryCleanup.Advice
         public Func<string, int> WikiPageId;
         /// <summary>What ordinary gear salvages into, from the wiki; null without it.</summary>
         public SalvageRules Salvage;
+        /// <summary>The festivals' dates, from the wiki; null without it.</summary>
+        public List<Festival> Festivals;
         public Overrides Overrides;
         public AdviceOptions Options;
     }
@@ -81,12 +83,15 @@ namespace Bytex.InventoryCleanup.Advice
         private readonly Dictionary<int, int> _totals = new Dictionary<int, int>();
         private readonly int _storageSize;
         private readonly Dictionary<Slot, Verdict> _verdicts = new Dictionary<Slot, Verdict>();
+        // The festivals on today (UTC), whose vendors are named first.
+        private readonly List<FestivalVendors> _festivalsOn;
 
         private Advisor(AdviceInput input)
         {
             _in = input;
             _options = input.Options;
             _materials = new HashSet<int>(input.Static.Materials.SelectMany(c => c.Items ?? new List<int>()));
+            _festivalsOn = FestivalVendors.On(DateTime.UtcNow, input.Festivals);
 
             foreach (var slot in input.Account.MaterialStorage?.Slots ?? Enumerable.Empty<Slot>())
                 if (slot.Count > 0) _stored[slot.ItemId] = slot.Count;
@@ -726,11 +731,52 @@ namespace Bytex.InventoryCleanup.Advice
         {
             if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.ExchangedAt == null || wiki.ExchangedAt.Count == 0) return null;
             var vendors = wiki.ExchangedAt;
-            string reason = $"{Names(vendors)} {(vendors.Count == 1 ? "takes" : "take")} it in exchange for other things.";
+            // The wiki lists an item that opens a vendor of its own (a skin selection, a claim ticket, a Skirmish Chest)
+            // as its own vendor: it's opened, not taken anywhere.
+            if (wiki.Page != null && vendors.Contains(wiki.Page, StringComparer.OrdinalIgnoreCase))
+            {
+                string does = Clean(item.Description);
+                return new Verdict(AdviceKind.Open, string.IsNullOrEmpty(does)
+                    ? "Double-click it to choose what it gives."
+                    : $"Double-click it to choose what it gives. {does}");
+            }
+            // A festival's vendor first while it's on, else last: it's there only part of the year.
+            vendors = vendors.OrderBy(VendorOrder).ToList();
+            var offers = (wiki.Offers ?? new List<VendorOffers>()).OrderBy(o => VendorOrder(o.Vendor))
+                .Select(OfferText).Where(t => t != null).ToList();
+            string reason = offers.Count > 0
+                ? string.Join(" ", offers)
+                : $"{Names(vendors)} {(vendors.Count == 1 ? "takes" : "take")} it in exchange for other things.";
+            // Vendors the wiki names without an offer's details.
+            var unnamed = vendors.Where(v => wiki.Offers == null || wiki.Offers.All(o => o.Vendor != v || o.First.Count == 0)).ToList();
+            if (offers.Count > 0 && unnamed.Count > 0) reason += $" {Names(unnamed)} {(unnamed.Count == 1 ? "takes" : "take")} it too.";
             if (PlayText(item, slot) is string description && !reason.Contains(description)) reason += " " + description;
             return new Verdict(AdviceKind.Convert, reason);
         }
 
+        /// <summary>0 for a vendor of a festival that's on, 1 for one there all year, 2 for a festival's that isn't on.</summary>
+        private int VendorOrder(string vendor)
+        {
+            if (_festivalsOn.Any(f => f.Sells(vendor))) return 0;
+            return FestivalVendors.Any(vendor) ? 2 : 1;
+        }
+
+        /// <summary>
+        /// "Ely Scorchfire gives Thermal Emplacement for 1, with 50 Lump of Mistonium and 5 Glob of Ectoplasm." or, for
+        /// a vendor with several offers, "Token Trader gives any of 24 things for it, such as A and B."; null without one.
+        /// </summary>
+        private static string OfferText(VendorOffers vendor)
+        {
+            if (vendor.First == null || vendor.First.Count == 0) return null;
+            string Thing(ExchangeOffer o) => o.GivesCount > 1 ? $"{o.GivesCount:N0} {o.Gives}" : o.Gives;
+            if (vendor.Count <= 1)
+            {
+                var offer = vendor.First[0];
+                string with = offer.With == null || offer.With.Count == 0 ? "" : $", with {Names(offer.With)}";
+                return $"{vendor.Vendor} gives {Thing(offer)} for {offer.Takes}{with}.";
+            }
+            return $"{vendor.Vendor} gives any of {vendor.Count:N0} things for it, such as {Names(vendor.First.Take(2).Select(Thing))}.";
+        }
         private Verdict VendorOnly(ItemInfo item, Slot slot)
         {
             if (!CanVendor(item) || item.VendorValue <= 0 || Tradeable(item, slot)) return null;

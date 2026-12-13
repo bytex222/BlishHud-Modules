@@ -448,6 +448,7 @@ namespace Bytex.InventoryCleanup.Data
                 Wiki = _wikiItems,
                 WikiPageId = _wiki.IdOfPage,
                 Salvage = _wikiUsed ? _wiki.Salvage : null,
+                Festivals = _wikiUsed ? _wiki.Festivals : null,
                 Overrides = _overrides,
                 Options = options,
             });
