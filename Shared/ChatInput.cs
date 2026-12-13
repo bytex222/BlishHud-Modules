@@ -178,7 +178,22 @@ namespace Bytex.ModuleShared
         /// returns false, nothing is clicked. The button is never left held down.
         /// </summary>
         /// <returns>Whether it clicked.</returns>
-        public static async Task<bool> ClickAtAsync(int x, int y, int delay, Func<bool> beforePress)
+        public static Task<bool> ClickAtAsync(int x, int y, int delay, Func<bool> beforePress) =>
+            ClickAtAsync(x, y, delay, delay, beforePress);
+
+        /// <summary>
+        /// <see cref="ClickAtAsync(int, int, int, Func{bool})"/> with its own waits: <paramref name="moveDelay"/> after the
+        /// cursor is moved there, before the press; <paramref name="holdDelay"/> with the button held, and again after it
+        /// is let go, before the cursor goes back.
+        /// </summary>
+        public static Task<bool> ClickAtAsync(int x, int y, int moveDelay, int holdDelay, Func<bool> beforePress) =>
+            ClickAtAsync(x, y, moveDelay, holdDelay, () => Task.FromResult(beforePress()));
+
+        /// <summary>
+        /// <see cref="ClickAtAsync(int, int, int, int, Func{bool})"/> whose check before the press can send keys or wait
+        /// (the cursor stays on the spot meanwhile).
+        /// </summary>
+        public static async Task<bool> ClickAtAsync(int x, int y, int moveDelay, int holdDelay, Func<Task<bool>> beforePress)
         {
             var previous = Mouse.GetPosition();
             bool buttonDown = false;
@@ -186,14 +201,14 @@ namespace Bytex.ModuleShared
             {
                 // sendToSystem: screen coordinates, and real input rather than window messages.
                 Mouse.SetPosition(x, y, true);
-                await Task.Delay(delay); // let GW2 see the cursor there before clicking
-                if (!beforePress()) return false;
+                await Task.Delay(moveDelay); // let GW2 see the cursor there before clicking
+                if (!await beforePress()) return false;
                 Mouse.Press(MouseButton.LEFT, sendToSystem: true);
                 buttonDown = true;
-                await Task.Delay(delay); // GW2 reads input once per frame
+                await Task.Delay(holdDelay); // GW2 reads input once per frame
                 Mouse.Release(MouseButton.LEFT, sendToSystem: true);
                 buttonDown = false;
-                await Task.Delay(delay);
+                await Task.Delay(holdDelay);
                 return true;
             }
             finally

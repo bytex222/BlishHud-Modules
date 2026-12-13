@@ -7,6 +7,35 @@ using Keyboard = Blish_HUD.Controls.Intern.Keyboard;
 namespace Bytex.ModuleShared
 {
     /// <summary>
+    /// How long chat actions wait after each kind of step, in ms. A plain number converts to the same wait for every step.
+    /// </summary>
+    internal readonly struct ChatDelays
+    {
+        /// <summary>After chat opens, before typing into it.</summary>
+        public int OpenChat { get; }
+        /// <summary>After chat closes, before it's opened again (chat open at the start, switching back to /s).</summary>
+        public int CloseChat { get; }
+        /// <summary>Between typed keys, and how long Ctrl is held around a shortcut.</summary>
+        public int Keys { get; }
+        /// <summary>After copying the chat box, before reading the clipboard.</summary>
+        public int Copy { get; }
+        /// <summary>The label of the module's setting for <see cref="Keys"/>, named in messages that suggest raising it.</summary>
+        public string KeysSetting => _keysSetting ?? "Key Press Delay";
+        private readonly string _keysSetting;
+
+        public ChatDelays(int openChat, int closeChat, int keys, int copy, string keysSetting = null)
+        {
+            _keysSetting = keysSetting;
+            OpenChat = openChat;
+            CloseChat = closeChat;
+            Keys = keys;
+            Copy = copy;
+        }
+
+        public static implicit operator ChatDelays(int delay) => new ChatDelays(delay, delay, delay, delay);
+    }
+
+    /// <summary>
     /// Whole chat actions built from <see cref="ChatInput"/>. They use the clipboard and leave whatever they put there;
     /// callers save and restore it.
     /// </summary>
@@ -40,7 +69,7 @@ namespace Bytex.ModuleShared
         /// Pastes text at the cursor in chat, opening chat first if needed, and leaves chat open for the player to send.
         /// Unsent text GW2 kept from earlier stays, like shift-clicking a link into a message.
         /// </summary>
-        public static async Task InsertIntoChatAsync(string text, int delay)
+        public static async Task InsertIntoChatAsync(string text, ChatDelays delays)
         {
             await ReleaseModifiersAsync();
 
@@ -48,19 +77,19 @@ namespace Bytex.ModuleShared
             {
                 Stroke(VirtualKeyShort.RETURN, chatOpen: false);
                 if (!await WaitAsync(() => GameService.Gw2Mumble.UI.IsTextInputFocused, 1000))
-                    throw new AbortException("Chat didn't open. Try again, or raise Key Press Delay in the settings.");
-                await Task.Delay(delay);
+                    throw new AbortException($"Chat didn't open. Try again, or raise {delays.KeysSetting} in the settings.");
+                await Task.Delay(delays.OpenChat);
             }
 
             await SetClipboardAsync(text);
-            await CtrlStrokeAsync(VirtualKeyShort.KEY_V, delay);
+            await CtrlStrokeAsync(VirtualKeyShort.KEY_V, delays.Keys);
         }
 
         /// <summary>
         /// Whispers the message to the player's own character so it shows in chat, then (if <paramref name="switchBackToSay"/>) switches chat back to /s.
         /// Chat that is already open is closed first; text typed into it stays and is handled as unsent text.
         /// </summary>
-        public static async Task WhisperToSelfAsync(string message, int delay, bool overwriteUnsentText, bool switchBackToSay = true)
+        public static async Task WhisperToSelfAsync(string message, ChatDelays delays, bool overwriteUnsentText, bool switchBackToSay = true)
         {
             string name = GameService.Gw2Mumble.PlayerCharacter.Name;
             if (string.IsNullOrEmpty(name)) throw new AbortException("Couldn't read your character name. Try again in a moment.");
@@ -73,16 +102,16 @@ namespace Bytex.ModuleShared
                 Stroke(VirtualKeyShort.ESCAPE, chatOpen: true);
                 if (!await WaitAsync(() => !GameService.Gw2Mumble.UI.IsTextInputFocused, 1000))
                     throw new AbortException("Chat is open and couldn't be closed. Close it and try again.");
-                await Task.Delay(delay);
+                await Task.Delay(delays.CloseChat);
             }
 
             Stroke(VirtualKeyShort.RETURN, chatOpen: false);
             if (!await WaitAsync(() => GameService.Gw2Mumble.UI.IsTextInputFocused, 1000))
-                throw new AbortException("Chat didn't open. Try again, or raise Key Press Delay in the settings.");
-            await Task.Delay(delay);
+                throw new AbortException($"Chat didn't open. Try again, or raise {delays.KeysSetting} in the settings.");
+            await Task.Delay(delays.OpenChat);
 
             // GW2 keeps unsent text when chat loses focus; Enter brings it back and the whisper would be added to it.
-            if (await ChatHasTextAsync(delay))
+            if (await ChatHasTextAsync(delays))
             {
                 if (!overwriteUnsentText)
                 {
@@ -92,13 +121,13 @@ namespace Bytex.ModuleShared
 
                 // The text is still selected from the check, so Backspace deletes all of it.
                 Stroke(VirtualKeyShort.BACK, chatOpen: true);
-                await Task.Delay(delay);
+                await Task.Delay(delays.Keys);
 
                 // A missed key press would send the old text along with the whisper.
-                if (await ChatHasTextAsync(delay))
+                if (await ChatHasTextAsync(delays))
                 {
                     if (IsSafe(chatOpen: true)) Keyboard.Stroke(VirtualKeyShort.END, true);
-                    throw new AbortException("Couldn't clear the chat box. Try again, or raise Key Press Delay in the settings.");
+                    throw new AbortException($"Couldn't clear the chat box. Try again, or raise {delays.KeysSetting} in the settings.");
                 }
             }
 
@@ -106,42 +135,66 @@ namespace Bytex.ModuleShared
             // sending anything, so the whisper would silently not happen; check the box before sending and retype once.
             for (int attempt = 1; ; attempt++)
             {
-                await TypeWhisperAsync(name, message, delay);
+                await TypeWhisperAsync(name, message, delays.Keys);
 
-                string typed = await CopyChatTextAsync(delay); // leaves the text selected
+                string typed = await CopyChatTextAsync(delays); // leaves the text selected
                 if (IsJustTheMessage(typed, name)) break;
 
                 Log.Warn($"Whisper attempt {attempt}: the message box was {(typed == null ? "empty" : "not just the message")} before sending.");
                 if (attempt == 2)
                 {
                     if (IsSafe(chatOpen: true)) Keyboard.Stroke(VirtualKeyShort.END, true);
-                    throw new AbortException("The whisper wasn't typed correctly, so it wasn't sent. Try again, or raise Key Press Delay in the settings.");
+                    throw new AbortException($"The whisper wasn't typed correctly, so it wasn't sent. Try again, or raise {delays.KeysSetting} in the settings.");
                 }
 
                 if (typed != null)
                 {
                     Stroke(VirtualKeyShort.BACK, chatOpen: true); // the text is selected, so this deletes all of it
-                    await Task.Delay(delay);
+                    await Task.Delay(delays.Keys);
                 }
             }
 
             Stroke(VirtualKeyShort.RETURN, chatOpen: true);
             if (!await WaitAsync(() => !GameService.Gw2Mumble.UI.IsTextInputFocused, 1000))
-                throw new AbortException("The whisper may not have been sent; chat is still open.");
-            await Task.Delay(delay);
+                // An empty box means the whisper went out but chat stayed open; text left in it means it wasn't sent.
+                await CloseEmptyChatAsync(delays, "The whisper may not have been sent; chat is still open.", "after sending the whisper");
+            // Waits are only made before the next key: whatever the caller does next waits on its own.
             if (!switchBackToSay) return;
+            await Task.Delay(delays.CloseChat);
 
             // Otherwise the next message the player types would also be whispered to themselves.
             // Enter on the now-empty box closes chat without sending anything (Escape could open the game menu).
             Stroke(VirtualKeyShort.RETURN, chatOpen: false);
             if (!await WaitAsync(() => GameService.Gw2Mumble.UI.IsTextInputFocused, 1000))
                 throw new AbortException("Whisper sent, but chat didn't reopen to switch back to /s.");
-            await Task.Delay(delay);
+            await Task.Delay(delays.OpenChat);
             await SetClipboardAsync("/s ");
-            await CtrlStrokeAsync(VirtualKeyShort.KEY_V, delay);
+            await CtrlStrokeAsync(VirtualKeyShort.KEY_V, delays.Keys);
             Stroke(VirtualKeyShort.RETURN, chatOpen: true);
             if (!await WaitAsync(() => !GameService.Gw2Mumble.UI.IsTextInputFocused, 1000))
                 throw new AbortException("Whisper sent, but chat didn't close after switching back to /s.");
+        }
+
+        /// <summary>
+        /// Closes chat if it's open with nothing in it (Enter on an empty box closes it without sending anything).
+        /// Text in it is the player's, so it's left alone and <paramref name="textMessage"/> is thrown.
+        /// Nothing is waited for after it closes: the caller waits before its next step.
+        /// </summary>
+        /// <param name="step">Where this happened, for the log.</param>
+        public static async Task CloseEmptyChatAsync(ChatDelays delays, string textMessage, string step)
+        {
+            if (!GameService.Gw2Mumble.UI.IsTextInputFocused) return;
+
+            if (await CopyChatTextAsync(delays) != null)
+            {
+                if (IsSafe(chatOpen: true)) Keyboard.Stroke(VirtualKeyShort.END, true); // deselect, leave the text as it was
+                throw new AbortException(textMessage);
+            }
+
+            Log.Info($"Chat was open and empty {step}; closing it.");
+            Stroke(VirtualKeyShort.RETURN, chatOpen: true);
+            if (!await WaitAsync(() => !GameService.Gw2Mumble.UI.IsTextInputFocused, 1000))
+                throw new AbortException(textMessage);
         }
 
         /// <summary>
@@ -180,15 +233,15 @@ namespace Bytex.ModuleShared
         /// Selects everything in the open chat box and copies it (copy, not cut, so nothing is lost).
         /// The text stays selected afterwards.
         /// </summary>
-        private static async Task<bool> ChatHasTextAsync(int delay) => await CopyChatTextAsync(delay) != null;
+        private static async Task<bool> ChatHasTextAsync(ChatDelays delays) => await CopyChatTextAsync(delays) != null;
 
         /// <summary>The open chat box's text, or null if it's empty. The text stays selected afterwards.</summary>
-        private static async Task<string> CopyChatTextAsync(int delay)
+        private static async Task<string> CopyChatTextAsync(ChatDelays delays)
         {
             await SetClipboardAsync(DraftCheckMarker);
-            await CtrlStrokeAsync(VirtualKeyShort.KEY_A, delay);
-            await CtrlStrokeAsync(VirtualKeyShort.KEY_C, delay);
-            await Task.Delay(delay);
+            await CtrlStrokeAsync(VirtualKeyShort.KEY_A, delays.Keys);
+            await CtrlStrokeAsync(VirtualKeyShort.KEY_C, delays.Keys);
+            await Task.Delay(delays.Copy);
             string copied = await ClipboardUtil.WindowsClipboardService.GetTextAsync();
             return string.IsNullOrEmpty(copied) || copied == DraftCheckMarker ? null : copied;
         }

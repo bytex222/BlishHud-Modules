@@ -41,14 +41,13 @@ namespace Bytex.ModuleShared
         /// After a shift-click, waits for the chat box holding the link to be focused. Clicking a window while chat is open
         /// can take focus from chat (GW2 still puts the link in it); then Enter, which brings chat back with its text, focuses
         /// it again, and chat counts as closed before the click, so taking the link out closes it again. False if chat
-        /// doesn't come up: the click wasn't on something linkable.
+        /// doesn't come up: the click wasn't on something linkable. The caller waits for the link first (Mumble reports
+        /// focus a frame or two late).
         /// </summary>
-        public static async Task<(bool ready, bool chatWasOpen)> WaitForChatAsync(bool chatWasOpen, int delay)
+        public static async Task<(bool ready, bool chatWasOpen)> WaitForChatAsync(bool chatWasOpen)
         {
             if (chatWasOpen)
             {
-                // Mumble reports focus a frame or two late.
-                await Task.Delay(delay);
                 if (GameService.Gw2Mumble.UI.IsTextInputFocused) return (true, true);
 
                 Logger.Info("Chat lost focus with the shift-click; pressing Enter to focus it again.");
@@ -67,25 +66,25 @@ namespace Bytex.ModuleShared
         /// to split the link from the rest of the text. Returns a null link (and deselects) if the text before the cursor
         /// doesn't end with a link; otherwise all the text is left selected.
         /// </summary>
-        public static async Task<(string link, string otherText)> TakeAsync(int delay)
+        public static async Task<(string link, string otherText)> TakeAsync(ChatDelays delays)
         {
             // Shift+Home selects from the cursor to the start. Stroke would lift Shift, so the keys are sent directly.
             EnsureChatUsable(chatOpen: true);
             Keyboard.Press(VirtualKeyShort.LSHIFT, true);
             try
             {
-                await Task.Delay(delay);
+                await Task.Delay(delays.Keys);
                 EnsureChatUsable(chatOpen: true);
                 Keyboard.Stroke(VirtualKeyShort.HOME, true);
-                await Task.Delay(delay);
+                await Task.Delay(delays.Keys);
             }
             finally
             {
                 Keyboard.Release(VirtualKeyShort.LSHIFT, true);
             }
-            await Task.Delay(delay);
+            await Task.Delay(delays.Keys);
 
-            string beforeCursor = await CopySelectionAsync(delay);
+            string beforeCursor = await CopySelectionAsync(delays);
             var match = LinkAtEnd.Match(beforeCursor ?? "");
             if (!match.Success)
             {
@@ -96,8 +95,8 @@ namespace Bytex.ModuleShared
                 return (null, null);
             }
 
-            await CtrlStrokeAsync(VirtualKeyShort.KEY_A, delay);
-            string all = await CopySelectionAsync(delay);
+            await CtrlStrokeAsync(VirtualKeyShort.KEY_A, delays.Keys);
+            string all = await CopySelectionAsync(delays);
             if (all == null || !all.StartsWith(beforeCursor, StringComparison.Ordinal))
             {
                 Stroke(VirtualKeyShort.END);
@@ -112,9 +111,9 @@ namespace Bytex.ModuleShared
         /// if it was closed before the click. Null if the chat box doesn't end in a link at the cursor (the click wasn't
         /// on one); chat is then left as it is.
         /// </summary>
-        public static async Task<string> TakeOutAsync(bool chatWasOpen, int delay)
+        public static async Task<string> TakeOutAsync(bool chatWasOpen, ChatDelays delays)
         {
-            var (link, otherText) = await TakeAsync(delay);
+            var (link, otherText) = await TakeAsync(delays);
             if (link == null) return null;
 
             // All the text is selected, so Backspace or a paste replaces all of it.
@@ -125,9 +124,9 @@ namespace Bytex.ModuleShared
             else
             {
                 await SetClipboardAsync(otherText);
-                await CtrlStrokeAsync(VirtualKeyShort.KEY_V, delay);
+                await CtrlStrokeAsync(VirtualKeyShort.KEY_V, delays.Keys);
             }
-            await Task.Delay(delay);
+            await Task.Delay(delays.Keys);
 
             if (!chatWasOpen)
             {
@@ -143,11 +142,11 @@ namespace Bytex.ModuleShared
         }
 
         /// <summary>Copies the selected chat text (copy, not cut, so nothing is lost); null if nothing is selected.</summary>
-        public static async Task<string> CopySelectionAsync(int delay)
+        public static async Task<string> CopySelectionAsync(ChatDelays delays)
         {
             await SetClipboardAsync(CopyCheckMarker);
-            await CtrlStrokeAsync(VirtualKeyShort.KEY_C, delay);
-            await Task.Delay(delay);
+            await CtrlStrokeAsync(VirtualKeyShort.KEY_C, delays.Keys);
+            await Task.Delay(delays.Copy);
             string copied = await ClipboardUtil.WindowsClipboardService.GetTextAsync();
             return string.IsNullOrEmpty(copied) || copied == CopyCheckMarker ? null : copied;
         }
