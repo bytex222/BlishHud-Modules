@@ -23,6 +23,8 @@ namespace Bytex.InventoryCleanup.UI
         IEnumerable<ContextMenuStripItem> MenuFor(Slot slot);
         /// <summary>How advice is marked on the slots.</summary>
         Overlay.MarkerStyle MarkerStyle { get; }
+        /// <summary>How big each slot is, in pixels (Item Icon Size).</summary>
+        int IconSize { get; }
         /// <summary>Whether slots with this advice get a marker.</summary>
         bool ShowsMark(AdviceKind advice);
         /// <summary>The tooltip of a slot with an item.</summary>
@@ -36,7 +38,6 @@ namespace Bytex.InventoryCleanup.UI
     /// </summary>
     internal sealed class SlotGrid : Control
     {
-        public const int SlotSize = 42;
         private const int Gap = 4;
         private const int HeaderHeight = 26;
         private const int SectionGap = 10;
@@ -48,6 +49,9 @@ namespace Bytex.InventoryCleanup.UI
         // Each heading's place, section, title and count, worked out in the layout rather than every frame.
         private readonly List<(Rectangle bounds, Section section, string title, string count)> _headers = new List<(Rectangle, Section, string, string)>();
         private int _laidOutWidth = -1;
+        // The slot size the layout was worked out for: Item Icon Size, which can change while the grid is shown.
+        private int _laidOutSize = -1;
+        private int SlotSize => Math.Max(16, _host.IconSize);
         private Slot _hovered;
         private Slot _menuSlot;
 
@@ -101,8 +105,9 @@ namespace Bytex.InventoryCleanup.UI
 
         private void Layout()
         {
-            if (_laidOutWidth == Width) return;
+            if (_laidOutWidth == Width && _laidOutSize == SlotSize) return;
             _laidOutWidth = Width;
+            _laidOutSize = SlotSize;
             _slots.Clear();
             _headers.Clear();
             int columns = Math.Max(1, (Width + Gap) / (SlotSize + Gap));
@@ -203,6 +208,9 @@ namespace Bytex.InventoryCleanup.UI
             // for: material storage alone is 400-odd slots.
             var visible = VisibleArea();
             visible.Inflate(0, SlotSize + Gap);
+            // The stack count follows the slot's size (14 at the default 42 px).
+            int size = SlotSize;
+            var countFont = size < 36 ? content.DefaultFont12 : size <= 52 ? content.DefaultFont14 : size <= 66 ? content.DefaultFont16 : content.DefaultFont18;
 
             foreach (var (rect, section, title, count) in _headers)
             {
@@ -235,7 +243,7 @@ namespace Bytex.InventoryCleanup.UI
 
                 // Big stacks shortened as Item Search does ("12.3K"); the tooltip has the whole number.
                 if (slot.Count > 1)
-                    spriteBatch.DrawStringOnCtrl(this, ItemSearch.Short(slot.Count), content.DefaultFont14,
+                    spriteBatch.DrawStringOnCtrl(this, ItemSearch.Short(slot.Count), countFont,
                         new Rectangle(rect.X, rect.Y + 1, rect.Width - 3, rect.Height), Color.White, false, true, 1,
                         HorizontalAlignment.Right, VerticalAlignment.Top);
 

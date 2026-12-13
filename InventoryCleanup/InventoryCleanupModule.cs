@@ -80,6 +80,7 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<bool> _searchTradingPost;
         private SettingEntry<int> _refreshMinutes;
         private SettingEntry<MarkerStyle> _windowMarkerStyle;
+        private SettingEntry<int> _iconSize;
         private SettingEntry<bool> _searchShowAdvice;
         private AdviceShownSettings _searchAdvice;
         /// <summary>
@@ -230,6 +231,10 @@ namespace Bytex.InventoryCleanup
             _windowMarkerStyle = settings.DefineSetting("WindowMarkerStyle", MarkerStyle.BorderAndMark,
                 () => "Marker Style",
                 () => "How the Inventory Cleanup window marks each item's advice. Border and Mark: a frame and the advice's letter in the bottom left corner. Border: a frame round the slot in the advice's colour. Dot: a circle in the slot's top left corner. Tint: the whole slot shaded. Off: no markers.");
+            _iconSize = settings.DefineSlider("WindowIconSize", 42,
+                () => "Item Icon Size",
+                () => "How big item icons are in the Inventory Cleanup window, in pixels: in each place, the Search, the Trading Post and the walkthrough.",
+                30, 80);
             _overlaySettings = new[]
             {
                 // The inventory's look keeps the keys of the settings every overlay once shared.
@@ -423,7 +428,7 @@ namespace Bytex.InventoryCleanup
         private void AddSettingsTabs()
         {
             _settingsWindow.AddTab("General", SettingsWindow.Icons.General, () => new SettingsWithValuesView(
-                new SettingsSection("Inventory Cleanup Window", new SettingEntry[] { _openKey, _windowMarkerStyle, _focusSearch, _refreshMinutes },
+                new SettingsSection("Inventory Cleanup Window", new SettingEntry[] { _openKey, _windowMarkerStyle, _iconSize, _focusSearch, _refreshMinutes },
                     ("Open Inventory Cleanup", "Open the window with every character's bags, the bank and the material storage.", () => _window?.Open())),
                 new SettingsSection("Search", new SettingEntry[] { _searchKey, _searchGrouping, _searchDescriptions, _searchEquipped, _searchBags, _searchArmory, _searchTradingPost, _searchShowAdvice },
                     ("Open Search", "Open the window's Search, to find an item anywhere on your account.", () => _window?.OpenSearch()))
@@ -867,6 +872,7 @@ namespace Bytex.InventoryCleanup
         void ICleanupHost.OpenSettings() => OpenSettingsWindow();
 
         MarkerStyle ICleanupHost.WindowMarkerStyle => _windowMarkerStyle.Value;
+        int ICleanupHost.IconSize => _iconSize.Value;
         AdviceSet ICleanupHost.SearchHiddenMarks => _searchAdvice.Hidden();
         bool ICleanupHost.SearchShowsAdvice => _searchShowAdvice.Value;
 

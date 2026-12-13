@@ -24,6 +24,8 @@ namespace Bytex.InventoryCleanup.UI
         void OpenSettings();
         /// <summary>How the window marks each slot's advice.</summary>
         Overlay.MarkerStyle WindowMarkerStyle { get; }
+        /// <summary>How big item icons are in the window, in pixels (Item Icon Size).</summary>
+        int IconSize { get; }
         /// <summary>The advice whose Search results get no marker.</summary>
         AdviceSet SearchHiddenMarks { get; }
         /// <summary>Whether a Search result's tooltip says what to do with it and why.</summary>
@@ -920,6 +922,8 @@ namespace Bytex.InventoryCleanup.UI
         public AsyncTexture2D IconOf(int itemId) => _host.IconOf(itemId);
 
         public Overlay.MarkerStyle MarkerStyle => _host.WindowMarkerStyle;
+
+        public int IconSize => _host.IconSize;
 
         public bool ShowsMark(AdviceKind advice) => true;
 

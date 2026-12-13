@@ -97,6 +97,7 @@ Inventory Cleanup Window:
 
 - **Open Window Hotkey** (unset) – opens or closes the window. Its button **Open Inventory Cleanup** opens it too.
 - **Marker Style** (Border and Mark) – how the window marks each item's advice: Border and Mark, Border, Dot, Tint or Off, as for the overlays below.
+- **Item Icon Size** (42) – how big item icons are in the window, in pixels (30 to 80): in each place, the Search, the Trading Post and the walkthrough.
 - **Focus the Search Box When Opened** (off) – put the cursor in the search box whenever the window opens.
 - **Refresh While Open (Minutes)** (10) – while the window is open, read your items again after this many minutes (3 to 33).
 

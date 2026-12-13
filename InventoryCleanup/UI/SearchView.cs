@@ -20,6 +20,8 @@ namespace Bytex.InventoryCleanup.UI
         CleanupResult Result { get; }
         AsyncTexture2D IconOf(int itemId);
         Overlay.MarkerStyle MarkerStyle { get; }
+        /// <summary>How big item icons are, in pixels (Item Icon Size).</summary>
+        int IconSize { get; }
         /// <summary>The advice whose results get no marker.</summary>
         AdviceSet SearchHiddenMarks { get; }
         /// <summary>Whether a result's tooltip says what to do with it and why.</summary>
@@ -341,6 +343,8 @@ namespace Bytex.InventoryCleanup.UI
         public AsyncTexture2D IconOf(int itemId) => _host.IconOf(itemId);
 
         public Overlay.MarkerStyle MarkerStyle => _host.MarkerStyle;
+
+        public int IconSize => _host.IconSize;
 
         // Results are already only the advice chosen.
         public bool Shown(Slot slot) => true;
