@@ -12,8 +12,9 @@ namespace Bytex.ModuleShared
         // Inventory icon size in screen pixels at each interface size, before the game's DPI scaling.
         private static readonly int[] IconSizes = { 45, 50, 56, 62 }; // Small, Normal, Large, Larger
 
-        // The emblem picture (cropped from inside the bag) is this share of a slot's size.
-        private const double EmblemPerSlot = 52 / 67.0;
+        // The emblem picture (the whole bag, 80 px at 25, 23 of the game's own 128 px texture, asset 156022) is drawn
+        // at this share of a slot's size.
+        private const double EmblemPerSlot = 100 / 67.0;
         // The first slot's centre from the emblem's centre, in slots. The window's top left is fixed to the emblem,
         // and the first column, a row below the search box, is in its scrolling grid at any window size.
         private const double FirstSlotRight = 1.2, FirstSlotDown = 2.91;

@@ -174,7 +174,7 @@ namespace Bytex.InventoryCleanup.Overlay
         public Overlays Overlays => OverlayNames.Of(Kind);
         /// <summary>For the log and the screenshots.</summary>
         public string Name;
-        /// <summary>The emblem at the window's top left, cropped from the game with the background see-through.</summary>
+        /// <summary>The emblem at the window's top left, cropped from the game's own 128 px texture (assets: inventory 156022, vault 156013, stations 156016, Hero 156020); the vendor's is its Sell tab's coins.</summary>
         public BgraImage Emblem;
         /// <summary>The emblem picture's size as drawn, in icon sizes.</summary>
         public double EmblemPerIcon;
@@ -332,8 +332,8 @@ namespace Bytex.InventoryCleanup.Overlay
             return null;
         }
 
-        // As InventorySpot's: the emblem picture is 52 px where the slot is 67.
-        private const double InventoryEmblemPerIcon = 52 / 67.0;
+        // As InventorySpot's: the emblem is drawn 100 px where the slot is 67 (the picture itself is 80 px, its size at Normal).
+        private const double InventoryEmblemPerIcon = 100 / 67.0;
 
         private static PaneSpec[] TwoPanes() => new[]
         {
