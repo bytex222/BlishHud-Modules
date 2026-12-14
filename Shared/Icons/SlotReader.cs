@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Bytex.ModuleShared;
 
-namespace Bytex.InventoryCleanup.Overlay
+namespace Bytex.ModuleShared
 {
     /// <summary>The inventory's slot grid as seen on screen: where each visible row and slot is.</summary>
     internal sealed class SlotGridOnScreen

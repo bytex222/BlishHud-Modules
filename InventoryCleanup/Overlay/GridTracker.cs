@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Bytex.ModuleShared;
 
 namespace Bytex.InventoryCleanup.Overlay
 {
