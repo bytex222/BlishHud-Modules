@@ -66,6 +66,7 @@ namespace Bytex.InstantInventoryItems
         private SettingEntry<bool> _showHotkeys;
         private SettingEntry<KeyBinding> _nextLayoutKey;
         private SettingEntry<KeyBinding> _previousLayoutKey;
+        private SettingEntry<bool> _announceLayout;
         private SettingEntry<KeyBinding> _depositKey;
         private SettingEntry<KeyBinding> _inventoryKey;
         private SettingEntry<bool> _closeInventory;
@@ -164,11 +165,14 @@ namespace Bytex.InstantInventoryItems
 
             _nextLayoutKey = settings.DefineSetting("NextLayoutKey", new KeyBinding(),
                 () => "Next Layout Hotkey",
-                () => "Switches to the next layout, in the order they're listed below. Kept from the game.");
+                () => "Switches to the next layout, in the order they're listed below. The game gets the key too.");
             _previousLayoutKey = settings.DefineSetting("PreviousLayoutKey", new KeyBinding(),
                 () => "Previous Layout Hotkey",
-                () => "Switches to the previous layout, in the order they're listed below. Kept from the game.");
+                () => "Switches to the previous layout, in the order they're listed below. The game gets the key too.");
 
+            _announceLayout = settings.DefineSetting("AnnounceLayout", true,
+                () => "Announce Layout Switches",
+                () => "Show the layout's name on screen when you switch to it with a hotkey.");
             _depositKey = settings.DefineSetting("DepositMaterialsKey", new KeyBinding(),
                 () => "Deposit All Materials Hotkey",
                 () => "Opens the inventory, presses its Deposit All Materials button, and closes it again. Kept from the game. Deposit All Materials can also go on a bar: click + and choose it at the top of the list.");
@@ -242,7 +246,7 @@ namespace Bytex.InstantInventoryItems
                     ("New Bar", "Add an empty bar to this layout, in the middle of the screen, and start editing.", NewBar)),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             _layoutsTab = _settingsWindow.AddTab("Layouts", SettingsWindow.Icons.Layouts, () => new SettingsWithValuesView(
-                new SettingsSection("Layouts", new SettingEntry[] { _nextLayoutKey, _previousLayoutKey },
+                new SettingsSection("Layouts", new SettingEntry[] { _nextLayoutKey, _previousLayoutKey, _announceLayout },
                     ("New Layout", "Add an empty layout, switch to it, and start editing its first bar.", NewLayout))
                 {
                     BuildExtra = panel => LayoutsList.Build(panel, this),
@@ -332,11 +336,11 @@ namespace Bytex.InstantInventoryItems
             _scrollSettings = new SettingsUsedWhen(() => _scrollInventory.Value, _scrollNotches, _scrollWaitMs, _notchGapMs, _scrollAfterMs).On(_scrollInventory);
 
             _showBarsKey.Value.Activated += ShowBarsKey_Activated;
-            // Kept from the game, like the item hotkeys, so a key the game also uses does only this.
-            _nextLayoutKey.Value.BlockSequenceFromGw2 = true;
+            // The keys that switch layouts go to the game too, so one press can do both (swap the game's build template
+            // and the layout, say).
             _nextLayoutKey.Value.Activated += NextLayoutKey_Activated;
-            _previousLayoutKey.Value.BlockSequenceFromGw2 = true;
             _previousLayoutKey.Value.Activated += PreviousLayoutKey_Activated;
+            // Kept from the game, like the item hotkeys, so a key the game also uses does only this.
             _depositKey.Value.BlockSequenceFromGw2 = true;
             _depositKey.Value.Activated += DepositKey_Activated;
             _editBars.SettingChanged += EditBars_SettingChanged;
@@ -645,15 +649,15 @@ namespace Bytex.InstantInventoryItems
             if (!on) return;
 
             foreach (var item in _store.Bars.Where(Applies).SelectMany(b => b.Items).Where(i => i.Key != 0))
-                AddHotkey(item.Modifiers, item.Key, () => _user.Use(item, fromHotkey: true));
+                AddHotkey(item.Modifiers, item.Key, () => _user.Use(item, fromHotkey: true), block: true);
             foreach (var layout in _store.Layouts.Where(l => l.Key != 0))
-                AddHotkey(layout.Modifiers, layout.Key, () => SwitchLayout(layout, announce: true));
+                AddHotkey(layout.Modifiers, layout.Key, () => SwitchLayout(layout, announce: true), block: false);
         }
 
-        private void AddHotkey(int modifiers, int key, Action action)
+        /// <param name="block">Keep the key from the game, so one it also uses (a skill key, say) does only this.</param>
+        private void AddHotkey(int modifiers, int key, Action action, bool block)
         {
-            // Blocked from the game, so a key the game also uses (a skill key, say) does only this.
-            var binding = new KeyBinding((ModifierKeys)modifiers, (Keys)key) { Enabled = true, BlockSequenceFromGw2 = true };
+            var binding = new KeyBinding((ModifierKeys)modifiers, (Keys)key) { Enabled = true, BlockSequenceFromGw2 = block };
             binding.Activated += Hotkey_Activated;
             _hotkeys.Add((binding, action));
         }
@@ -750,7 +754,7 @@ namespace Bytex.InstantInventoryItems
             // Over a character's or profession's layout until the character changes.
             _chosenOverRule = layout.Id;
             _store.Save();
-            if (announce) Notify.Show("Instant Inventory Items", $"Switched to the {layout.Name} layout.");
+            if (announce && _announceLayout.Value) Notify.Show("Instant Inventory Items", $"Switched to {layout.Name}.");
         }
 
         private string UniqueLayoutName(string wanted)

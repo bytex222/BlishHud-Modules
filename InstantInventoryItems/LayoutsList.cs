@@ -137,7 +137,7 @@ namespace Bytex.InstantInventoryItems
                 Location = new Point(5, y),
                 Size = new Point(200, LineHeight),
                 Text = $"Hotkey: {keyText}",
-                BasicTooltipText = "Choose a key that switches to this layout. Kept from the game, so pick one you don't need for anything else.",
+                BasicTooltipText = "Choose a key that switches to this layout. The game gets the key too.",
             };
             hotkey.Click += (_, __) => _host.SetLayoutHotkey(layout);
             if (layout.Key != 0)
