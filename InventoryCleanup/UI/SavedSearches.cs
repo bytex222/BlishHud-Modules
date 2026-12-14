@@ -100,7 +100,8 @@ namespace Bytex.InventoryCleanup.UI
 
         private static readonly List<Link> Defaults = new List<Link>
         {
-            new Link { Name = "Open on gw2efficiency", Url = "https://gw2efficiency.com/item/@@id@@" },
+            // gw2efficiency has no page for an item; its calculator is the only one that takes an item's id.
+            new Link { Name = "Open in gw2efficiency's Crafting Calculator", Url = "https://gw2efficiency.com/crafting/calculator/a~0!b~1!c~0!d~1-@@id@@" },
             new Link { Name = "Open on GW2BLTC", Url = "https://www.gw2bltc.com/en/item/@@id@@" },
             new Link { Name = "Open on GW2TP", Url = "https://www.gw2tp.com/item/@@id@@" },
         };
