@@ -30,6 +30,11 @@ namespace Bytex.InstantInventoryItems
         /// <summary>Whether one of the bars is drawn over this screen position, where it would take the click.</summary>
         public Func<int, int, bool> BarAt;
         public Func<bool> ScrollInventory;
+        /// <summary>Whether the inventory's slots are read and each checked for the item, rather than the whole screen searched.</summary>
+        public Func<bool> CheckEverySlot;
+        /// <summary>Whether the scroll step is worked out from the window's height and how far a notch scrolls.</summary>
+        public Func<bool> AutoScrollStep;
+        /// <summary>The scroll step while <see cref="AutoScrollStep"/> is off, or the slots can't be read.</summary>
         public Func<int> ScrollNotches;
         /// <summary>The inventory window's emblem (the bag at its top left), to find the window by.</summary>
         public BgraImage InventoryEmblem;
@@ -51,7 +56,12 @@ namespace Bytex.InstantInventoryItems
 
         // Scroll steps in one search, up and down together: the most a large inventory needs, and a limit on how far
         // the camera zooms if the wheel somehow misses the inventory.
-        private const int MaxScrollSteps = 40;
+        private const int MaxScrollSteps = 80;
+        // The most notches in one step worked out from the window's height.
+        private const int MaxAutoNotches = 20;
+        // The search around the slots, for what the slots' reading missed: finer than IconFinder's own, as it covers
+        // only the inventory's part of the screen.
+        private const int FineCoarseSize = 24, FineCandidates = 24;
         // The emblem scores 0.00 with the inventory open and about 0.1 while it fades in; nothing else scores below 0.3.
         private const double EmblemTolerance = 0.2;
         // The emblem's drawn size may be this share off the size worked out from the interface size.
@@ -65,12 +75,22 @@ namespace Bytex.InstantInventoryItems
         private const int LastPlaceGraceMs = 600;
         // Between looks at the game while waiting for something to be drawn: a couple of game frames.
         private const int PollMs = 30;
+        // After the cursor is moved away, for the game to draw a few frames without its tooltip.
+        private const int TooltipGoneMs = 60;
         // The most looks while waiting for a scroll to finish; the game's smooth scroll takes a few frames.
         private const int MaxSettleLooks = 10;
 
         private bool _barsHidden;
         // Where the inventory window was last seen this session, checked first as it rarely moves; null if unknown.
         private InventorySpot _inventory;
+        // How far one notch scrolls the inventory, in pixels, at this icon size; 0 until it's been measured. The furthest
+        // seen this session, as a step that reaches the top or bottom moves less.
+        private double _notchPixels;
+        private int _notchPixelsIconSize;
+        // Whether more than one step agreed on it: a single one may have been cut short by the top or bottom.
+        private bool _notchPixelsSure;
+        // The lowest whole row's bottom seen in this scroll search: slots are in view at least down to there.
+        private int _viewBottom;
 
         // Screenshots being saved, one after another.
         private readonly object _savingLock = new object();
@@ -134,36 +154,36 @@ namespace Bytex.InstantInventoryItems
 
                 await ChatActions.FocusGameAsync();
 
-                var shot = Search(await CaptureAsync(), item, icon);
+                await MoveCursorAwayAsync();
+                var shot = await CaptureAsync();
                 bool opened = false;
-                InventorySpot spot = null;
-                if (shot.Found == null)
+                // Pressing the inventory key would close an inventory that's open already, so the window is looked for
+                // everywhere unless it's at its last place: the player may have moved it. Its slots are then searched,
+                // so the same icon elsewhere on screen (in the bank, say) isn't taken for the item.
+                var spot = FindInventory(shot, search: true);
+                Search(shot, item, icon, spot);
+                if (shot.Found == null && spot == null)
                 {
-                    // Pressing the inventory key would close an inventory that's open already, so the window is looked
-                    // for everywhere unless it's at its last place: the player may have moved it.
-                    spot = FindInventory(shot, search: true);
-                    if (spot == null)
-                    {
-                        await PressInventoryKeyAsync();
-                        opened = true;
-                        (shot, spot) = await WaitForInventoryAsync(item, icon);
-                    }
+                    await PressInventoryKeyAsync();
+                    opened = true;
+                    (shot, spot) = await WaitForInventoryAsync(item, icon);
                 }
 
-                int scrolled = 0; // wheel steps from where the inventory was: negative up, positive down
+                int scrolled = 0; // wheel notches from where the inventory was: negative up, positive down
                 if (shot.Found == null && _options.ScrollInventory())
                 {
                     spot = spot ?? FindInventory(shot, search: true);
                     // Not pressing the key again: without the window in sight there's no telling whether the inventory
                     // is open, and the key would toggle it.
                     if (spot == null) throw new AbortException("Couldn't find your inventory window. Check Inventory Key.");
-                    (shot, scrolled) = await ScrollSearchAsync(item, icon, shot, spot);
+                    (shot, scrolled) = await ScrollSearchAsync(item, icon, shot, spot, fromTop: opened);
                 }
 
                 if (shot.Found == null)
                 {
-                    await ScrollAsync(spot, -scrolled);
-                    if (opened && spot != null && _options.CloseInventory()) await PressInventoryKeyAsync();
+                    // Back where the player had it, if they had it open.
+                    if (!opened) await ScrollAsync(spot, -scrolled);
+                    else if (spot != null && _options.CloseInventory()) await PressInventoryKeyAsync();
                     throw new AbortException(_options.ScrollInventory()
                         ? "Not in your inventory. If it is, raise Match Tolerance."
                         : "Not in view. Turn on Scroll the Inventory, or scroll to it.");
@@ -265,6 +285,9 @@ namespace Bytex.InstantInventoryItems
         private sealed class Snapshot
         {
             public BgraImage Screen;
+            /// <summary>The inventory's slots, if <see cref="GridOf"/> has read them; null also if they can't be.</summary>
+            public SlotGridOnScreen Grid;
+            public bool GridRead;
             public System.Drawing.Rectangle Area;
             public (int x, int y)? Found;
         }
@@ -283,21 +306,85 @@ namespace Bytex.InstantInventoryItems
             return new Snapshot { Screen = screen, Area = area };
         }
 
-        /// <summary>Searches a screenshot for the item, filling in <see cref="Snapshot.Found"/>.</summary>
-        private Snapshot Search(Snapshot shot, BarItem item, BgraImage icon)
+        /// <summary>
+        /// Searches a screenshot for the item, filling in <see cref="Snapshot.Found"/>: every slot of the inventory, or,
+        /// if they can't be read, the inventory's part of the screen. That takes several times as long, so with the slots
+        /// read it's only done as well when there's no scrolling to find the item by.
+        /// </summary>
+        /// <param name="spot">Where the inventory is; null if it isn't known, and the whole screen is searched, as it is
+        /// while Find Items By is Searching the Screen.</param>
+        private Snapshot Search(Snapshot shot, BarItem item, BgraImage icon, InventorySpot spot)
         {
             int size = InventorySpot.ExpectedIconSize();
             double tolerance = _options.Tolerance();
             var watch = Stopwatch.StartNew();
-            // Anything this close is the item (real matches score 0.00–0.02, other icons 0.1 or more), so the other
-            // candidates needn't be checked.
-            var match = IconFinder.Find(shot.Screen, icon, size, goodEnough: Math.Min(tolerance, GoodEnough));
+            IconMatch? match = null;
+            string where;
+            if (spot == null || !_options.CheckEverySlot())
+            {
+                // Anything this close is the item (real matches score 0.00–0.02, other icons 0.1 or more), so the other
+                // candidates needn't be checked.
+                match = IconFinder.Find(shot.Screen, icon, size, goodEnough: Math.Min(tolerance, GoodEnough));
+                where = "whole screen";
+            }
+            else
+            {
+                var grid = GridOf(shot, spot);
+                if (grid != null) match = SlotSearch.Best(shot.Screen, grid, icon, size);
+                where = grid == null ? "slots not read" : $"{grid.Rows.Sum(r => r.Count)} slots in {grid.Rows.Count} rows, {grid.Rows.Sum(r => r.Seen.Count(s => !s))} covered";
+                if (grid == null || (match.Value.Score > tolerance && !_options.ScrollInventory()))
+                {
+                    var around = SearchAround(shot.Screen, icon, size, spot, grid, Math.Min(tolerance, GoodEnough));
+                    if (around != null && (match == null || around.Value.Score < match.Value.Score)) match = around;
+                    where += ", then around them";
+                }
+            }
             bool found = match != null && match.Value.Score <= tolerance;
-            Step($"searched in {watch.ElapsedMilliseconds} ms: best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X},{match.Value.Y}, {match.Value.Size} px")} (expected {size} px), {(found ? "found" : "not found")}");
+            Step($"searched in {watch.ElapsedMilliseconds} ms ({where}): best {(match == null ? "none" : $"{match.Value.Score:F3} at {match.Value.X},{match.Value.Y}, {match.Value.Size} px")} (expected {size} px), {(found ? "found" : "not found")}");
 
             if (_options.SaveScreenshots()) SaveScreenshot(shot.Screen, match, item.Name, found);
             shot.Found = found ? (shot.Area.X + match.Value.X, shot.Area.Y + match.Value.Y) : ((int, int)?)null;
             return shot;
+        }
+
+        /// <summary>The inventory's slots in a screenshot, read once; null if they can't be.</summary>
+        private static SlotGridOnScreen GridOf(Snapshot shot, InventorySpot spot)
+        {
+            if (shot.GridRead) return shot.Grid;
+            shot.GridRead = true;
+            return shot.Grid = SlotReader.Read(shot.Screen, spot.X, spot.Y, InventorySpot.ExpectedIconSize(),
+                regionLeft: Math.Max(0, spot.EmblemX - spot.EmblemSize), regionTop: Math.Max(0, spot.EmblemY - spot.EmblemSize));
+        }
+
+        /// <summary>
+        /// Looks for the icon in the part of the screen right of and below the inventory's emblem, no further right than
+        /// its slots go when they were read: past them could be another window with the same item.
+        /// </summary>
+        private static IconMatch? SearchAround(BgraImage screen, BgraImage icon, int size, InventorySpot spot, SlotGridOnScreen grid, double goodEnough)
+        {
+            int left = Math.Max(0, spot.EmblemX), top = Math.Max(0, spot.EmblemY);
+            int right = grid == null ? screen.Width : Math.Min(screen.Width, grid.ColumnLefts[grid.ColumnLefts.Count - 1] + grid.Frame + size / 4);
+            if (right - left < size || screen.Height - top < size) return null;
+
+            var match = IconFinder.Find(DepositButton.Crop(screen, new System.Drawing.Rectangle(left, top, right - left, screen.Height - top), 1), icon, size, goodEnough: goodEnough,
+                coarseSize: FineCoarseSize, candidates: FineCandidates);
+            return match == null ? (IconMatch?)null : new IconMatch(match.Value.X + left, match.Value.Y + top, match.Value.Size, match.Value.Score);
+        }
+
+        /// <summary>
+        /// Parks the cursor before the first look, so no tooltip or hover highlight covers the item, whether the inventory
+        /// is open already or about to open under it.
+        /// </summary>
+        private async Task MoveCursorAwayAsync()
+        {
+            EnsureAllowed();
+            EnsureSafe(chatOpen: false);
+            if (!ScreenGrab.TryGetClientArea(GameService.GameIntegration.Gw2Instance.Gw2WindowHandle, out var area))
+                throw new AbortException("Couldn't find the game window.");
+            SavePlayerCursor();
+            ParkCursor(area);
+            await Task.Delay(TooltipGoneMs);
+            Step("moved the cursor out of the way");
         }
 
         /// <summary>
@@ -323,13 +410,14 @@ namespace Bytex.InstantInventoryItems
                 if (drawn && previousSpot == spot && !Moved(previous, shot, spot))
                 {
                     Step($"inventory drawn after {watch.ElapsedMilliseconds} ms");
-                    return (item == null ? shot : Search(shot, item, icon), spot);
+                    return (item == null ? shot : Search(shot, item, icon, spot), spot);
                 }
                 if (watch.ElapsedMilliseconds >= _options.WaitForInventoryMs())
                 {
                     // It may have opened somewhere else than last time.
                     Step($"stopped waiting for the inventory after {watch.ElapsedMilliseconds} ms");
-                    return (item == null ? shot : Search(shot, item, icon), spot ?? FindInventory(shot, search: true));
+                    spot = spot ?? FindInventory(shot, search: true);
+                    return (item == null ? shot : Search(shot, item, icon, spot), spot);
                 }
                 previous = shot;
                 previousSpot = drawn ? spot : null;
@@ -344,10 +432,14 @@ namespace Bytex.InstantInventoryItems
         private async Task<(Snapshot shot, bool moved)> SettleAsync(Snapshot before, InventorySpot spot)
         {
             // Still once two looks in a row are the same.
+            var sinceLook = Stopwatch.StartNew();
             var shot = await CaptureAsync();
             for (int look = 0; look < MaxSettleLooks; look++)
             {
-                await Task.Delay(PollMs);
+                // Taking a picture is often wait enough for the game to have drawn another frame.
+                int wait = PollMs - (int)sinceLook.ElapsedMilliseconds;
+                if (wait > 0) await Task.Delay(wait);
+                sinceLook.Restart();
                 var next = await CaptureAsync();
                 bool changed = Moved(shot, next, spot);
                 shot = next;
@@ -380,67 +472,165 @@ namespace Bytex.InstantInventoryItems
         }
 
         /// <summary>
-        /// Scrolls the inventory up to the top, then down to the bottom, searching after every step, until the item
-        /// is found. The top and bottom are where a step no longer moves anything around the spot.
+        /// Scrolls the inventory up to the top, then from where it was down to the bottom, searching after
+        /// every step, until the item is found. The top and bottom are where a step no longer moves anything around the spot.
         /// </summary>
-        /// <returns>The last snapshot, and how many steps the inventory ended up from where it started.</returns>
-        private async Task<(Snapshot shot, int scrolled)> ScrollSearchAsync(BarItem item, BgraImage icon, Snapshot shot, InventorySpot spot)
+        /// <param name="fromTop">The inventory was just opened: the game opens it at the top, so it's only scrolled down.</param>
+        /// <returns>The last snapshot, and how many notches the inventory ended up from where it started.</returns>
+        private async Task<(Snapshot shot, int scrolled)> ScrollSearchAsync(BarItem item, BgraImage icon, Snapshot shot, InventorySpot spot, bool fromTop)
         {
-            int scrolled = 0, steps = 0;
-            foreach (int direction in new[] { -1, 1 })
+            // Surely: at least this far, where a step couldn't be measured and the game may have dropped notches.
+            double scrolled = 0, surely = 0;
+            int steps = 0;
+            _viewBottom = 0;
+            foreach (int direction in fromTop ? new[] { 1 } : new[] { -1, 1 })
             {
+                // What was passed on the way here has been searched: straight back to about where it started, a notch
+                // short, so no row is skipped.
+                int back = (int)Math.Abs(surely) - 1;
+                if (direction > 0 && back > 0)
+                {
+                    await ScrollAsync(spot, direction * back);
+                    (shot, _) = await SettleAsync(shot, spot);
+                    scrolled += direction * back;
+                    Step($"scrolled back {back}");
+                }
+                bool dropped = false; // the last step moved fewer notches than were turned
                 while (steps++ < MaxScrollSteps)
                 {
-                    await ScrollAsync(spot, direction); // then SettleAsync watches it stop
+                    int notches = NextNotches(shot, spot, direction);
+                    var before = shot;
+                    await ScrollAsync(spot, direction * notches); // then SettleAsync watches it stop
                     bool moved;
-                    (shot, moved) = await SettleAsync(shot, spot);
-                    Step($"scrolled {(direction < 0 ? "up" : "down")}{(moved ? "" : ", but nothing moved")}");
-                    if (!moved) break; // the top (or bottom): what's in view was searched already
-                    scrolled += direction;
-                    if (Search(shot, item, icon).Found != null) return (shot, scrolled);
+                    (shot, moved) = await SettleAsync(before, spot);
+                    Step($"scrolled {(direction < 0 ? "up" : "down")} {notches}{(moved ? "" : ", but nothing moved")}");
+                    if (!moved)
+                    {
+                        // The top (or bottom): what's in view was searched already. The step before was cut short by it,
+                        // so a notch measured only then may go further.
+                        if (!_notchPixelsSure) _notchPixels = 0;
+                        break;
+                    }
+                    // It wasn't the top or bottom that cut the last step short: the game takes one notch a frame.
+                    if (dropped) Step("the game dropped notches in the step before: raise Wait Between Scroll Notches");
+                    if (Search(shot, item, icon, spot).Found != null) return (shot, (int)Math.Round(scrolled) + direction * notches);
+
+                    var (travel, lost) = MeasureScroll(before, shot, spot, direction, notches);
+                    bool measured = travel > 0 && _notchPixels > 0;
+                    scrolled += direction * (measured ? travel / _notchPixels : notches);
+                    surely += direction * (measured ? travel / _notchPixels : 1);
+                    dropped = measured && travel < (notches - 0.5) * _notchPixels;
+                    if (!lost || notches == 1) continue;
+
+                    // Rows may have gone by unseen: back again, and on a notch at a time until one is measured.
+                    await ScrollAsync(spot, -direction * notches);
+                    (shot, _) = await SettleAsync(shot, spot);
+                    scrolled -= direction * notches;
+                    surely -= direction;
+                    Step("went back: that was too far to see every row");
                 }
             }
 
             if (steps > MaxScrollSteps) Logger.Info("Scrolling never reached the top and bottom of the inventory.");
-            return (shot, scrolled);
+            return (shot, (int)Math.Round(scrolled));
         }
 
         /// <summary>
-        /// Turns the mouse wheel over the spot by <paramref name="steps"/> steps (negative is up), with the cursor parked
-        /// in a corner afterwards: an item's tooltip or hover highlight would change the next screenshot.
+        /// How many notches to scroll next: as many as bring the last row in view to the top (or, going up, the first to
+        /// the bottom), so the rest of the view is new and no row is passed over. That row may end up half cut off: it's
+        /// been searched, and half of it is enough to measure the step by. One notch until it's known how far a notch goes.
         /// </summary>
-        private async Task ScrollAsync(InventorySpot spot, int steps)
+        private int NextNotches(Snapshot shot, InventorySpot spot, int direction)
         {
-            if (spot == null || steps == 0) return;
+            int chosen = Math.Max(1, _options.ScrollNotches());
+            if (!_options.AutoScrollStep()) return chosen;
+            var grid = GridOf(shot, spot);
+            if (grid == null) return chosen;
+            if (_notchPixels <= 0 || _notchPixelsIconSize != InventorySpot.ExpectedIconSize()) return 1;
+            var (top, bottom) = ViewOf(grid, spot);
+            int most = direction > 0
+                ? grid.Rows[grid.Rows.Count - 1].Top + grid.Frame / 2 - top
+                : bottom - grid.Frame / 2 - grid.Rows[0].Top;
+            return Math.Max(1, Math.Min(MaxAutoNotches, (int)(most / _notchPixels)));
+        }
+
+        /// <summary>The top and bottom of the part of the inventory that's in view, as far down as rows have been seen.</summary>
+        private (int top, int bottom) ViewOf(SlotGridOnScreen grid, InventorySpot spot)
+        {
+            _viewBottom = Math.Max(_viewBottom, grid.Rows[grid.Rows.Count - 1].Top + grid.Frame);
+            return (Math.Min(spot.GridTop, grid.Rows[0].Top), _viewBottom);
+        }
+
+        /// <summary>Measures a scroll step, to choose the next ones by.</summary>
+        /// <returns>How many pixels the inventory moved, 0 if that can't be told; and whether it may have moved past rows
+        /// that were never in view. With a notch's length known for sure it can't have: the game drops notches, but never
+        /// adds any.</returns>
+        private (int travel, bool lost) MeasureScroll(Snapshot before, Snapshot after, InventorySpot spot, int direction, int notches)
+        {
+            if (!_options.AutoScrollStep()) return (0, false);
+            var grid = GridOf(before, spot);
+            if (grid == null) return (0, false);
+
+            int iconSize = InventorySpot.ExpectedIconSize();
+            if (_notchPixelsIconSize != iconSize)
+            {
+                _notchPixels = 0;
+                _notchPixelsSure = false;
+            }
+            _notchPixelsIconSize = iconSize;
+            var watch = Stopwatch.StartNew();
+            var (top, bottom) = ViewOf(grid, spot);
+            var kind = ScrollShift.Measure(before.Screen, after.Screen, grid, top, bottom, direction, notches, _notchPixels, out int travel);
+            if (kind == ShiftKind.Measured)
+            {
+                double each = (double)travel / notches;
+                if (each > _notchPixels + 1)
+                {
+                    _notchPixels = each; // the first, or further than an earlier one that was cut short
+                    _notchPixelsSure = false;
+                }
+                // A whole number of notches as long as the one known.
+                else if (Math.Abs(travel - Math.Round(travel / _notchPixels) * _notchPixels) <= 2) _notchPixelsSure = true;
+            }
+            bool lost = kind == ShiftKind.Lost && !_notchPixelsSure;
+            if (lost) _notchPixels = 0;
+            Step($"measured the step in {watch.ElapsedMilliseconds} ms: {(kind == ShiftKind.Measured ? $"{travel} px, {_notchPixels:F1} a notch" : kind == ShiftKind.Ambiguous ? "can't tell, the rows look alike" : "nothing seen before is still in view")}");
+            return (kind == ShiftKind.Measured ? travel : 0, lost);
+        }
+
+        /// <summary>
+        /// Turns the mouse wheel over the spot by <paramref name="notches"/> notches (negative is up), with the cursor
+        /// parked in a corner afterwards: an item's tooltip or hover highlight would change the next screenshot.
+        /// </summary>
+        private async Task ScrollAsync(InventorySpot spot, int notches)
+        {
+            if (spot == null || notches == 0) return;
             var window = GameService.GameIntegration.Gw2Instance.Gw2WindowHandle;
             if (!ScreenGrab.TryGetClientArea(window, out var area)) return;
             int x = area.X + spot.X, y = area.Y + spot.Y;
-            int distance = Math.Sign(steps) * -WheelNotch; // a positive wheel turn scrolls up
-            int notches = Math.Max(1, _options.ScrollNotches());
+            int distance = Math.Sign(notches) * -WheelNotch; // a positive wheel turn scrolls up
 
             SavePlayerCursor();
             try
             {
-                for (int i = 0; i < Math.Abs(steps); i++)
+                EnsureAllowed();
+                EnsureSafe(chatOpen: false);
+                Mouse.SetPosition(x, y, true);
+                await Task.Delay(_options.ScrollWaitMs()); // GW2 must see the cursor over the inventory before the wheel turns
+                for (int notch = 0; notch < Math.Abs(notches); notch++)
                 {
+                    if (notch > 0) await Task.Delay(_options.NotchGapMs());
                     EnsureAllowed();
                     EnsureSafe(chatOpen: false);
-                    Mouse.SetPosition(x, y, true);
-                    await Task.Delay(_options.ScrollWaitMs()); // GW2 must see the cursor over the inventory before the wheel turns
-                    for (int notch = 0; notch < notches; notch++)
-                    {
-                        if (notch > 0) await Task.Delay(_options.NotchGapMs());
-                        EnsureSafe(chatOpen: false);
-                        // Blish HUD may still have a control (a bar, say) as the one under the cursor, and its mouse
-                        // hook would keep the wheel from the game. The next mouse move works it out again.
-                        GameService.Input.Mouse.UnsetActiveControl();
-                        // Sent as real input; the game ignores wheel messages posted to it.
-                        Mouse.RotateWheel(distance, false, x, y, true);
-                    }
-                    // The tooltip and hover highlight go, and the scrolled inventory is drawn. When the caller then waits
-                    // for it to settle, this is only how soon it starts looking.
-                    await Task.Delay(_options.ScrollAfterMs());
+                    // Blish HUD may still have a control (a bar, say) as the one under the cursor, and its mouse
+                    // hook would keep the wheel from the game. The next mouse move works it out again.
+                    GameService.Input.Mouse.UnsetActiveControl();
+                    // Sent as real input; the game ignores wheel messages posted to it.
+                    Mouse.RotateWheel(distance, false, x, y, true);
                 }
+                // The tooltip and hover highlight go, and the scrolled inventory is drawn. When the caller then waits
+                // for it to settle, this is only how soon it starts looking.
+                await Task.Delay(_options.ScrollAfterMs());
             }
             finally
             {

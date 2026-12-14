@@ -32,6 +32,13 @@ namespace Bytex.InstantInventoryItems
         [Description("Nothing")] Nothing,
     }
 
+    /// <summary>How an item is looked for.</summary>
+    public enum DetectionMethod
+    {
+        [Description("Checking Every Slot")] EverySlot,
+        [Description("Searching the Screen")] WholeScreen,
+    }
+
     /// <summary>How an item on a bar is used.</summary>
     public enum UseClick
     {
@@ -82,6 +89,8 @@ namespace Bytex.InstantInventoryItems
         private SettingEntry<int> _clickGapMs;
         private SettingEntry<bool> _saveScreenshots;
         private SettingEntry<bool> _scrollInventory;
+        private SettingEntry<DetectionMethod> _detection;
+        private SettingEntry<bool> _autoScrollStep;
         private SettingEntry<int> _scrollNotches;
 
         private readonly CancellationTokenSource _unloading = new CancellationTokenSource();
@@ -120,6 +129,8 @@ namespace Bytex.InstantInventoryItems
         private Tab _layoutsTab; // opened by the layout menu's Manage Layouts
         private SettingsUsedWhen _barsShownSettings;
         private SettingsUsedWhen _scrollSettings;
+        private SettingsUsedWhen _autoScrollSetting;
+        private SettingsUsedWhen _scrollStepSetting;
 
         public event Action LayoutsChanged;
 
@@ -198,9 +209,9 @@ namespace Bytex.InstantInventoryItems
                 () => "Wait Before Scrolling (ms)",
                 () => "How long the cursor rests on the inventory before each scroll step, so the game sees it there. Used only while Scroll the Inventory is on.",
                 0, 1000);
-            _notchGapMs = settings.DefineSlider("NotchGapMs", 20,
+            _notchGapMs = settings.DefineSlider("NotchGapMs", 40,
                 () => "Wait Between Scroll Notches (ms)",
-                () => "How long to wait between the mouse wheel notches of one scroll step (Scroll Step). Used only while Scroll the Inventory is on.",
+                () => "How long to wait between the mouse wheel notches of one scroll step. The game drops notches that come faster than it draws: raise it if the inventory scrolls too little each step. Used only while Scroll the Inventory is on.",
                 0, 250);
             _scrollAfterMs = settings.DefineSlider("ScrollAfterMs", 60,
                 () => "Wait After Scrolling (ms)",
@@ -225,14 +236,23 @@ namespace Bytex.InstantInventoryItems
             _scrollInventory = settings.DefineSetting("ScrollInventory", true,
                 () => "Scroll the Inventory",
                 () => "If the item isn't in view, scroll the inventory to look for it. Instant Inventory Items finds the inventory window by the bag at its top left, so keep that on screen.");
+            _detection = settings.DefineSetting("DetectionMethod", DetectionMethod.EverySlot,
+                () => "Find Items By",
+                () => "Checking Every Slot: finds your inventory's slots and looks at each one. The most reliable.\nSearching the Screen: looks for the item's icon anywhere on screen. It can miss an item, or find the same icon in another window.");
+            _autoScrollStep = settings.DefineSetting("AutoScrollStep", true,
+                () => "Adjust Scroll Step Automatically",
+                () => "Measure how far the inventory scrolls, and scroll until the last row in view is at the top, so each step shows as many new items as it can without skipping any. Needs Find Items By set to Checking Every Slot. Turn it off to use Scroll Step (Notches).");
             _scrollNotches = settings.DefineSlider("ScrollNotches", 2,
                 () => "Scroll Step (Notches)",
-                () => "Mouse wheel notches per scroll step. Lower it if items further down are skipped; raise it to scroll through large bags faster.",
+                () => "Mouse wheel notches per scroll step while Adjust Scroll Step Automatically is off. Lower it if items further down are skipped; raise it to scroll through large bags faster.",
                 1, 10);
             _saveScreenshots = settings.DefineSetting("SaveScreenshots", false,
                 () => "Save Search Screenshots",
                 () => "Save a screenshot of each search, with the best match boxed and scored, to see why an item wasn't found. The last 10 are kept. Each use's steps and timings also go in the Blish HUD log.");
         }
+
+        /// <summary>The scroll step is measured by the slots, which only checking every slot reads.</summary>
+        private bool AutoScrollStepUsed() => _detection.Value == DetectionMethod.EverySlot && _autoScrollStep.Value;
 
         // Blish HUD's settings page only opens the module's own settings window.
         public override IView GetSettingsView() => new OpenSettingsView(OpenSettingsWindow);
@@ -253,7 +273,7 @@ namespace Bytex.InstantInventoryItems
                 }));
             _settingsWindow.AddTab("Using Items", SettingsWindow.Icons.Bag, () => new SettingsWithValuesView(
                 new SettingsSection("Deposit All Materials", new SettingEntry[] { _depositKey }),
-                new SettingsSection("Inventory", new SettingEntry[] { _inventoryKey, _closeInventory, _scrollInventory, _scrollNotches }),
+                new SettingsSection("Inventory", new SettingEntry[] { _inventoryKey, _closeInventory, _detection, _scrollInventory, _autoScrollStep, _scrollNotches }),
                 new SettingsSection("Troubleshooting", new SettingEntry[] { _matchTolerance, _saveScreenshots },
                     ("Open Screenshot Folder", "Open the folder Save Search Screenshots saves to.", OpenScreenshotFolder))));
             // Every wait, in the order the steps happen.
@@ -307,6 +327,8 @@ namespace Bytex.InstantInventoryItems
                 HideBars = hide => _hiddenForUse = hide,
                 BarAt = BarAt,
                 ScrollInventory = () => _scrollInventory.Value,
+                CheckEverySlot = () => _detection.Value == DetectionMethod.EverySlot,
+                AutoScrollStep = AutoScrollStepUsed,
                 ScrollNotches = () => _scrollNotches.Value,
                 InventoryEmblem = LoadImage(@"textures\InventoryEmblem.png"),
                 DepositButton = LoadImage(@"textures\DepositMaterials.png"),
@@ -333,7 +355,9 @@ namespace Bytex.InstantInventoryItems
             _settingsWindow = new SettingsWindow("Instant Inventory Items", _icon, "bytex.instantinventoryitems.settings");
             AddSettingsTabs();
             _barsShownSettings = new SettingsUsedWhen(() => _showBars.Value, _showInCombat, _showWhileMapOpen).On(_showBars);
-            _scrollSettings = new SettingsUsedWhen(() => _scrollInventory.Value, _scrollNotches, _scrollWaitMs, _notchGapMs, _scrollAfterMs).On(_scrollInventory);
+            _scrollSettings = new SettingsUsedWhen(() => _scrollInventory.Value, _scrollWaitMs, _notchGapMs, _scrollAfterMs).On(_scrollInventory);
+            _scrollStepSetting = new SettingsUsedWhen(() => _scrollInventory.Value && !AutoScrollStepUsed(), _scrollNotches).On(_scrollInventory, _autoScrollStep, _detection);
+            _autoScrollSetting = new SettingsUsedWhen(() => _scrollInventory.Value && _detection.Value == DetectionMethod.EverySlot, _autoScrollStep).On(_scrollInventory, _detection);
 
             _showBarsKey.Value.Activated += ShowBarsKey_Activated;
             // The keys that switch layouts go to the game too, so one press can do both (swap the game's build template
@@ -490,6 +514,10 @@ namespace Bytex.InstantInventoryItems
             _barsShownSettings = null;
             _scrollSettings?.Dispose();
             _scrollSettings = null;
+            _scrollStepSetting?.Dispose();
+            _scrollStepSetting = null;
+            _autoScrollSetting?.Dispose();
+            _autoScrollSetting = null;
             _picker?.Dispose();
             _picker = null;
             _iconCache?.Dispose();

@@ -26,6 +26,10 @@ namespace Bytex.ModuleShared
         // an animated slot (the glow on new items) only a few.
         private const double MovedShare = 0.04;
 
+        // The top of the scrolling grid, just inside its edge, from the emblem's centre, in slots (measured at 1080p,
+        // Normal and Larger): a row whose frame starts above it is cut off.
+        private const double GridTopDown = 1.76;
+
         /// <summary>The emblem's centre and size as drawn.</summary>
         public int EmblemX, EmblemY, EmblemSize;
         public int ClientWidth, ClientHeight;
@@ -35,6 +39,9 @@ namespace Bytex.ModuleShared
         /// <summary>The first slot's centre: where the wheel scrolls the inventory.</summary>
         public int X => EmblemX + (int)Math.Round(Slot * FirstSlotRight);
         public int Y => EmblemY + (int)Math.Round(Slot * FirstSlotDown);
+
+        /// <summary>The top of the part of the window that scrolls.</summary>
+        public int GridTop => EmblemY + (int)Math.Round(Slot * GridTopDown);
 
         /// <summary>The emblem's size for slots of about this size.</summary>
         public static int EmblemSizeFor(int slot) => (int)Math.Round(slot * EmblemPerSlot);

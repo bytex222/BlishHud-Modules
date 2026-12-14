@@ -83,8 +83,12 @@ Inventory:
 
 - **Inventory Key** (I) – your game's Inventory key (Options, Control Options).
 - **Close Inventory Afterwards** (on) – close the inventory again if Instant Inventory Items opened it.
+- **Find Items By** (Checking Every Slot) – how the item is looked for. Neither way needs an API key.
+  - **Checking Every Slot** – finds your inventory's slots and looks at each one. The most reliable.
+  - **Searching the Screen** – looks for the item's icon anywhere on screen. It can miss an item, or find the same icon in another window.
 - **Scroll the Inventory** (on) – scroll the inventory to find items that aren't in view.
-- **Scroll Step (Notches)** (2, 1–10) – mouse wheel notches per scroll step. Lower it if items further down are skipped; raise it to get through large bags faster.
+- **Adjust Scroll Step Automatically** (on) – measure how far the inventory scrolls and scroll until the last row in view is at the top, so each step shows as many new items as it can without skipping any. Greyed out while Find Items By is Searching the Screen.
+- **Scroll Step (Notches)** (2, 1–10) – mouse wheel notches per scroll step while Adjust Scroll Step Automatically is off or greyed out. Lower it if items further down are skipped; raise it to get through large bags faster.
 
 Troubleshooting:
 
@@ -107,7 +111,7 @@ Opening the Inventory:
 Scrolling (greyed out while Scroll the Inventory is off):
 
 - **Wait Before Scrolling (ms)** (60, 0–1000) – how long the cursor rests on the inventory before each scroll step.
-- **Wait Between Scroll Notches (ms)** (20, 0–250) – between the mouse wheel notches of one step.
+- **Wait Between Scroll Notches (ms)** (40, 0–250) – between the mouse wheel notches of one step. The game drops notches that come faster than it draws: raise it if the inventory scrolls too little each step.
 - **Wait After Scrolling (ms)** (60, 0–1000) – after each step, before the next or before the inventory is looked at again.
 
 Using the Item:
@@ -124,8 +128,8 @@ Listing your items needs an API key with the **account**, **characters** and **i
 ## Troubleshooting
 
 - **"Couldn't find your inventory window":** the inventory didn't open (check Inventory Key), or the bag picture at its top left is off screen or covered. Move the window so it's in view.
-- **Items further down are skipped:** lower Scroll Step (Notches).
-- **"Not in your inventory":** check the item is in this character's bags. Turn on Save Search Screenshots and try again: if the box is on the right item, raise Match Tolerance above the score shown.
+- **Items further down are skipped:** turn on Adjust Scroll Step Automatically, or lower Scroll Step (Notches). Making the inventory window taller helps too.
+- **"Not in your inventory":** check the item is in this character's bags, and that Find Items By is set to Checking Every Slot. Turn on Save Search Screenshots and try again: if the box is on the right item, raise Match Tolerance above the score shown.
 - **The wrong item is used:** lower Match Tolerance.
 - **The inventory doesn't open:** set Inventory Key to your game's key, or raise Wait Between Key Presses (Timing tab).
 - **"Couldn't find Deposit All Materials":** the button at the inventory's top right is covered, or the window is too narrow to show it. Turn on Save Search Screenshots and try again to see where it looked.
