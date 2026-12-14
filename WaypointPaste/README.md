@@ -57,13 +57,13 @@ Every wait, in the order the steps happen. Raise the one for a step that sometim
 Whisper:
 
 - **Wait Before Typing (ms)** (20, 0–1000) – after chat opens, before anything is typed into it. Raise it if the start of the whisper is sometimes missing.
-- **Wait Between Key Presses (ms)** (30, 0–250) – between typed keys, and how long Ctrl is held for Ctrl+V, Ctrl+A and Ctrl+C. Raise it if the whisper is sometimes typed wrong.
-- **Wait Before Checking the Chat Box (ms)** (20, 0–1000) – after the chat box's text is copied, before it's checked: first for text you hadn't sent, then that the whisper was typed right. Raise it if you're told the whisper wasn't typed correctly when it looked fine.
-- **Wait Before Reopening Chat (ms)** (60, 0–1000) – after the whisper is sent, before chat is opened again to switch back to /s. Used only while Switch to /s After Whisper is on (greyed out otherwise).
+- **Wait Between Key Presses (ms)** (40, 0–250) – between typed keys, and how long Ctrl is held for Ctrl+V, Ctrl+A and Ctrl+C. Raise it if the whisper is sometimes typed wrong.
+- **Wait Before Checking the Chat Box (ms)** (0, 0–1000) – after the chat box's text is copied, before it's checked: first for text you hadn't sent, then that the whisper was typed right. Raise it if you're told the whisper wasn't typed correctly when it looked fine.
+- **Wait Before Reopening Chat (ms)** (40, 0–1000) – after the whisper is sent, before chat is opened again to switch back to /s. Used only while Switch to /s After Whisper is on (greyed out otherwise).
 
 Auto-Click:
 
-- **Wait Before Clicking (ms)** (981, 0–3000) – once the whisper is sent, the cursor moves onto the link's spot and rests there this long, for the whisper to show up in chat, before clicking. Raise it if the click happens before the whisper is there.
+- **Wait Before Clicking (ms)** (400, 0–3000) – once the whisper is sent, the cursor moves onto the link's spot and rests there this long, for the whisper to show up in chat, before clicking. Raise it if the click happens before the whisper is there.
 - **Hold Click For (ms)** (60, 0–1000) – how long the button is held down, and the wait after it's let go before your cursor is put back.
 
 ## Install

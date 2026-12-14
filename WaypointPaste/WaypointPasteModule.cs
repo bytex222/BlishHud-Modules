@@ -122,11 +122,11 @@ namespace Bytex.WaypointPaste
             _showClickPosition = settings.DefineSetting("ShowClickPosition", false,
                 () => "Show Click Position",
                 () => "Mark the saved click position on screen, to check it's over the chat link. Off: it's still shown for a few seconds after Set Click Position Hotkey is pressed or the position is changed.");
-            _clickWaitMs = settings.DefineSlider("ClickWaitMs", 981,
+            _clickWaitMs = settings.DefineSlider("ClickWaitMs", 400,
                 () => "Wait Before Clicking (ms)",
                 () => "Once the whisper is sent, the cursor moves onto the link's spot and rests there this long, for the whisper to show up in chat and the game to see the cursor over it, before clicking. Raise it if the click happens before the whisper is there.",
                 0, 3000);
-            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 30,
+            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 40,
                 () => KeysSettingName + " (ms)",
                 () => "How long to wait between simulated key presses while the whisper is typed, and how long Ctrl is held for Ctrl+V, Ctrl+A and Ctrl+C. Raise it if the whisper is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
                 0, 250);
@@ -134,11 +134,11 @@ namespace Bytex.WaypointPaste
                 () => "Wait Before Typing (ms)",
                 () => "How long to wait after chat opens before anything is typed into it. Raise it if the start of the whisper is sometimes missing.",
                 0, 1000);
-            _readChatDelayMs = settings.DefineSlider("ReadChatDelayMs", 20,
+            _readChatDelayMs = settings.DefineSlider("ReadChatDelayMs", 0,
                 () => "Wait Before Checking the Chat Box (ms)",
                 () => "How long to wait after the chat box's text is copied before it's checked: first for text you hadn't sent, then that the whisper was typed right. Raise it if you're told the whisper wasn't typed correctly when it looked fine.",
                 0, 1000);
-            _closeChatDelayMs = settings.DefineSlider("CloseChatDelayMs", 60,
+            _closeChatDelayMs = settings.DefineSlider("CloseChatDelayMs", 40,
                 () => "Wait Before Reopening Chat (ms)",
                 () => "How long to wait after the whisper is sent, before chat is opened again to switch back to /s. Used only while Switch to /s After Whisper is on.",
                 0, 1000);
