@@ -110,19 +110,19 @@ namespace Bytex.WikiSearch
             _returnFocusToGame = settings.DefineSetting("ReturnFocusToGame", false,
                 () => "Return to the Game After Searching",
                 () => "Switch back to Guild Wars 2 after the wiki opens in your browser.");
-            _waitForLinkMs = settings.DefineSlider("WaitForLinkMs", 50,
+            _waitForLinkMs = settings.DefineSlider("WaitForLinkMs", 60,
                 () => "Wait for the Link (ms)",
                 () => "How long to wait after the shift-click for the game to open chat and put the link in it, before chat is checked. Raise it if a shift-click sometimes does nothing.",
                 0, 1000);
-            _openChatDelayMs = settings.DefineSlider("OpenChatDelayMs", 20,
+            _openChatDelayMs = settings.DefineSlider("OpenChatDelayMs", 60,
                 () => "Wait Before Typing (ms)",
                 () => "How long to wait once chat holds the link (and you've let go of Shift, with Wait for Shift Release Before Sending), before the /wiki command is typed. Raise it if the start of the command is sometimes missing.",
                 0, 1000);
-            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 30,
+            _keyDelayMs = settings.DefineSlider("KeyDelayMs", 40,
                 () => "Wait Between Key Presses (ms)",
                 () => "How long to wait between simulated key presses, and how long Shift or Ctrl is held for a shortcut. Raise it if the /wiki command is sometimes typed wrong or not sent. Below one game frame (about 16 ms at 60 FPS) keys may be missed.",
                 0, 250);
-            _readChatDelayMs = settings.DefineSlider("ReadChatDelayMs", 20,
+            _readChatDelayMs = settings.DefineSlider("ReadChatDelayMs", 200,
                 () => "Wait Before Checking the Chat Box (ms)",
                 () => "With chat already open: how long to wait after the chat box's text is copied before it's read for the link. Used only while Overwrite Unsent Chat Text is on.",
                 0, 1000);

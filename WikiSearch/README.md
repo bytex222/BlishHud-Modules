@@ -51,10 +51,10 @@ Every wait, in the order the steps happen. Raise the one for a step that sometim
 
 Searching:
 
-- **Wait for the Link (ms)** (50, 0–1000) – after the shift-click, for the game to open chat and put the link in it, before chat is checked. Raise it if a shift-click sometimes does nothing.
-- **Wait Before Typing (ms)** (20, 0–1000) – once chat holds the link (and you've let go of Shift, with Wait for Shift Release Before Sending), before the /wiki command is typed.
-- **Wait Between Key Presses (ms)** (30, 0–250) – between simulated key presses, and how long Shift or Ctrl is held for a shortcut. Raise it if the command is sometimes typed wrong.
-- **Wait Before Checking the Chat Box (ms)** (20, 0–1000) – after the chat box's text is copied, before it's read. Only with chat already open; greyed out while Overwrite Unsent Chat Text is off.
+- **Wait for the Link (ms)** (60, 0–1000) – after the shift-click, for the game to open chat and put the link in it, before chat is checked. Raise it if a shift-click sometimes does nothing.
+- **Wait Before Typing (ms)** (60, 0–1000) – once chat holds the link (and you've let go of Shift, with Wait for Shift Release Before Sending), before the /wiki command is typed.
+- **Wait Between Key Presses (ms)** (40, 0–250) – between simulated key presses, and how long Shift or Ctrl is held for a shortcut. Raise it if the command is sometimes typed wrong.
+- **Wait Before Checking the Chat Box (ms)** (200, 0–1000) – after the chat box's text is copied, before it's read. Only with chat already open; greyed out while Overwrite Unsent Chat Text is off.
 - **Wait Before Restoring the Clipboard (ms)** (300, 0–2000) – after the command is sent, so the game reads it and opens the browser before your clipboard is put back.
 - **Wait Before Returning to the Game (ms)** (500, 0–3000) – then before switching back to the game. Greyed out while Return to the Game After Searching is off.
 
