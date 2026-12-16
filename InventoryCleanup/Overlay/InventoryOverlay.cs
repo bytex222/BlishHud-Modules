@@ -278,11 +278,11 @@ namespace Bytex.InventoryCleanup.Overlay
                     lines.Add(("Or: " + Advices.Label(also.Advice), title, Advices.ColorOf(also.Advice), null));
                     foreach (string row in LinesControl.Wrap(also.Reason, body, LineWidth - 16)) lines.Add((row, body, Color.White, null));
                 }
-                if (verdict.TradingPostSell is int sell) lines.Add(("Trading Post, sell listing", body, Color.LightGray, sell));
-                if (verdict.TradingPostBuy is int buy) lines.Add(("Trading Post, buy order", body, Color.LightGray, buy));
-                if (verdict.TradingPost is int tp) lines.Add(("Trading Post, after fees", body, Color.LightGray, tp));
+                if (verdict.TradingPost is int tp) lines.Add(("Trading Post (After Fees)", body, Color.LightGray, tp));
+                if (verdict.TradingPostSell is int sell) lines.Add(("Trading Post (Sell Listing)", body, Color.LightGray, sell));
+                if (verdict.TradingPostBuy is int buy) lines.Add(("Trading Post (Buy Order)", body, Color.LightGray, buy));
                 if (verdict.Vendor is int vendor) lines.Add(("Vendor", body, Color.LightGray, vendor));
-                if (verdict.SalvageEstimate is int salvage) lines.Add(("Salvage, about", body, Color.LightGray, salvage));
+                if (verdict.SalvageEstimate is int salvage) lines.Add(("Salvage (Estimate)", body, Color.LightGray, salvage));
                 if (mark.Moved) lines.Add(("Moved since the API's last update.", small, Color.LightGray, null));
             }
 

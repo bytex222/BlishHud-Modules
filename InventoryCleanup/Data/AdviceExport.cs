@@ -18,7 +18,7 @@ namespace Bytex.InventoryCleanup.Data
         {
             "Place", "Section", "Slot", "Item ID", "Name", "Rarity", "Type", "Detail Type", "Level", "Count", "Binding",
             "Advice", "Chosen", "Reason", "Also", "Notes", "Collections",
-            "Vendor (Copper)", "Trading Post after Fees (Copper)", "Sell Listing (Copper)", "Buy Order (Copper)",
+            "Trading Post after Fees (Copper)", "Sell Listing (Copper)", "Buy Order (Copper)", "Vendor (Copper)",
             "Salvage Estimate (Copper)", "Salvage Parts", "Upgrades", "Infusions", "Chat Link",
         };
 
@@ -64,10 +64,10 @@ namespace Bytex.InventoryCleanup.Data
                     verdict == null ? null : string.Join(" | ", verdict.Also.Select(a => $"{Advices.Label(a.Advice)}: {a.Reason}")),
                     verdict == null ? null : string.Join(" | ", verdict.Notes),
                     verdict?.Collections == null ? null : string.Join(" | ", verdict.Collections),
-                    Number(verdict?.Vendor),
                     Number(verdict?.TradingPost),
                     Number(verdict?.TradingPostSell),
                     Number(verdict?.TradingPostBuy),
+                    Number(verdict?.Vendor),
                     Number(verdict?.SalvageEstimate),
                     verdict?.SalvageParts == null ? null : string.Join(" | ", verdict.SalvageParts.Select(Part)),
                     Names(slot.Upgrades),

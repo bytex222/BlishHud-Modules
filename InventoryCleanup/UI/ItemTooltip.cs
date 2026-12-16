@@ -267,13 +267,13 @@ namespace Bytex.InventoryCleanup.UI
                 if (verdict.Vendor != null || verdict.TradingPost != null || verdict.SalvageEstimate != null)
                 {
                     yield return new Line { Separator = true, SpaceBefore = 4 };
-                    if (verdict.TradingPostSell is int sell) yield return new Line { Text = "Trading Post, sell listing", Coins = sell, Color = Color.LightGray };
-                    if (verdict.TradingPostBuy is int buy) yield return new Line { Text = "Trading Post, buy order", Coins = buy, Color = Color.LightGray };
-                    if (verdict.TradingPost is int tp) yield return new Line { Text = "Trading Post, after fees", Coins = tp, Color = Color.LightGray };
+                    if (verdict.TradingPost is int tp) yield return new Line { Text = "Trading Post (After Fees)", Coins = tp, Color = Color.LightGray };
+                    if (verdict.TradingPostSell is int sell) yield return new Line { Text = "Trading Post (Sell Listing)", Coins = sell, Color = Color.LightGray };
+                    if (verdict.TradingPostBuy is int buy) yield return new Line { Text = "Trading Post (Buy Order)", Coins = buy, Color = Color.LightGray };
                     if (verdict.Vendor is int vendor) yield return new Line { Text = "Vendor", Coins = vendor, Color = Color.LightGray };
                     if (verdict.SalvageEstimate is int salvage)
                     {
-                        yield return new Line { Text = "Salvage, about", Coins = salvage, Color = Color.LightGray };
+                        yield return new Line { Text = "Salvage (Estimate)", Coins = salvage, Color = Color.LightGray };
                         foreach (var line in SalvageLines(verdict.SalvageParts, result, iconOf)) yield return line;
                     }
                     if (slot.Count > 1 && (verdict.TradingPost ?? verdict.Vendor) is int each)
