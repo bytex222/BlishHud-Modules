@@ -412,7 +412,7 @@ namespace Bytex.InventoryCleanup.Advice
                     {
                         Collections = needed.Select(n => n.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
                     };
-                return Disposal(item, slot, $"You've finished {Names(uses.Select(u => u.Name))}, which it was for.");
+                return Disposal(item, slot, CollectionsDone(uses));
             }
 
             var names = uses != null && uses.Count > 0 ? uses.Select(u => u.Name) : wiki.Collections;
@@ -421,6 +421,20 @@ namespace Bytex.InventoryCleanup.Advice
             {
                 Collections = names.Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
             };
+        }
+
+        /// <summary>
+        /// Why no collection needs the item now: each one it's for is either finished, or not finished but already has
+        /// this item added, which mustn't read as if the whole collection were done.
+        /// </summary>
+        private string CollectionsDone(List<CollectionUse> uses)
+        {
+            bool Finished(CollectionUse u) => _in.Account.Achievements.TryGetValue(u.AchievementId, out var p) && p.done;
+            var finished = uses.Where(Finished).Select(u => u.Name).ToList();
+            var added = uses.Where(u => !Finished(u)).Select(u => u.Name).Except(finished).ToList();
+            if (added.Count == 0) return $"You've finished {Names(finished)}, which it was for.";
+            if (finished.Count == 0) return $"You've already added it to {Names(added)}, which is all it was for.";
+            return $"You've already added it to {Names(added)} and finished {Names(finished)}, which is all it was for.";
         }
 
         private Verdict Deposit(ItemInfo item)
