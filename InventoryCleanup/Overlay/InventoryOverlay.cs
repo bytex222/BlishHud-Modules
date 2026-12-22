@@ -233,7 +233,7 @@ namespace Bytex.InventoryCleanup.Overlay
             {
                 // Placed in UI units, as the hints are; drawn in screen pixels.
                 float scale = GameService.Graphics.UIScaleMultiplier;
-                var at = HintBox.NearCursorAfterHints(new Point((int)Math.Ceiling(width / scale), (int)Math.Ceiling(height / scale)));
+                var at = HintBox.NearCursorAfterHints(new Point((int)Math.Ceiling(width / scale), (int)Math.Ceiling(height / scale)), CursorTooltip.Offset());
                 x = (int)Math.Round(at.X * scale);
                 y = (int)Math.Round(at.Y * scale);
             }

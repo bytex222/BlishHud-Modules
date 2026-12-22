@@ -31,8 +31,8 @@ namespace Bytex.ModuleShared
         private static BitmapFont TitleFont => GameService.Content.DefaultFont18;
         private static BitmapFont TextFont => GameService.Content.DefaultFont14;
 
-        // Space between the cursor and the box.
-        private const int CursorOffset = 25;
+        /// <summary>Space between the cursor and the box, in UI units, unless a caller gives its own.</summary>
+        public const int CursorOffset = 25;
 
         private AsyncTexture2D _icon;
         private string _title;
@@ -113,14 +113,15 @@ namespace Bytex.ModuleShared
 
         /// <summary>
         /// Where a box of this size goes beside the cursor, as every module's hints and tooltips are placed: below and
-        /// right of it, flipped to its other side near the screen's right or bottom edge.
+        /// right of it, flipped to its other side near the screen's right or bottom edge. <paramref name="offset"/> is
+        /// the space from the cursor in UI units (<see cref="CursorOffset"/> if not given).
         /// </summary>
-        public static Point NearCursor(Point size)
+        public static Point NearCursor(Point size, int offset = CursorOffset)
         {
             var mouse = GameService.Input.Mouse.Position;
             var screen = GameService.Graphics.SpriteScreen;
-            int x = mouse.X + CursorOffset + size.X > screen.Width ? mouse.X - CursorOffset - size.X : mouse.X + CursorOffset;
-            int y = mouse.Y + CursorOffset + size.Y > screen.Height ? mouse.Y - CursorOffset - size.Y : mouse.Y + CursorOffset;
+            int x = mouse.X + offset + size.X > screen.Width ? mouse.X - offset - size.X : mouse.X + offset;
+            int y = mouse.Y + offset + size.Y > screen.Height ? mouse.Y - offset - size.Y : mouse.Y + offset;
             return new Point(Math.Max(0, x), Math.Max(0, y));
         }
 
@@ -132,9 +133,9 @@ namespace Bytex.ModuleShared
         /// below them (or above them if it doesn't fit below), so a hint is never covered. For tooltips and boxes that
         /// aren't hints themselves.
         /// </summary>
-        public static Point NearCursorAfterHints(Point size)
+        public static Point NearCursorAfterHints(Point size, int offset = CursorOffset)
         {
-            var at = NearCursor(size);
+            var at = NearCursor(size, offset);
             var hints = ShownHints();
             if (hints.IsEmpty) return at;
             int screenHeight = GameService.Graphics.SpriteScreen.Height;

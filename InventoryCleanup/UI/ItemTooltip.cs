@@ -333,13 +333,19 @@ namespace Bytex.InventoryCleanup.UI
     /// </summary>
     internal sealed class CursorTooltip : Tooltip
     {
+        /// <summary>
+        /// The Tooltip Offset setting: the space between the cursor and the window's tooltips and the overlay's advice
+        /// line, in UI units. Set by the module while it's loaded.
+        /// </summary>
+        public static Func<int> Offset = () => ModuleShared.HintBox.CursorOffset;
+
         private bool _placing;
 
         private void Place()
         {
             if (_placing) return;
             _placing = true;
-            try { Location = ModuleShared.HintBox.NearCursorAfterHints(Size); }
+            try { Location = ModuleShared.HintBox.NearCursorAfterHints(Size, Offset()); }
             finally { _placing = false; }
         }
 

@@ -81,6 +81,7 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<int> _refreshMinutes;
         private SettingEntry<MarkerStyle> _windowMarkerStyle;
         private SettingEntry<int> _iconSize;
+        private SettingEntry<int> _tooltipOffset;
         private SettingEntry<bool> _searchShowAdvice;
         private AdviceShownSettings _searchAdvice;
         /// <summary>
@@ -235,6 +236,12 @@ namespace Bytex.InventoryCleanup
                 () => "Item Icon Size",
                 () => "How big item icons are in the Inventory Cleanup window, in pixels: in each place, the Search, the Trading Post and the walkthrough.",
                 30, 80);
+            _tooltipOffset = settings.DefineSlider("TooltipOffset", HintBox.CursorOffset,
+                () => "Tooltip Offset",
+                () => "How far below and right of the cursor item tooltips (in the Inventory Cleanup window) and the advice by the cursor (in the game's windows) are shown. Near the screen's right or bottom edge they go to the cursor's other side, as far away. While another module's hint is shown, they go below it.",
+                0, 100);
+            var tooltipOffset = _tooltipOffset;
+            CursorTooltip.Offset = () => tooltipOffset.Value;
             _overlaySettings = new[]
             {
                 // The inventory's look keeps the keys of the settings every overlay once shared.
@@ -435,6 +442,7 @@ namespace Bytex.InventoryCleanup
                 {
                     Groups = new[] { _searchAdvice.Group() },
                 },
+                new SettingsSection("Tooltips", new SettingEntry[] { _tooltipOffset }),
                 new SettingsSection("Display in Inventory", new SettingEntry[] { _showToggle, _displayKey, _inventoryKey, _closePause, _interactKey, _heroKey }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             // Each overlay in a box of its own: whether it's allowed and on, how it looks, and which advice it shows.
@@ -710,6 +718,7 @@ namespace Bytex.InventoryCleanup
             GameService.Gw2Mumble.PlayerCharacter.NameChanged -= Character_NameChanged;
             HookAdviceSettings(false);
             _useWiki.SettingChanged -= UseWiki_SettingChanged;
+            CursorTooltip.Offset = () => HintBox.CursorOffset;
             _displaySettings?.Dispose();
             _displaySettings = null;
             _inventorySettings?.Dispose();

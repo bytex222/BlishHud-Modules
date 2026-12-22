@@ -123,6 +123,10 @@ Search:
 - **Show Advice by the Cursor** (on) – a result's tooltip says what to do with the item and why. Off: the tooltip shows only the item, where it is and its prices.
 - **Advice Shown** (a group, shut at first) – a checkbox for each advice (on): off, results with that advice are still found, without a marker.
 
+Tooltips:
+
+- **Tooltip Offset** (25) – how far below and right of the cursor item tooltips (in the window) and the advice by the cursor (in the game's windows) are shown (0 to 100). Near the screen's right or bottom edge they go to the cursor's other side, as far away; while another module's hint is shown, they go below it.
+
 Display in Inventory (every window):
 
 - **Show On and Off Button in Windows** (on) – a bag left of the inventory's Deposit All Materials button (and the Account Vault's, crafting stations', vendors' and the Hero window's close button), as big as it, that turns that window's markers on and off. It isn't shown where the window's overlay isn't allowed (in the Account Vault, on the Bank tab with only Material Storage Overlay on, or the other way round). Off: use the settings above, **Toggle Display in Inventory Hotkey** or the corner icon.
