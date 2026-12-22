@@ -17,6 +17,80 @@ using MonoGame.Extended.BitmapFonts;
 namespace Bytex.ModuleShared
 {
     /// <summary>
+    /// Keeps a scrolling page where it was when its height changes (a group opened or shut). Blish HUD's scrollbar
+    /// jumps back to the top whenever its page's height changes (its <c>RecalculateLayout</c> sets ScrollDistance to 0),
+    /// and nested auto-sized panels settle over a few frames, so for a short while after <see cref="Hold"/> every such
+    /// reset is undone, putting the page back at the same distance in pixels from its top.
+    /// </summary>
+    internal sealed class ScrollKeeper
+    {
+        private static readonly FieldInfo ScrollbarField =
+            typeof(Panel).GetField("_panelScrollbar", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Panel, ScrollKeeper> Keepers =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Panel, ScrollKeeper>();
+
+        /// <summary>How long after a change resets are undone: long enough for nested panels' sizes to settle.</summary>
+        private static readonly TimeSpan HoldFor = TimeSpan.FromMilliseconds(500);
+
+        private readonly Panel _page;
+        private readonly Scrollbar _scrollbar;
+        private int _offset;
+        private DateTime _until;
+        private bool _restoring;
+
+        private ScrollKeeper(Panel page, Scrollbar scrollbar)
+        {
+            _page = page;
+            _scrollbar = scrollbar;
+            scrollbar.PropertyChanged += OnScrollbarChanged;
+            page.MouseWheelScrolled += (_, __) => _until = DateTime.MinValue; // the player scrolling takes over
+        }
+
+        /// <summary>Keeps the scrolling page holding <paramref name="control"/> where it is now while its height changes.</summary>
+        public static void Hold(Control control)
+        {
+            try
+            {
+                var page = ScrollingParent(control);
+                if (page == null || !(ScrollbarField?.GetValue(page) is Scrollbar scrollbar)) return;
+                var keeper = Keepers.GetValue(page, p => new ScrollKeeper(p, scrollbar));
+                if (keeper._scrollbar != scrollbar) return; // replaced since (CanScroll turned off and on)
+                keeper._offset = page.VerticalScrollOffset;
+                keeper._until = DateTime.UtcNow + HoldFor;
+            }
+            catch (Exception)
+            {
+                // A Blish HUD without that field: the page jumps to the top, as it always did.
+            }
+        }
+
+        private static Panel ScrollingParent(Control control)
+        {
+            for (var c = control.Parent; c != null; c = c.Parent)
+                if (c is Panel panel && panel.CanScroll) return panel;
+            return null;
+        }
+
+        private void OnScrollbarChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (_restoring || e.PropertyName != nameof(Scrollbar.ScrollDistance)) return;
+            if (_offset <= 0 || _scrollbar.ScrollDistance != 0 || DateTime.UtcNow > _until) return;
+
+            // The page's scrollable height, worked out as the scrollbar does.
+            int lowest = _page.ContentRegion.Height;
+            foreach (var child in _page.Children)
+                if (child.Visible) lowest = Math.Max(lowest, child.Bottom);
+            int diff = lowest - _page.ContentRegion.Height;
+            if (diff <= 0) return;
+
+            _restoring = true;
+            try { _scrollbar.ScrollDistance = Math.Min(1f, _offset / (float)diff); }
+            finally { _restoring = false; }
+        }
+    }
+
+    /// <summary>
     /// A titled group of settings, with optional buttons below them. Every section has a title, the first on a page
     /// too; a null title (no heading, just indented) is only for a view built from a whole setting collection.
     /// </summary>
@@ -420,7 +494,11 @@ namespace Bytex.ModuleShared
             }
 
             Show(GroupsOpen.TryGetValue(group.Key, out bool wasOpen) ? wasOpen : group.Expanded);
-            header.Click += (_, __) => Show(!header.Expanded);
+            header.Click += (_, __) =>
+            {
+                ScrollKeeper.Hold(header);
+                Show(!header.Expanded);
+            };
         }
 
         /// <returns>Removes the row's handlers from the setting; null if it has none.</returns>
