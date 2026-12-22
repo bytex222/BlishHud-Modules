@@ -177,6 +177,35 @@ namespace Bytex.ModuleShared
             return Score(screen.Pixels, (top * screen.Width + left) * 4, template.ScreenOffsets(screen.Width), template);
         }
 
+        /// <summary>
+        /// How much contrast the screen has where <paramref name="icon"/> would be, against the icon's own: the spread of
+        /// the masked pixels on screen ÷ the template's. About 1 for an icon drawn as it is; about the cover's opacity
+        /// under something see-through, such as the game's tooltips, which <see cref="ScoreAt"/> can't tell, as it
+        /// ignores brightness and contrast. 1 where it can't be worked out.
+        /// </summary>
+        public static double ContrastAt(BgraImage screen, BgraImage icon, int centreX, int centreY, int size, bool slotMask = true,
+            bool cornerMark = false, bool wideCount = false)
+        {
+            if (size < MinScoreSize) return 1;
+            int left = centreX - size / 2, top = centreY - size / 2;
+            if (left < 0 || top < 0 || left + size > screen.Width || top + size > screen.Height) return 1;
+            var template = TemplateFor(icon, size, slotMask, cornerMark, wideCount);
+            if (template.Spread <= 1e-6 || template.Count == 0) return 1;
+            var offsets = template.ScreenOffsets(screen.Width);
+            var pixels = screen.Pixels;
+            int origin = (top * screen.Width + left) * 4;
+            long sum = 0, sumSquares = 0;
+            for (int k = 0; k < offsets.Length; k++)
+            {
+                int s = origin + offsets[k];
+                int b = pixels[s], g = pixels[s + 1], r = pixels[s + 2];
+                sum += b + g + r;
+                sumSquares += b * b + g * g + r * r;
+            }
+            double variance = sumSquares - (double)sum * sum / template.Count;
+            return Math.Sqrt(Math.Max(0, variance) / template.Count) / template.Spread;
+        }
+
         private static Template TemplateFor(BgraImage icon, int size, bool slotMask, bool cornerMark = false, bool wideCount = false) =>
             Templates.GetOrCreateValue(icon).GetOrAdd((size, slotMask, cornerMark, wideCount),
                 key => Template.Create(icon, key.size, key.mask, key.corner, key.wide));
@@ -268,6 +297,8 @@ namespace Bytex.ModuleShared
             /// <summary>The masked pixels, as y * size + x.</summary>
             public int[] Pixels;
             public int Count; // masked pixels × 3 channels
+            /// <summary>The icon's own spread (standard deviation of the masked colour values), before scaling to unit norm.</summary>
+            public double Spread;
 
             // The last offsets worked out, as one object so another thread never sees half of it.
             private Tuple<int, int, int[]> _offsets;
@@ -316,7 +347,8 @@ namespace Bytex.ModuleShared
                 float scale = norm > 0 ? (float)(1 / Math.Sqrt(norm)) : 0;
                 for (int i = 0; i < values.Length; i++) values[i] *= scale;
 
-                return new Template { Size = size, Values = values, Pixels = pixels, Count = pixels.Length * 3 };
+                int count = pixels.Length * 3;
+                return new Template { Size = size, Values = values, Pixels = pixels, Count = count, Spread = count > 0 ? Math.Sqrt(norm / count) : 0 };
             }
         }
 

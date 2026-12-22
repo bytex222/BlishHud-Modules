@@ -80,6 +80,8 @@ namespace Bytex.InventoryCleanup.Overlay
 
         private long _cursor = long.MinValue;
         private bool _cursorInGrid;
+        // The marked slot the cursor was on at the last frame.
+        private System.Drawing.Rectangle? _hoveredMark;
         // The buttons' squares as last placed, in screen pixels; none while they're hidden.
         private volatile System.Drawing.Rectangle[] _buttons = new System.Drawing.Rectangle[0];
         // The advice line, worked out once while the same marker is hovered.
@@ -89,6 +91,9 @@ namespace Bytex.InventoryCleanup.Overlay
 
         /// <summary>The cursor came over a window's grid (<see cref="OverlayState.GridAreas"/>). On the update thread.</summary>
         public event Action CursorNearGrid;
+
+        /// <summary>The cursor moved onto another marked slot, or off one. On the update thread.</summary>
+        public event Action HoveredSlotChanged;
 
         /// <summary>
         /// Where the buttons are drawn (screen pixels), for a screen copy to leave them out of: they stay shown, as
@@ -163,7 +168,16 @@ namespace Bytex.InventoryCleanup.Overlay
 
             bool inGrid = state != null && state.GridAreas.Any(area => area.Contains(mouse.X, mouse.Y));
             if (inGrid && !_cursorInGrid) CursorNearGrid?.Invoke();
+            // Onto another marked slot or off one: the game's tooltip comes, goes or moves over the other slots, so
+            // they're looked at again once it's drawn, not at the next usual look.
+            System.Drawing.Rectangle? hoveredMark = null;
+            if (inGrid)
+                foreach (var (_, marks) in state.MarkGroups)
+                    foreach (var mark in marks)
+                        if ((mark.HoverBounds ?? mark.Bounds).Contains(mouse.X, mouse.Y)) hoveredMark = mark.Bounds;
+            if ((inGrid || _cursorInGrid) && hoveredMark != _hoveredMark) HoveredSlotChanged?.Invoke();
             _cursorInGrid = inGrid;
+            _hoveredMark = hoveredMark;
         }
 
         protected override void Paint(SpriteBatch spriteBatch, Rectangle bounds)

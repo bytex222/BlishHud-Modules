@@ -132,6 +132,7 @@ namespace Bytex.InventoryCleanup
         private SettingEntry<int> _storageSize;
         private SettingEntry<bool> _useWiki;
         private SettingEntry<bool> _saveScreenshots;
+        private SettingEntry<bool> _logOverlayDetails;
         // Hidden: the window's View dropdown for a character, remembered between sessions.
         private SettingEntry<BagView> _bagView;
         private SettingEntry<BankView> _bankView;
@@ -360,6 +361,9 @@ namespace Bytex.InventoryCleanup
             _saveScreenshots = settings.DefineSetting("SaveInventoryScreenshots", false,
                 () => "Save Inventory Screenshots",
                 () => "While any markers are on, save a picture of the inventory (or the vault, station or vendor) every few seconds with the slots it found framed, in the module's screenshots folder (the last 10). For reporting slots that are marked wrongly.");
+            _logOverlayDetails = settings.DefineSetting("LogOverlayDetails", false,
+                () => "Log Overlay Details",
+                () => "While any markers are on, write what each look at the inventory (or the vault, station, vendor or Hero window) found and how long it took to Blish HUD's log. For reporting slots that are marked wrongly or markers that are slow.");
             _bagView = settings.DefineSetting("WindowBagView", BagView.Collapsed,
                 () => "View",
                 () => "How the Inventory Cleanup window lays out a character's bags. Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.");
@@ -468,7 +472,7 @@ namespace Bytex.InventoryCleanup
                     BuildExtra = panel => KeptItemsList.Build(panel, Overrides, Loader, IconOfKept),
                 }));
             _settingsWindow.AddTab("Advanced", SettingsWindow.Icons.Wrench, () => new SettingsWithValuesView(
-                new SettingsSection("Advanced", new SettingEntry[] { _saveScreenshots },
+                new SettingsSection("Advanced", new SettingEntry[] { _saveScreenshots, _logOverlayDetails },
                     ("Open Screenshots Folder", "Open the folder Save Inventory Screenshots saves to.", OpenScreenshotsFolder),
                     ("Export All Advice", "Save every item's advice, reasons and prices as a spreadsheet (CSV) in the module's exports folder, and show it.", ExportAdvice))));
             _settingsWindow.AddTab("Information and Help", SettingsWindow.Icons.Info, () => new ModuleInfoView());
@@ -575,6 +579,7 @@ namespace Bytex.InventoryCleanup
                 Wanted = WantedKinds,
                 SaveScreenshots = () => _saveScreenshots.Value,
                 ScreenshotDirectory = Path.Combine(_directory, "screenshots"),
+                LogDetails = () => _logOverlayDetails.Value,
                 Hidden = overlays => LookOf(overlays).Hidden,
                 NotifyNotFound = NotifyingOverlays,
                 NotFound = kinds => GameService.Overlay.QueueMainThreadUpdate(_ => Notify.Show(ModuleName, NotFoundText(kinds))),
@@ -583,6 +588,7 @@ namespace Bytex.InventoryCleanup
                     LoadImage(@"textures\VendorSellTab.png"), LoadImage(@"textures\VendorEmblem.png"), LoadImage(@"textures\HeroEmblem.png")),
                 LoadImage(@"textures\DepositMaterials.png"), LoadImage(@"textures\PaneCog.png"), LoadImage(@"textures\CloseButton.png"), _overlay);
             _overlay.CursorNearGrid += _watcher.CursorCameNear;
+            _overlay.HoveredSlotChanged += _watcher.HoveredSlotChanged;
             _watcher.Start();
 
             _cornerIcon = new RegisteredCornerIcon(ModuleParameters.Manifest, _registerCornerIcon, _icon32, _iconHover32,
@@ -593,7 +599,7 @@ namespace Bytex.InventoryCleanup
             AddSettingsTabs();
             var overlayEntries = OverlayEntries().ToArray();
             // By the Allow settings only: a Current Overlay Status, which the bags flip, greys nothing out.
-            _displaySettings = new SettingsUsedWhen(() => EnabledOverlays() != Overlays.None, _saveScreenshots)
+            _displaySettings = new SettingsUsedWhen(() => EnabledOverlays() != Overlays.None, _saveScreenshots, _logOverlayDetails)
                 .On(overlayEntries);
             _inventorySettings = new SettingsUsedWhen(() => EnabledOverlays() != Overlays.None, _inventoryKey, _closePause, _interactKey, _heroKey)
                 .On(overlayEntries.Append(_showToggle).ToArray());

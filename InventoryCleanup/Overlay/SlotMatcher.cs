@@ -98,9 +98,20 @@ namespace Bytex.InventoryCleanup.Overlay
         {
             public byte[] Print;
             public readonly Dictionary<int, double> Scores = new Dictionary<int, double>();
+            public readonly Dictionary<int, double> Contrasts = new Dictionary<int, double>();
             public bool Identified;
             public Candidate Found;
         }
+
+        /// <summary>
+        /// A slot whose icon matches with less than this share of the icon's own contrast is under something see-through
+        /// (the game's tooltips are): its marker would be drawn over that, so it gets none. The score alone can't tell, as
+        /// it ignores brightness and contrast.
+        /// </summary>
+        public const double DimContrast = 0.6;
+
+        /// <summary>The last look's slots whose item was found but under something see-through (<see cref="DimContrast"/>): not marked.</summary>
+        public HashSet<System.Drawing.Rectangle> LastCovered { get; private set; } = new HashSet<System.Drawing.Rectangle>();
 
         /// <summary>How many of the last look's slots didn't match what the API says is there.</summary>
         public int LastMismatches { get; private set; }
@@ -135,7 +146,10 @@ namespace Bytex.InventoryCleanup.Overlay
         /// <summary>Whether the last look's layout was found: bags shown or hidden, and the first visible row in it.</summary>
         public string LastLayoutText => _lastLayout is var (place, shown, columns, offset) && _lastPlaces != null && place < _lastPlaces.Count
             ? $"{_lastPlaces[place].Name}, {(_lastPlaces[place].Kind == PlaceKind.Character ? $"bags {(shown ? "shown" : "hidden")}, " : "")}{columns} columns, from row {offset + 1}"
-            : "no layout";
+            : LastLayoutWhy == null ? "no layout" : $"no layout ({LastLayoutWhy})";
+
+        /// <summary>Why the last look found no layout, for the log and the screenshots.</summary>
+        public string LastLayoutWhy { get; private set; }
 
         /// <summary>The kind of place the last look's layout was in (the bank or the material storage, in a vault pane); null without one.</summary>
         public PlaceKind? LastPlaceKind
@@ -161,8 +175,10 @@ namespace Bytex.InventoryCleanup.Overlay
             int columns = grid.Columns;
             if (!SamePlaces(places, _lastPlaces)) _lastLayout = null; // another character's bags
             _lastPlaces = places;
+            if (places.Count == 0) LastLayoutWhy = "the character isn't in the account's data";
             var layout = places.Count == 0 ? null : ChooseLayout(image, grid, iconSize, places, shared, columns, iconOf);
             var marks = new List<Mark>();
+            var covered = new HashSet<System.Drawing.Rectangle>();
             int mismatches = 0;
 
             for (int r = 0; r < grid.Rows.Count; r++)
@@ -182,19 +198,27 @@ namespace Bytex.InventoryCleanup.Overlay
                     var predictedIcon = predicted == null || predicted.IsEmpty ? null : iconOf(predicted.ItemId);
                     if (predictedIcon != null && ScoreSlot(image, memo, predicted.ItemId, predictedIcon, cx, cy, iconSize) <= Tolerance)
                     {
-                        if (predicted.Verdict != null)
+                        if (Dimmed(image, memo, predicted.ItemId, predictedIcon, cx, cy, iconSize)) covered.Add(bounds);
+                        else if (predicted.Verdict != null)
                             marks.Add(new Mark { Bounds = bounds, Verdict = predicted.Verdict, Name = NameOf(candidates, predicted.ItemId) });
                         continue;
                     }
 
+                    var found = Identify(image, memo, cx, cy, iconSize, candidates);
+                    if (found != null && Dimmed(image, memo, found.ItemId, found.Icon, cx, cy, iconSize))
+                    {
+                        // Under a tooltip: neither marked nor counted against the API's copy.
+                        covered.Add(bounds);
+                        continue;
+                    }
                     // An item whose icon is still loading isn't one the API got wrong.
                     if (predictedIcon != null || predicted == null || predicted.IsEmpty) mismatches++;
-                    var found = Identify(image, memo, cx, cy, iconSize, candidates);
                     if (found?.Verdict == null) continue;
                     marks.Add(MarkFor(bounds, found, candidates, moved: layout != null));
                 }
             }
             LastMismatches = mismatches;
+            LastCovered = covered;
             return marks;
         }
 
@@ -214,11 +238,19 @@ namespace Bytex.InventoryCleanup.Overlay
             UpdateMemos(image, all);
             var own = new HashSet<int>(places.Where(p => p != null).SelectMany(p => p.Slots).Where(s => !s.IsEmpty).Select(s => s.ItemId));
             var marks = new List<Mark>();
+            var covered = new HashSet<System.Drawing.Rectangle>();
             int mismatches = 0;
             for (int i = 0; i < all.Count; i++)
             {
                 var bounds = all[i];
-                var found = Identify(image, MemoAt(bounds), bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2, iconSize, candidates);
+                var memo = MemoAt(bounds);
+                int cx = bounds.X + bounds.Width / 2, cy = bounds.Y + bounds.Height / 2;
+                var found = Identify(image, memo, cx, cy, iconSize, candidates);
+                if (found != null && Dimmed(image, memo, found.ItemId, found.Icon, cx, cy, iconSize))
+                {
+                    covered.Add(bounds);
+                    continue;
+                }
                 bool mine = found != null && (own.Contains(found.ItemId) || found.Equipped);
                 // Not found, or not in the bags: the API's copy is behind (or the icon is still loading). With some advice
                 // hidden, an item not found is likely one of those, not looked for.
@@ -227,6 +259,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 marks.Add(MarkFor(bounds, found, candidates, moved: !mine));
             }
             LastMismatches = mismatches;
+            LastCovered = covered;
             return marks;
         }
 
@@ -277,7 +310,7 @@ namespace Bytex.InventoryCleanup.Overlay
             if (_lastLayout is var (lastPlace, lastShown, lastColumns, lastOffset) && lastColumns == columns && lastPlace < places.Count)
             {
                 var model = Model(places[lastPlace], columns, lastShown, shared);
-                if (lastOffset + grid.Rows.Count <= model.Count && Fits(grid, model, lastOffset))
+                if (lastOffset + grid.Rows.Count <= model.Count && Fits(grid, model, lastOffset, out _))
                 {
                     var rows = model.Skip(lastOffset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
                     var (_, tested, wrong) = ScoreLayout(image, grid, iconSize, rows, iconOf);
@@ -304,10 +337,18 @@ namespace Bytex.InventoryCleanup.Overlay
                     .Select(offset => (place: m.Key.place, shown: m.Key.shown, offset)))
                 .OrderBy(k => last is var (p, s, _, _) && p == k.place && s == k.shown ? 0 : 1)
                 .ThenBy(k => last is var (_, _, _, o) ? Math.Abs(k.offset - o) : k.offset);
+            string firstMisfit = null;
+            bool anyTried = false;
             foreach (var (place, shown, offset) in tries)
             {
                 var model = models[(place, shown)];
-                if (!Fits(grid, model, offset)) continue;
+                anyTried = true;
+                if (!Fits(grid, model, offset, out string why))
+                {
+                    // The likeliest layout's reason, for the log.
+                    if (firstMisfit == null) firstMisfit = $"{places[place].Name}, bags {(shown ? "shown" : "hidden")}, from row {offset + 1}: {why}";
+                    continue;
+                }
                 var rows = model.Skip(offset).Take(grid.Rows.Count).Select(m => m.Slots).ToArray();
                 var (score, tested, wrong) = ScoreLayout(image, grid, iconSize, rows, iconOf);
                 // Every slot checked agrees, and enough were: taken without trying the rest.
@@ -331,6 +372,9 @@ namespace Bytex.InventoryCleanup.Overlay
             if (best == null || bestTested > 0 && bestScore < Math.Max(MinLayoutScore, bestTested * MinLayoutShare))
             {
                 _lastLayout = null;
+                LastLayoutWhy = best != null ? $"best scored {bestScore:0.##} with {bestTested} icons checked"
+                    : !anyTried ? $"the bags have fewer rows than the {grid.Rows.Count} on screen"
+                    : "none fit the rows; " + firstMisfit;
                 return null;
             }
             _lastLayout = bestKey;
@@ -376,8 +420,10 @@ namespace Bytex.InventoryCleanup.Overlay
             return rows;
         }
 
-        private static bool Fits(SlotGridOnScreen grid, List<ModelRow> model, int offset)
+        /// <param name="why">Why it doesn't fit (the first row that disagrees); null if it fits.</param>
+        private static bool Fits(SlotGridOnScreen grid, List<ModelRow> model, int offset, out string why)
         {
+            why = null;
             for (int i = 0; i < grid.Rows.Count; i++)
             {
                 var row = grid.Rows[i];
@@ -386,10 +432,20 @@ namespace Bytex.InventoryCleanup.Overlay
                 // menu's own box can pass for a frame or two, and the row can look shorter than it is.
                 int solid = 0;
                 while (solid < row.Count && row.Seen[solid]) solid++;
-                if (solid > predicted.Slots.Count) return false;
-                if (solid == row.Count && row.Count < predicted.Slots.Count && i + 1 < grid.Rows.Count) return false;
+                if (solid > predicted.Slots.Count)
+                {
+                    why = $"row {i + 1} has {solid} slots, {predicted.Slots.Count} expected";
+                    return false;
+                }
+                // A row read shorter than the layout's says nothing: the windows are see-through, so empty slots at a
+                // row's end can go unseen against a bright background (snow), as can slots under a tooltip there, with
+                // bags shown or hidden. The headings and the icons tell the layouts apart.
                 // The first visible row's heading may be scrolled out of sight, so only later rows are checked.
-                if (i > 0 && !predicted.EitherGap && row.GapAbove != predicted.GapAbove) return false;
+                if (i > 0 && !predicted.EitherGap && row.GapAbove != predicted.GapAbove)
+                {
+                    why = $"row {i + 1} {(row.GapAbove ? "has a heading above, none" : "has no heading above, one")} expected";
+                    return false;
+                }
             }
             return true;
         }
@@ -526,6 +582,39 @@ namespace Bytex.InventoryCleanup.Overlay
             LastScored++;
             if (memo != null && !double.IsNaN(score)) memo.Scores[itemId] = score;
             return score;
+        }
+
+        /// <summary>
+        /// Whether the slot's icon, found to be this item, is drawn with much less contrast than the icon has: something
+        /// see-through is over it (<see cref="DimContrast"/>). From the slot's memo if worked out while it looked the same.
+        /// </summary>
+        private bool Dimmed(BgraImage image, SlotMemo memo, int itemId, BgraImage icon, int cx, int cy, int iconSize)
+        {
+            if (icon == null) return false;
+            if (memo == null || !memo.Contrasts.TryGetValue(itemId, out double contrast))
+            {
+                contrast = IconFinder.ContrastAt(image, icon, cx, cy, _size > 0 ? _size : iconSize, cornerMark: CornerMarks, wideCount: WideCount);
+                if (memo != null) memo.Contrasts[itemId] = contrast;
+            }
+            return contrast < DimContrast;
+        }
+
+        /// <summary>
+        /// The spread of the slot's brightness samples this look (its contrast), or null for a slot not seen filled: a
+        /// slot's spread falling well below what it was when its item was found means something see-through came over it.
+        /// </summary>
+        public double? SpreadAt(System.Drawing.Rectangle bounds)
+        {
+            var print = MemoAt(bounds)?.Print;
+            if (print == null || print.Length == 0) return null;
+            double sum = 0, squares = 0;
+            foreach (byte b in print)
+            {
+                sum += b;
+                squares += b * b;
+            }
+            double mean = sum / print.Length;
+            return Math.Sqrt(Math.Max(0, squares / print.Length - mean * mean));
         }
 
         private SlotMemo MemoAt(System.Drawing.Rectangle bounds) => _memos.TryGetValue(bounds, out var memo) ? memo : null;

@@ -20,6 +20,8 @@ namespace Bytex.InventoryCleanup.Overlay
         public Func<WindowKinds> Wanted;
         public Func<bool> SaveScreenshots;
         public string ScreenshotDirectory;
+        /// <summary>Log Overlay Details: each look's findings and timing are written to Blish HUD's log.</summary>
+        public Func<bool> LogDetails;
         /// <summary>The advice not marked by a window showing these overlays: those items aren't looked for.</summary>
         public Func<Overlays, AdviceSet> Hidden;
         /// <summary>The overlays whose player asked to be told when their window isn't found.</summary>
@@ -51,6 +53,13 @@ namespace Bytex.InventoryCleanup.Overlay
         // Looks while nothing on screen has changed for a while.
         private const int StillLookMs = 500;
         private const int StillLooks = 8;
+        // The least wait between looks, whatever a look took, so the watcher never takes a whole core.
+        private const int MinLookGapMs = 30;
+        // After the cursor moves onto another slot, the first look waits this long (the tooltip isn't drawn at once:
+        // a look 60 ms after found nothing changed), then looks follow each other with no more than MinLookGapMs
+        // between them until QuickLooksMs after it.
+        private const int TooltipDrawnMs = 60;
+        private const int QuickLooksMs = 700;
         // While the game isn't focused, is loading or the data is loading: only the cheap checks, no pictures.
         private const int WaitLookMs = 500;
         // When the game window's own picture can't be had, the screen is copied, with the markers hidden: less often.
@@ -93,6 +102,9 @@ namespace Bytex.InventoryCleanup.Overlay
         // doesn't make it blink; longer while the cursor is on it, as the game's highlight stays while it's hovered.
         private static readonly TimeSpan HoldMark = TimeSpan.FromSeconds(1.5);
         private static readonly TimeSpan HoldHovered = TimeSpan.FromSeconds(10);
+        // A slot that was under a tooltip gets its marker back only after this, while the cursor is on the grid: moving
+        // between items, the game hides one tooltip a moment before drawing the next (see HoldBack).
+        private static readonly TimeSpan RevealAfter = TimeSpan.FromMilliseconds(450);
         // A look that can't read a grid with the window still where it was keeps its last markers this long.
         private static readonly TimeSpan HoldGrid = TimeSpan.FromSeconds(1);
         // A list row's marker is held only while its icon still scores this well against the item at its place.
@@ -122,8 +134,13 @@ namespace Bytex.InventoryCleanup.Overlay
             public readonly GridTracker Grid = new GridTracker();
             public readonly SlotMatcher Matcher = new SlotMatcher();
             public DateTime LastGridAt = DateTime.MinValue;
-            // The markers last shown, by slot, with when each slot's item was last found.
-            public Dictionary<Rectangle, (Mark mark, DateTime found)> Held = new Dictionary<Rectangle, (Mark, DateTime)>();
+            // The markers last shown, by slot, with when each slot's item was last found and the slot's contrast then
+            // (SlotMatcher.SpreadAt; null if not known).
+            public Dictionary<Rectangle, (Mark mark, DateTime found, double? spread)> Held = new Dictionary<Rectangle, (Mark, DateTime, double?)>();
+            // Slots last seen under a tooltip (their centres), and when: their markers wait RevealAfter before coming back.
+            public List<(Point centre, DateTime at)> CoveredAt = new List<(Point, DateTime)>();
+            // When the grid was last read and matched (the look's time, as CoveredAt's).
+            public DateTime LastReadAt;
             // The grid's pixels at the last look that read it, and what it was matched with, to skip a look that would find the same.
             public byte[] LastPrint;
             public CleanupResult LastPrintResult;
@@ -156,6 +173,7 @@ namespace Bytex.InventoryCleanup.Overlay
                 LastPrint = null;
                 Still = 0;
                 Held.Clear();
+                CoveredAt.Clear();
                 ShownMarks = NoMarks;
                 Moving = false;
                 Matched = false;
@@ -431,6 +449,19 @@ namespace Bytex.InventoryCleanup.Overlay
         private DateTime LastCharacterRefresh => new DateTime(Interlocked.Read(ref _lastCharacterRefreshTicks), DateTimeKind.Utc);
         private DateTime LastVaultRefresh => new DateTime(Interlocked.Read(ref _lastVaultRefreshTicks), DateTimeKind.Utc);
 
+        // When the next look is wanted after the cursor moved onto another slot (ticks; 0 for at once).
+        private long _lookAt;
+        // Until when looks follow each other quickly after the cursor moved onto another slot (ticks).
+        private long _quickUntil;
+        // How long the last picture took to capture, for the log.
+        private long _lastCaptureMs;
+
+        /// <summary>A line about one look (what it found, how long it took), logged only while Log Overlay Details is on.</summary>
+        private void Detail(string text)
+        {
+            if (_options.LogDetails?.Invoke() == true) Logger.Info(text);
+        }
+
         private void Wake()
         {
             try { _wake.Release(); }
@@ -453,13 +484,24 @@ namespace Bytex.InventoryCleanup.Overlay
         private async Task WatchAsync(CancellationToken ct)
         {
             int failures = 0;
+            var clock = new System.Diagnostics.Stopwatch();
             while (!ct.IsCancellationRequested)
             {
                 int wait;
+                clock.Restart();
                 try
                 {
                     wait = await LookAsync(ct);
                     failures = 0;
+                    // The look's own time counts towards the wait: looks a quarter second apart, not that plus each look.
+                    if (wait != Idle)
+                    {
+                        if (TrackingAny) Detail($"Look took {clock.ElapsedMilliseconds} ms (capture {_lastCaptureMs} ms).");
+                        wait = (int)Math.Max(MinLookGapMs, wait - clock.ElapsedMilliseconds);
+                        // Just after the cursor moved onto another slot: the game draws the tooltip after a moment of
+                        // its own, so looks follow each other until it's surely there.
+                        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _quickUntil)) wait = MinLookGapMs;
+                    }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -483,6 +525,10 @@ namespace Bytex.InventoryCleanup.Overlay
                     // A scan started meanwhile wakes it early.
                     if (wait == Idle) await _wake.WaitAsync(ct);
                     else await _wake.WaitAsync(wait, ct);
+                    // Woken for the cursor coming onto another slot: the game draws its tooltip a frame or so later,
+                    // so the look waits for it rather than finding the old picture.
+                    long soon = Interlocked.Exchange(ref _lookAt, 0) - DateTime.UtcNow.Ticks;
+                    if (soon > 0) await Task.Delay(TimeSpan.FromTicks(soon), ct);
                 }
                 catch (OperationCanceledException)
                 {
@@ -629,7 +675,9 @@ namespace Bytex.InventoryCleanup.Overlay
             var window = gw2.Gw2WindowHandle;
             if (!Gw2Window.TryGetClientArea(window, out var client)) return WaitLookMs;
             var area = new Rectangle(client.X, client.Y, client.Width, client.Height);
+            var captureClock = System.Diagnostics.Stopwatch.StartNew();
             var (image, screenCopy) = await CaptureAsync(window, area, PartToCapture(area.Size, active), ct);
+            _lastCaptureMs = captureClock.ElapsedMilliseconds;
             if (image == null) return WaitLookMs;
             ct.ThrowIfCancellationRequested();
 
@@ -750,6 +798,9 @@ namespace Bytex.InventoryCleanup.Overlay
             if (print != null && pane.LastPrint != null && result == pane.LastPrintResult && candidates == pane.LastPrintCandidates
                 && Same(print, pane.LastPrint) && !pane.Grid.Pending && steady == pane.LastPrintSteady && !pane.Moving
                 && hidden == pane.LastPrintHidden
+                // Markers held back after a tooltip (HoldBack) come back only from a look that reads the grid: slots
+                // uncovered at the last read are waiting (still covered ones were noted at it).
+                && !pane.CoveredAt.Any(e => e.at < pane.LastReadAt)
                 && !SlotReader.MoreBelow(image, iconSize, lastGrid))
             {
                 pane.LastGridAt = now;
@@ -781,6 +832,7 @@ namespace Bytex.InventoryCleanup.Overlay
             if (moving)
             {
                 pane.Held.Clear();
+                pane.CoveredAt.Clear();
                 pane.ShownMarks = NoMarks;
                 pane.Moving = true;
                 pane.Text = "moving; " + pane.Grid.LastDecision;
@@ -804,7 +856,7 @@ namespace Bytex.InventoryCleanup.Overlay
             pane.LastPrintSteady = steady;
             pane.LastPrintHidden = hidden;
             pane.Text = $"{pane.Matcher.LastLayoutText}; {pane.Grid.LastDecision}; {marks.Count} marked";
-            Logger.Debug($"{w.Spec.Name}, pane {pane.Index + 1}: {pane.Grid.LastDecision}; {pane.Matcher.LastScored} icon scores worked out, {marks.Count} marked.");
+            Detail($"{w.Spec.Name}, pane {pane.Index + 1}: {pane.Text}; {pane.Matcher.LastScored} icon scores worked out.");
 
             // Slots that don't match what the API says: read the account again (the API updates every few minutes).
             int slots = grid.Rows.Sum(r => r.Count);
@@ -863,7 +915,7 @@ namespace Bytex.InventoryCleanup.Overlay
             pane.LastPrintSteady = steady;
             pane.LastPrintHidden = hidden;
             pane.Text = $"list edge at {list.Left}, rows {rowHeight} px; {rows} rows, {marks.Count} marked";
-            Logger.Debug($"{w.Spec.Name}: {pane.Text}; {pane.Matcher.LastScored} icon scores worked out.");
+            Detail($"{w.Spec.Name}: {pane.Text}; {pane.Matcher.LastScored} icon scores worked out.");
             pane.Stale = pane.Matcher.LastMismatches >= MinMismatches && pane.Matcher.LastMismatches >= rows * MismatchShare;
             return screenCopy ? ScreenCopyLookMs : OpenLookMs;
         }
@@ -897,7 +949,10 @@ namespace Bytex.InventoryCleanup.Overlay
                 bool hovered = cursor is Point c && (old.HoverBounds ?? b).Contains(c);
                 if (now - found > (hovered ? HoldHovered : HoldMark)) continue;
                 var icon = IconOf(old.ItemId);
-                if (icon == null || IconFinder.ScoreAt(image, icon, b.X + b.Width / 2, b.Y + b.Height / 2, iconSize, wideCount: true) > HoldTolerance) continue;
+                int cx = b.X + b.Width / 2, cy = b.Y + b.Height / 2;
+                if (icon == null || IconFinder.ScoreAt(image, icon, cx, cy, iconSize, wideCount: true) > HoldTolerance) continue;
+                // Under the game's see-through tooltip, which the score can't tell (the row under the cursor never is).
+                if (!hovered && IconFinder.ContrastAt(image, icon, cx, cy, iconSize, wideCount: true) < SlotMatcher.DimContrast) continue;
                 held[b] = (old, found);
                 result.Add(old);
             }
@@ -1136,6 +1191,19 @@ namespace Bytex.InventoryCleanup.Overlay
         }
 
         /// <summary>
+        /// The cursor moved onto another slot, or off one: the game's tooltip comes, goes or moves over the slots, so
+        /// they're looked at again once it's drawn (<see cref="TooltipDrawnMs"/>), not at the next usual look.
+        /// </summary>
+        public void HoveredSlotChanged()
+        {
+            if (!TrackingAny) return;
+            var now = DateTime.UtcNow;
+            Interlocked.Exchange(ref _lookAt, now.AddMilliseconds(TooltipDrawnMs).Ticks);
+            Interlocked.Exchange(ref _quickUntil, now.AddMilliseconds(QuickLooksMs).Ticks);
+            Wake();
+        }
+
+        /// <summary>
         /// This look's markers, plus the last look's for slots seen this look that it found nothing in and that aren't
         /// empty, for <see cref="HoldMark"/> after their item was last found, or <see cref="HoldHovered"/> while the cursor
         /// is on them. A slot's place may shift a pixel between looks, so the last markers are matched to this look's
@@ -1143,12 +1211,19 @@ namespace Bytex.InventoryCleanup.Overlay
         /// </summary>
         private List<Mark> Hold(Pane pane, List<Mark> marks, SlotGridOnScreen grid, DateTime now)
         {
-            var held = new Dictionary<Rectangle, (Mark mark, DateTime found)>();
-            foreach (var mark in marks) held[mark.Bounds] = (mark, now);
+            var matcher = pane.Matcher;
+            var held = new Dictionary<Rectangle, (Mark mark, DateTime found, double? spread)>();
+            foreach (var mark in marks) held[mark.Bounds] = (mark, now, matcher.SpreadAt(mark.Bounds));
 
             var cursor = _overlay.Cursor;
             var result = new List<Mark>(marks);
-            foreach (var (old, found) in pane.Held.Values)
+            // Slots under a tooltip or a menu this look: unseen, or found dimmed.
+            var covered = new List<Point>();
+            for (int r = 0; r < grid.Rows.Count; r++)
+                for (int c = 0; c < grid.Rows[r].Count; c++)
+                    if (!grid.Rows[r].Seen[c]) covered.Add(Centre(grid.SlotBounds(r, c)));
+            covered.AddRange(matcher.LastCovered.Select(Centre));
+            foreach (var (old, found, spread) in pane.Held.Values)
             {
                 var slot = SlotAt(grid, old.Bounds);
                 if (slot is var (bounds, empty))
@@ -1156,14 +1231,59 @@ namespace Bytex.InventoryCleanup.Overlay
                     if (empty || held.ContainsKey(bounds)) continue;
                     bool hovered = cursor is System.Drawing.Point c && bounds.Contains(c);
                     if (now - found > (hovered ? HoldHovered : HoldMark)) continue;
+                    // Under the game's see-through tooltip: its item was found dimmed, or the slot has lost most of its
+                    // contrast since (a tooltip over part of it spoils the match). The slot under the cursor never is.
+                    if (!hovered && (matcher.LastCovered.Contains(bounds)
+                                     || spread is double then && matcher.SpreadAt(bounds) is double spreadNow && spreadNow < then * SlotMatcher.DimContrast))
+                    {
+                        covered.Add(Centre(bounds));
+                        continue;
+                    }
                     var kept = new Mark { Bounds = bounds, Verdict = old.Verdict, Name = old.Name, Moved = old.Moved, Unsure = old.Unsure };
-                    held[bounds] = (kept, found);
+                    held[bounds] = (kept, found, spread);
                     result.Add(kept);
                 }
                 // A slot not seen this look is covered by a tooltip or a menu: its marker would be drawn over that.
             }
             pane.Held = held;
-            return result;
+            return HoldBack(pane, result, covered, grid, now);
+        }
+
+        /// <summary>
+        /// Leaves out the markers of slots that were under a tooltip less than <see cref="RevealAfter"/> ago while the
+        /// cursor is still on the grid. Moving from one item to the next, the game hides the old tooltip a moment before
+        /// it draws the new one, often over the same slots: a look then saw them uncovered and their markers were
+        /// drawn over the new tooltip until the next look. They're still held, so they come back once that's passed.
+        /// </summary>
+        private List<Mark> HoldBack(Pane pane, List<Mark> marks, List<Point> covered, SlotGridOnScreen grid, DateTime now)
+        {
+            // The cursor off the grid: no item tooltip can be up.
+            if (!CursorNear(grid))
+            {
+                pane.CoveredAt.Clear();
+                return marks;
+            }
+            pane.CoveredAt.RemoveAll(e => now - e.at > RevealAfter);
+            foreach (var centre in covered)
+            {
+                pane.CoveredAt.RemoveAll(e => Near(e.centre, centre, grid));
+                pane.CoveredAt.Add((centre, now));
+            }
+            pane.LastReadAt = now;
+            if (pane.CoveredAt.Count == 0) return marks;
+            var cursor = _overlay.Cursor;
+            // The hovered slot is never under its own tooltip.
+            return marks.Where(m => cursor is Point c && m.Bounds.Contains(c)
+                                    || !pane.CoveredAt.Any(e => Near(e.centre, Centre(m.Bounds), grid))).ToList();
+        }
+
+        private static Point Centre(Rectangle r) => new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+
+        /// <summary>Two slot centres of the same slot, which may shift a few pixels between looks.</summary>
+        private static bool Near(Point a, Point b, SlotGridOnScreen grid)
+        {
+            int near = Math.Max(3, grid.Frame / 4);
+            return Math.Abs(a.X - b.X) <= near && Math.Abs(a.Y - b.Y) <= near;
         }
 
         /// <summary>The slot of this grid whose centre is within a few pixels of the rectangle's, and whether it looks empty.</summary>
