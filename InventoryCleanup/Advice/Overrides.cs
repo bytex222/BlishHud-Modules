@@ -33,9 +33,7 @@ namespace Bytex.InventoryCleanup.Advice
                 var file = JsonConvert.DeserializeObject<SavedFile>(File.ReadAllText(path));
                 foreach (var entry in file?.Items ?? new List<SavedItem>())
                 {
-                    // Open or Use was split into Open and Use: a choice of it is kept as Use.
-                    string name = entry.Advice == "OpenOrUse" ? nameof(AdviceKind.Use) : entry.Advice;
-                    if (!Enum.TryParse(name, out AdviceKind advice)) continue;
+                    if (!Enum.TryParse(entry.Advice, out AdviceKind advice)) continue;
                     _chosen[entry.Id] = advice;
                     _names[entry.Id] = entry.Name;
                 }

@@ -105,13 +105,6 @@ namespace Bytex.InventoryCleanup
 
         // Inventory, Bank, Material Storage, Vendor, Hero, as OverlayNames.Each.
         private OverlaySettings[] _overlaySettings;
-        // Hidden: the old single Display in Inventory setting's value has been copied to every overlay's toggle.
-        private SettingEntry<bool> _overlaysMigrated;
-        // Hidden: the old Marker Style, Show Advice by the Cursor, Tell Me When the Inventory Isn't Found (now the
-        // inventory's, under their old keys) and Hide Markers for Keep and No Advice have been copied to every overlay.
-        private SettingEntry<bool> _overlayLooksMigrated;
-        // Hidden, only for that copy: the old Hide Markers for Keep and No Advice.
-        private SettingEntry<bool> _oldHideKeep;
         private SettingEntry<bool> _showToggle;
         private SettingEntry<int> _closePause;
         private SettingEntry<KeyBinding> _displayKey;
@@ -224,7 +217,7 @@ namespace Bytex.InventoryCleanup
             _searchShowAdvice = settings.DefineSetting("SearchShowAdvice", true,
                 () => "Show Advice by the Cursor",
                 () => "While the cursor is over a result, its tooltip says what to do with the item and why. Off: the tooltip shows only the item, where it is and its prices.");
-            _searchAdvice = new AdviceShownSettings(settings, "Search", Advices.All, _ => true,
+            _searchAdvice = new AdviceShownSettings(settings, "Search", Advices.All,
                 label => $"Mark results whose advice is {label}. Off: they're still found, without a marker.");
             _refreshMinutes = settings.DefineSlider("RefreshWhileOpenMinutes", 10,
                 () => "Refresh While Open (Minutes)",
@@ -245,59 +238,27 @@ namespace Bytex.InventoryCleanup
             CursorTooltip.Offset = () => tooltipOffset.Value;
             _overlaySettings = new[]
             {
-                // The inventory's look keeps the keys of the settings every overlay once shared.
-                DefineOverlay(settings, Overlays.Inventory, "Inventory", "InventoryOverlay", "DisplayInInventory",
-                    "MarkerStyle", "ShowAdviceLine", "NotifyInventoryNotFound", "the Inventory",
+                DefineOverlay(settings, Overlays.Inventory, "Inventory", "the Inventory",
                     "Mark the slots of the game's own inventory by what to do with each item, while it's open. Works with bags shown or hidden, and while scrolled. Off: the inventory isn't looked for, and no markers or buttons are shown in it.",
                     "Whether the inventory's markers are shown now. The bag left of its Deposit All Materials button turns them on and off.",
                     "After a look for the inventory finds nothing, say so. For checking Inventory Key."),
-                DefineOverlay(settings, Overlays.Bank, "Bank", "BankOverlay", "ShowBankMarkers",
-                    null, null, null, "the Vault or Station",
+                DefineOverlay(settings, Overlays.Bank, "Bank", "the Vault or Station",
                     "Mark the bank in the Account Vault and crafting stations, and your bags beside it, while their Bank tab is chosen. Off: they're never marked there; with Allow Material Storage Overlay off too, the vault and stations aren't looked for.",
                     "Whether the bank's markers (and your bags' beside it) are shown now. The bag left of the vault's or station's close button turns them on and off.",
                     "After a look for the Account Vault or a crafting station finds nothing, say so. For checking Interact Key."),
-                DefineOverlay(settings, Overlays.MaterialStorage, "MaterialStorage", "MaterialStorageOverlay", "ShowMaterialStorageMarkers",
-                    null, null, null, "the Vault or Station",
+                DefineOverlay(settings, Overlays.MaterialStorage, "MaterialStorage", "the Vault or Station",
                     "Mark the material storage in the Account Vault and crafting stations, and your bags beside it, while their Material Storage tab is chosen. Off: they're never marked there; with Allow Bank Overlay off too, the vault and stations aren't looked for.",
                     "Whether the material storage's markers (and your bags' beside it) are shown now. The bag left of the vault's or station's close button turns them on and off.",
                     "After a look for the Account Vault or a crafting station finds nothing, say so. For checking Interact Key."),
-                DefineOverlay(settings, Overlays.Vendor, "Vendor", "VendorOverlay", "ShowVendorMarkers",
-                    null, null, null, "the Vendor",
+                DefineOverlay(settings, Overlays.Vendor, "Vendor", "the Vendor",
                     "Mark the items on a vendor's Sell tab. Off: vendors aren't looked for, and no markers or buttons are shown at them.",
                     "Whether the vendor's markers are shown now. The bag left of the vendor's close button turns them on and off.",
                     "After a look for a vendor's window finds nothing, say so. For checking Interact Key."),
-                DefineOverlay(settings, Overlays.Hero, "Hero", "HeroOverlay", "ShowHeroMarkers",
-                    null, null, null, "the Hero Window",
+                DefineOverlay(settings, Overlays.Hero, "Hero", "the Hero Window",
                     "Mark the gear in your bags on the Hero window's Equipment tab. Off: the Hero window isn't looked for, and no markers or buttons are shown in it.",
                     "Whether the Hero window's Equipment markers are shown now. The bag left of its close button turns them on and off.",
                     "After a look for the Hero window finds nothing, say so. For checking Hero Key."),
             };
-            // The one Display in Inventory setting (now the inventory's toggle, under its old key) turned on every window:
-            // a player who had it on keeps every overlay on.
-            _overlaysMigrated = settings.DefineSetting("OverlayTogglesMigrated", false, () => "", () => "");
-            if (!_overlaysMigrated.Value)
-            {
-                if (_overlaySettings[0].On.Value)
-                    foreach (var o in _overlaySettings) o.On.Value = true;
-                _overlaysMigrated.Value = true;
-            }
-            // Every overlay once shared one Marker Style, Show Advice by the Cursor, Tell Me When the Inventory Isn't
-            // Found and Hide Markers for Keep and No Advice: each starts with what the player had.
-            _oldHideKeep = settings.DefineSetting("HideKeepMarkers", true, () => "", () => "");
-            _overlayLooksMigrated = settings.DefineSetting("OverlayLooksMigrated", false, () => "", () => "");
-            if (!_overlayLooksMigrated.Value)
-            {
-                var inventory = _overlaySettings[0];
-                foreach (var o in _overlaySettings)
-                {
-                    o.Style.Value = inventory.Style.Value;
-                    o.ShowLine.Value = inventory.ShowLine.Value;
-                    o.NotifyNotFound.Value = inventory.NotifyNotFound.Value;
-                    foreach (var kind in new[] { AdviceKind.Keep, AdviceKind.NoAdvice, AdviceKind.Equipped })
-                        o.Advice.Set(kind, !_oldHideKeep.Value);
-                }
-                _overlayLooksMigrated.Value = true;
-            }
             _showToggle = settings.DefineSetting("ShowDisplayToggle", true,
                 () => "Show On and Off Button in Windows",
                 () => "Show a bag left of the inventory's Deposit All Materials button (and the Account Vault's, crafting stations', vendors' and the Hero window's close button), as big as it, that turns that window's markers on and off. Off: turn them on and off here, with Toggle Display in Inventory Hotkey or the corner icon.");
@@ -307,7 +268,6 @@ namespace Bytex.InventoryCleanup
             _inventoryKey = settings.DefineSetting("InventoryKey", new KeyBinding(Keys.I),
                 () => "Inventory Key",
                 () => "Your game's Inventory key. The inventory is looked for for a moment after you press it, and not otherwise, for its markers and its on and off button. With Allow Inventory Overlay off, or its Current Overlay Status and the button both off, it isn't looked for.");
-            // A new key, so the shorter default reaches every player.
             _closePause = settings.DefineSlider("WindowClosePauseMs", 160,
                 () => "Wait After Closing a Window (ms)",
                 () => "When a window with markers or buttons shown is closed (Inventory Key for the inventory, Hero Key for the Hero window, Escape for any, or a click on its close button), they go at once, and the window is looked for again after this long, so it isn't found while it fades out. If it didn't close (the key was typed into chat, say), it's found again after the wait.",
@@ -364,18 +324,18 @@ namespace Bytex.InventoryCleanup
             _logOverlayDetails = settings.DefineSetting("LogOverlayDetails", false,
                 () => "Log Overlay Details",
                 () => "While any markers are on, write what each look at the inventory (or the vault, station, vendor or Hero window) found and how long it took to Blish HUD's log. For reporting slots that are marked wrongly or markers that are slow.");
-            _bagView = settings.DefineSetting("WindowBagView", BagView.Collapsed,
+            _bagView = settings.DefineSetting("WindowBagView", BagView.NoBags,
                 () => "View",
                 () => "How the Inventory Cleanup window lays out a character's bags. Show Bags: each bag under its heading, as the game's Show Bags does. No Bags: every slot in one run, as the game shows them with bags hidden. Collapsed: only the slots with an item, no empty ones.");
-            _bankView = settings.DefineSetting("WindowBankView", BankView.ShowTabs,
+            _bankView = settings.DefineSetting("WindowBankView", BankView.NoTabs,
                 () => "Bank View",
                 () => "How the Inventory Cleanup window lays out the bank. Show Tabs: each bank tab under its heading. No Tabs: every slot in one run. Collapsed: only the slots with an item, no empty ones.");
         }
 
-        /// <param name="prefix">Starts the keys of its look's settings, unless given (<paramref name="styleKey"/> …).</param>
+        /// <param name="prefix">Names the overlay in its settings' keys: "BankOverlay", "ShowBankMarkers", "BankMarkerStyle" ….</param>
         /// <param name="window">The window, for Tell Me When … Isn't Found: "the Inventory".</param>
-        private static OverlaySettings DefineOverlay(SettingCollection settings, Overlays overlay, string prefix, string allowedKey, string onKey,
-            string styleKey, string lineKey, string notifyKey, string window, string allowedText, string onText, string notifyText)
+        private static OverlaySettings DefineOverlay(SettingCollection settings, Overlays overlay, string prefix, string window,
+            string allowedText, string onText, string notifyText)
         {
             string name = OverlayNames.Name(overlay);
             // The Hero window shows gear worn in other equipment templates (Currently Equipped); no other overlay has any.
@@ -383,19 +343,19 @@ namespace Bytex.InventoryCleanup
             return new OverlaySettings
             {
                 Overlay = overlay,
-                Allowed = settings.DefineSetting(allowedKey, true, () => $"Allow {name} Overlay",
+                Allowed = settings.DefineSetting(prefix + "Overlay", true, () => $"Allow {name} Overlay",
                     () => allowedText + " Its other settings are greyed out while it's off."),
-                On = settings.DefineSetting(onKey, false, () => "Current Overlay Status",
+                On = settings.DefineSetting("Show" + prefix + "Markers", false, () => "Current Overlay Status",
                     () => onText + " Off: the window is still followed for its bag, but its slots aren't read."),
-                Style = settings.DefineSetting(styleKey ?? prefix + "MarkerStyle", MarkerStyle.BorderAndMark,
+                Style = settings.DefineSetting(prefix + "MarkerStyle", MarkerStyle.BorderAndMark,
                     () => "Marker Style",
                     () => $"How the {name} overlay marks each slot. Border and Mark: a frame and the advice's letter in the bottom left corner. Border: a frame round the slot in the advice's colour. Dot: a circle in the slot's top left corner. Tint: the whole slot shaded. Off: no markers, but hovering a slot still shows its advice if Show Advice by the Cursor is on."),
-                ShowLine = settings.DefineSetting(lineKey ?? prefix + "ShowAdviceLine", true,
+                ShowLine = settings.DefineSetting(prefix + "ShowAdviceLine", true,
                     () => "Show Advice by the Cursor",
                     () => "While the cursor is over a marked slot, show what to do with the item and why, by the cursor, clear of the game's own tooltip."),
-                NotifyNotFound = settings.DefineSetting(notifyKey ?? prefix + "NotifyNotFound", false,
+                NotifyNotFound = settings.DefineSetting(prefix + "NotifyNotFound", false,
                     () => $"Tell Me When {window} Isn't Found", () => notifyText),
-                Advice = new AdviceShownSettings(settings, prefix, kinds, Advices.IsAction,
+                Advice = new AdviceShownSettings(settings, prefix, kinds,
                     label => $"Mark items whose advice is {label}. Off: these items aren't even looked for in the window, which saves work."),
             };
         }
@@ -447,7 +407,7 @@ namespace Bytex.InventoryCleanup
                     Groups = new[] { _searchAdvice.Group() },
                 },
                 new SettingsSection("Tooltips", new SettingEntry[] { _tooltipOffset }),
-                new SettingsSection("Display in Inventory", new SettingEntry[] { _showToggle, _displayKey, _inventoryKey, _closePause, _interactKey, _heroKey }),
+                new SettingsSection("Display in Inventory", new SettingEntry[] { _showToggle, _displayKey, _inventoryKey, _interactKey, _heroKey, _closePause }),
                 new SettingsSection("Corner Icon", new SettingEntry[] { _registerCornerIcon, _iconLeftClick, _iconRightClick })));
             // Each overlay in a box of its own: whether it's allowed and on, how it looks, and which advice it shows.
             _settingsWindow.AddTab("Overlays", SettingsWindow.Icons.Inventory, () => new SettingsWithValuesView(
