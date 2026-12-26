@@ -26,6 +26,8 @@ Its rules follow zwei2stein's [gw2stacks](https://github.com/zwei2stein/gw2stack
 
 The GW2 API updates your bags every few minutes, so very recent changes may not show yet. Press **Refresh** to read them again.
 
+At character select, before you've entered the game, Blish HUD can't tell which API key to use, so your items can't be read. **Refresh** then updates only the advice and prices of the items saved last time, and the window warns that they may be out of date. Your items are read again once you're in game with the window open or an overlay on.
+
 ### The advice
 
 Each advice has its own colour and letter, shown on every item in the window (by default a border and, in the bottom left corner, a box with the letter; see **Marker Style**).
@@ -185,6 +187,7 @@ The items whose advice you chose, each with its advice to change and **Reset Adv
 ## Troubleshooting
 
 - **"Add an API key…"** – the key needs the account, characters and inventories permissions, and Inventory Cleanup must be allowed to use it (Blish HUD's settings, API Keys, then the module's permissions).
+- **"Enter the game with a character first"** – there are no saved items yet to refresh the advice for. Enter the game once and open the window.
 - **Advice on unlock or collection items is missing** – allow the unlocks and progression permissions. The window's status line says which are missing.
 - **"The wiki couldn't be reached"** – advice is made from the API alone until the wiki answers again. Some security software blocks Blish HUD's downloads; Blish HUD tells you if so.
 - **An item I just picked up has no advice** – the GW2 API updates bags every few minutes. Press Refresh a bit later.

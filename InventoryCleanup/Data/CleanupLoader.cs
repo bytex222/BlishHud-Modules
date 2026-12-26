@@ -26,6 +26,8 @@ namespace Bytex.InventoryCleanup.Data
         public bool FromCache;
         /// <summary>The saved list came with the last session's advice (files saved before it was kept have none).</summary>
         public bool SavedAdvice;
+        /// <summary>When the advice and prices were refreshed without reading the account (<see cref="CleanupLoader.CanRead"/> was false); null otherwise.</summary>
+        public DateTime? AdvisedUtc;
         /// <summary>Raised with every result published, so anything that remembers what it did for a result can tell a new one.</summary>
         public int Version;
 
@@ -50,7 +52,7 @@ namespace Bytex.InventoryCleanup.Data
         public CleanupResult Copy() => new CleanupResult
         {
             Account = Account, Items = Items, Prices = Prices, Problems = new List<string>(Problems),
-            FromCache = FromCache, SavedAdvice = SavedAdvice,
+            FromCache = FromCache, SavedAdvice = SavedAdvice, AdvisedUtc = AdvisedUtc,
         };
     }
 
@@ -128,7 +130,20 @@ namespace Bytex.InventoryCleanup.Data
             _useWiki = useWiki;
         }
 
+        /// <summary>
+        /// Blish HUD has given the module access to the account. Not so at character select after a fresh start: Blish HUD
+        /// chooses the API key by the character's name.
+        /// </summary>
         public bool CanRead => _account.CanRead;
+
+        private volatile bool _adviceOnly;
+        /// <summary>The refresh running now doesn't read the account, only what needs no API key.</summary>
+        public bool AdviceOnly => _adviceOnly;
+
+        /// <summary>What to tell the player when the account can't be read and there's no saved list either.</summary>
+        public static string CantReadText => string.IsNullOrWhiteSpace(GameService.Gw2Mumble.PlayerCharacter.Name)
+            ? "Enter the game with a character first: Blish HUD can't tell which API key to use before that, and there are no saved items yet."
+            : "Add an API key with the account, characters and inventories permissions in Blish HUD's settings (API Keys), and allow Inventory Cleanup to use it.";
 
         /// <summary>The item's English wiki page, if the wiki data has it.</summary>
         public string WikiPageOf(int itemId) => _wikiItems.TryGetValue(itemId, out var wiki) ? wiki.Page : null;
@@ -156,7 +171,8 @@ namespace Bytex.InventoryCleanup.Data
 
         /// <summary>
         /// Reads everything again. Does nothing if a load is already running, unless <paramref name="wait"/>, when it
-        /// runs once that's done (a setting that changes what's fetched).
+        /// runs once that's done (a setting that changes what's fetched). While the account can't be read, only the advice
+        /// for the items already listed is refreshed, from what needs no API key.
         /// </summary>
         public Task RefreshAsync(bool wait = false) => RunAsync(LoadAllAsync, wait, fetching: "Reading your items from the GW2 API…");
 
@@ -175,12 +191,16 @@ namespace Bytex.InventoryCleanup.Data
         public Task ReadviseAsync() => RunAsync(async ct =>
         {
             var current = _current;
-            if (current == null || current.FromCache) return;
+            // The saved list as the last session left it has no prices or game data loaded to advise from.
+            if (current == null || current.FromCache && current.AdvisedUtc == null) return;
             var options = _options();
             if (options.RefineAbove < _recipesFor)
             {
                 // More materials may be worth refining now: their recipes and the refined items' prices are needed.
-                await FillAsync(new CleanupResult { Account = current.Account }, options, LanguageCode(), ct, quiet: true);
+                await FillAsync(new CleanupResult
+                {
+                    Account = current.Account, FromCache = current.FromCache, SavedAdvice = current.SavedAdvice, AdvisedUtc = current.AdvisedUtc,
+                }, options, LanguageCode(), ct, quiet: true);
                 return;
             }
             var verdicts = Advise(current.Account, current.Items, current.Prices, options);
@@ -232,8 +252,21 @@ namespace Bytex.InventoryCleanup.Data
         {
             if (!_account.CanRead)
             {
-                Logger.Info("Not loading: the API key doesn't give the account, characters and inventories permissions yet.");
-                SetStatus("Add an API key with the account, characters and inventories permissions in Blish HUD's settings (API Keys), and allow Inventory Cleanup to use it.");
+                if (_current == null)
+                {
+                    Logger.Info("Not loading: the API key doesn't give the account, characters and inventories permissions yet.");
+                    SetStatus(CantReadText);
+                    return;
+                }
+                _adviceOnly = true;
+                try
+                {
+                    await RefreshAdviceAsync(_current, ct);
+                }
+                finally
+                {
+                    _adviceOnly = false;
+                }
                 return;
             }
 
@@ -287,6 +320,29 @@ namespace Bytex.InventoryCleanup.Data
                 await PublishAsync(withCollections, verdicts, ct);
                 SetStatus("");
             }
+        }
+
+        /// <summary>
+        /// Works out the advice for the items already listed again, from fresh prices, item details, recipes, collections
+        /// and wiki data, none of which need an API key. The items, unlocks and progress stay as they were last read.
+        /// </summary>
+        private async Task RefreshAdviceAsync(CleanupResult current, CancellationToken ct)
+        {
+            Logger.Info("The account can't be read now; refreshing only the advice for the items already listed.");
+            string language = LanguageCode();
+            SetStatus("Refreshing the advice for your saved items…");
+            var data = await _game.StaticAsync(language, ct);
+            // Before advising, not after: without them, collection items would lose the advice they have.
+            if (_game.HasCollections(language) || current.Account.HasProgression)
+            {
+                if (!_game.HasCollections(language)) SetStatus("Reading collections from every achievement (about a minute)…");
+                data.Collections = await _game.CollectionsAsync(language, ct);
+            }
+            _static = data;
+            await FillAsync(new CleanupResult
+            {
+                Account = current.Account, FromCache = current.FromCache, SavedAdvice = true, AdvisedUtc = DateTime.UtcNow,
+            }, _options(), language, ct);
         }
 
         private async Task LoadCharacterAsync(string name, CancellationToken ct)

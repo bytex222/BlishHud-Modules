@@ -1161,7 +1161,9 @@ namespace Bytex.InventoryCleanup
             GameService.Overlay.QueueMainThreadUpdate(gameTime =>
             {
                 if (ModuleLifetime.Ended) return;
-                if (_window.Visible || ShownOverlays() != Overlays.None) _ = Loader.RefreshAsync();
+                // A refresh of only the saved items' advice may still be running (started at character select): the items
+                // themselves are read once it's done.
+                if (_window.Visible || ShownOverlays() != Overlays.None) _ = Loader.RefreshAsync(wait: Loader.AdviceOnly);
             });
 
         private void ExportAdvice()
@@ -1176,7 +1178,7 @@ namespace Bytex.InventoryCleanup
             // The verdicts are read here, on the update thread, where re-advice puts new ones on the same slots.
             var export = AdviceExport.Take(result);
             string path = Path.Combine(_directory, "exports", $"advice {DateTime.Now:yyyy-MM-dd HHmmss}.csv");
-            bool stale = result.FromCache;
+            bool stale = result.FromCache && result.AdvisedUtc == null;
             Task.Run(() =>
             {
                 try

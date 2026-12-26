@@ -19,7 +19,8 @@ namespace Bytex.InventoryCleanup.Data
     {
         private static readonly Logger Logger = Logger.GetLogger<AccountCache>();
         // 3: advice and place kinds saved by name, so adding a kind doesn't shift the others.
-        private const int Version = 4;
+        // 5: unlocks, collection progress and luck too, so the advice can be worked out again without the API key.
+        private const int Version = 5;
 
         private readonly string _path;
         private readonly FileWriter _writer;
@@ -42,6 +43,12 @@ namespace Bytex.InventoryCleanup.Data
                 SavedUtc = snapshot.LoadedUtc,
                 HasTradingPost = snapshot.HasTradingPost,
                 DeliveryCoins = snapshot.DeliveryCoins,
+                Unlocks = snapshot.HasUnlocks ? snapshot.Unlocks : null,
+                Achievements = snapshot.HasProgression
+                    ? snapshot.Achievements.ToDictionary(a => a.Key, a => new AchievementDto { Done = a.Value.done, Bits = a.Value.bits.Count == 0 ? null : a.Value.bits.ToList() })
+                    : null,
+                Luck = snapshot.Luck,
+                FailedCharacters = snapshot.FailedCharacters.Count == 0 ? null : snapshot.FailedCharacters,
                 Places = snapshot.Places.Select(p => ToDto(p, VerdictOf)).ToList(),
                 Extra = snapshot.Extra.Select(p => ToDto(p, VerdictOf)).ToList(),
             };
@@ -66,6 +73,13 @@ namespace Bytex.InventoryCleanup.Data
                     LoadedUtc = file.SavedUtc,
                     HasTradingPost = file.HasTradingPost,
                     DeliveryCoins = file.DeliveryCoins,
+                    HasUnlocks = file.Unlocks != null,
+                    Unlocks = file.Unlocks ?? new AccountUnlocks(),
+                    HasProgression = file.Achievements != null,
+                    Achievements = (file.Achievements ?? new Dictionary<int, AchievementDto>())
+                        .ToDictionary(a => a.Key, a => (a.Value.Done, new HashSet<int>(a.Value.Bits ?? new List<int>()))),
+                    Luck = file.Luck,
+                    FailedCharacters = file.FailedCharacters ?? new List<string>(),
                 };
                 snapshot.Places.AddRange(file.Places.Select(FromDto));
                 snapshot.Extra.AddRange((file.Extra ?? new List<PlaceDto>()).Select(FromDto));
@@ -98,6 +112,7 @@ namespace Bytex.InventoryCleanup.Data
             Kind = place.Kind,
             Name = place.Name,
             Profession = place.Profession,
+            EmptyBagSlots = place.EmptyBagSlots,
             Sections = place.Sections.Select(section => new SectionDto
             {
                 Title = section.Title,
@@ -125,7 +140,7 @@ namespace Bytex.InventoryCleanup.Data
 
         private static Place FromDto(PlaceDto dto)
         {
-            var place = new Place { Kind = dto.Kind, Name = dto.Name, Profession = dto.Profession };
+            var place = new Place { Kind = dto.Kind, Name = dto.Name, Profession = dto.Profession, EmptyBagSlots = dto.EmptyBagSlots };
             foreach (var sectionDto in dto.Sections ?? new List<SectionDto>())
             {
                 var section = new Section { Place = place, Title = sectionDto.Title, IconItemId = sectionDto.Icon };
@@ -194,8 +209,21 @@ namespace Bytex.InventoryCleanup.Data
             [JsonProperty("saved")] public DateTime SavedUtc { get; set; }
             [JsonProperty("tradingPost")] public bool HasTradingPost { get; set; }
             [JsonProperty("deliveryCoins")] public int DeliveryCoins { get; set; }
+            /// <summary>Null without the unlocks permission.</summary>
+            [JsonProperty("unlocks")] public AccountUnlocks Unlocks { get; set; }
+            /// <summary>Null without the progression permission.</summary>
+            [JsonProperty("achievements")] public Dictionary<int, AchievementDto> Achievements { get; set; }
+            // Kept when 0, which isn't the same as unknown.
+            [JsonProperty("luck")] public long? Luck { get; set; }
+            [JsonProperty("failed")] public List<string> FailedCharacters { get; set; }
             [JsonProperty("places")] public List<PlaceDto> Places { get; set; }
             [JsonProperty("extra")] public List<PlaceDto> Extra { get; set; }
+        }
+
+        private sealed class AchievementDto
+        {
+            [JsonProperty("d")] public bool Done { get; set; }
+            [JsonProperty("b")] public List<int> Bits { get; set; }
         }
 
         private sealed class PlaceDto
@@ -203,6 +231,7 @@ namespace Bytex.InventoryCleanup.Data
             [JsonProperty("kind"), JsonConverter(typeof(StringEnumConverter))] public PlaceKind Kind { get; set; }
             [JsonProperty("name")] public string Name { get; set; }
             [JsonProperty("profession")] public string Profession { get; set; }
+            [JsonProperty("emptyBags")] public int EmptyBagSlots { get; set; }
             [JsonProperty("sections")] public List<SectionDto> Sections { get; set; }
             [JsonProperty("equipment")] public PlaceDto Equipment { get; set; }
         }

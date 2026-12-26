@@ -280,7 +280,7 @@ namespace Bytex.InventoryCleanup.UI
                 AddText(Tips, Color.LightGray);
                 return;
             }
-            string from = !result.FromCache ? "" : _host.Loading ? " (from the saved list; reading your items again)" : " (from the saved list)";
+            string from = !result.FromCache ? "" : _host.Loading ? " (from the saved list; refreshing)" : " (from the saved list)";
             AddText(_shown.Summary(result) + from, ContentService.Colors.ColonialWhite);
             if (_shown.Hits.Count == 0) return;
 

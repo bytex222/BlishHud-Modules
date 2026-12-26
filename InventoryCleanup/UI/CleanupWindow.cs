@@ -162,12 +162,14 @@ namespace Bytex.InventoryCleanup.UI
             _refresh = new StandardButton
             {
                 Parent = _window, Location = new Point(clear.Right + BarGap, 0), Width = RefreshWidth, Text = "Refresh",
-                BasicTooltipText = "Read your bags, bank and material storage again. The GW2 API updates them every few minutes, so very recent changes may not show yet.",
+                BasicTooltipText = "Read your bags, bank and material storage again. The GW2 API updates them every few minutes, so very recent changes may not show yet. At character select, only the advice and prices of your saved items are refreshed.",
                 Enabled = !_host.Loader.Loading,
             };
             _refresh.Click += (_, __) =>
             {
                 if (_host.Loader.Loading) return;
+                if (!_host.Loader.CanRead && Result != null)
+                    Notify.Warning("Inventory Cleanup", "Refreshing advice only. Your items can't be read until you're in game.");
                 _ = _host.Loader.RefreshAsync();
             };
             var settings = new StandardButton
@@ -310,12 +312,15 @@ namespace Bytex.InventoryCleanup.UI
             var result = Result;
             var loader = _host.Loader;
             string status = loader.Status;
+            if (result?.AdvisedUtc is DateTime advised)
+                return $"Warning: your items may be out of date. They were read {result.Account.LoadedUtc.ToLocalTime():g} and can't be read again until you're in game with an API key. "
+                       + (!string.IsNullOrEmpty(status) ? status : $"Advice and prices refreshed {Ago(advised)}. {string.Join(" ", result.Problems)}");
             if (result?.FromCache == true)
                 return $"Saved list from {result.Account.LoadedUtc.ToLocalTime():g}{(result.HasAdvice ? ", with its advice" : ", no advice yet")}. "
                        + (!string.IsNullOrEmpty(status) ? status : loader.Loading ? "Reading your items again…" : "Refresh to read your items again.");
             if (!string.IsNullOrEmpty(status)) return status;
             if (result == null)
-                return loader.Loading || loader.CanRead ? "Loading…" : "Add an API key with the account, characters and inventories permissions in Blish HUD's settings.";
+                return loader.Loading || loader.CanRead ? "Loading…" : CleanupLoader.CantReadText;
             return $"Read {Ago(result.Account.LoadedUtc)}. {string.Join(" ", result.Problems)}";
         }
 
@@ -326,6 +331,7 @@ namespace Bytex.InventoryCleanup.UI
         private void SetStatus(string text)
         {
             _statusAt = DateTime.UtcNow;
+            _status.TextColor = Result?.AdvisedUtc != null ? Color.Orange : Color.LightGray;
             if (text == _status.Text) return;
             var font = _status.Font;
             int lines = Math.Max(1, LinesControl.Wrap(text, font, _status.Width - 4).Count);
