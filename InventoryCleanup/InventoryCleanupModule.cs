@@ -519,7 +519,7 @@ namespace Bytex.InventoryCleanup
                 Parent = GameService.Graphics.SpriteScreen,
             };
             _refreshButton.Click += RefreshButton_Click;
-            _toggleButton = new DisplayToggleButton(_bagIcon, ButtonOverlays, () => (ButtonOverlays() & ShownOverlays()) != Overlays.None)
+            _toggleButton = new DisplayToggleButton(_icon32, ButtonOverlays, () => (ButtonOverlays() & ShownOverlays()) != Overlays.None)
             {
                 Parent = GameService.Graphics.SpriteScreen,
             };
