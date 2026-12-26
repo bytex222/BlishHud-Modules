@@ -1,25 +1,52 @@
 # Inventory Cleanup
 
-Inventory Cleanup tells you what to do with every item you have: deposit it in material storage, put its stacks together, use it to unlock something, open it, use it, exchange it at a vendor (saying what the vendor gives for it), feed it to a gobbler, sell it to a vendor or on the Trading Post, salvage it (and with which kit), take its upgrades out first, refine it, or keep it. Each piece of advice says why, with any other advice that also fits and the item's Trading Post sell and buy prices. Salvage items are weighed against their price as gear is, containers against what they always give, spare bags no character could use are sold, and Essences of Luck are advised for deleting once your luck is at its cap.
+Inventory Cleanup tells you what to do with every item you have, and why: deposit, stack, use, open, exchange, sell, salvage, refine, delete or keep it.
 
-The advice is worked out from data, so it keeps up with new items. Item details, flags and Trading Post prices come from the GW2 API. Your API key shows which recipes, dyes, skins, miniatures, novelties, outfits, gliders, mail carriers and finishers you've already unlocked, which collections you've finished, and your luck. The official wiki adds what salvaging gives, festival items, items that can't be got again, Mystic Forge and Homestead recipes, what's in containers, which vendors take an item in exchange, and what came from the Gem Store. What neither of them says, such as which gobblers take which items, comes from a short built-in list you can edit.
+- The walkthrough takes you through the whole cleanup, one step at a time.
+- One window shows your bags, shared slots, bank, material storage and Trading Post, with every item marked by its advice.
+- Display in Inventory puts the same marks on the game's own windows for quick sorting.
+- The Search finds any item on your account, including equipped gear and Trading Post orders.
+- You can choose your own advice for any item.
 
-The Inventory Cleanup window copies your storage: every character's bags, your shared slots, your bank and your material storage, laid out as in the game, with a character's bags shown, hidden, or collapsed to just the slots with an item, the bank with its tabs shown, hidden or collapsed, and what each character wears under its bags. The Trading Post shows the items waiting to be picked up and your buy and sell orders, with what they're worth. Every item has a coloured mark for its advice, and hovering shows the details. The walkthrough takes you through it step by step, from depositing materials to deleting what's left and the items you use in play, for everywhere or just one place. Click an item there to see where it is.
-
-Display in Inventory colours the slots of the game's own inventory by their advice, and of the Account Vault and crafting stations: your bags, bank and material storage. On a vendor's Sell tab it marks each item you could sell, and in the Hero window's Equipment tab the gear in your bags. It works with bags shown or hidden, at any window size, and when you've scrolled. Hover a slot to see what to do with it, next to the cursor. The inventory, bank, material storage, vendor and Hero equipment markers are each turned on and off on their own, by a bag next to the window's Deposit All Materials or close button (it can be hidden in the settings), and each can be turned off for good in the settings so its window is never looked for. Each also has its own marker style and its own choice of which advice to mark (by default, everything to act on); advice left out isn't even looked for. Your bags are predicted from the API, and every slot is checked against its icon, so items you've moved since the API's last update are still found.
-
-Search finds any item anywhere on your account as you type: every character's bags and equipped gear (with the runes, sigils and infusions in it), the shared slots, bank, material storage, Legendary Armory, and the Trading Post's delivery box and orders. Search by name, id or chat code, filter by type, rarity, place and binding, group by place or merge stacks, sort by name, count, rarity or value, and save searches to run again with one click (changing one keeps the saved one as it was, until you update it). Click a result to see where it is.
-
-Choose your own advice for any item (Always Keep, or any other) by right-clicking it in the window, and change it later in the settings' Kept Items tab. Your choice is used wherever you have it. Crafting materials, anything used in crafting and Gem Store items are never advised for deleting.
+The advice comes from the GW2 API and the official wiki, so it keeps up with new items. Crafting materials and Gem Store items are never advised for deleting.
 
 ## How to Use
 
-1. Add an API key with the account, characters and inventories permissions in Blish HUD's settings (API Keys), and allow Inventory Cleanup to use it. Allow unlocks and progression too, for advice on unlock items and collection items, and tradingpost and builds for the Search.
-2. Left-click the Inventory Cleanup icon at the top left to open the window. Start with Walkthrough, or pick the bank, the material storage, the shared slots, a character or the Trading Post on the left.
-3. Choose Search at the top of the list (or press Search Hotkey) and type to find an item anywhere on your account. Your saved searches are in the dropdown at its top. Click the coloured chips at the top to show only some advice. Right-click an item to keep it, choose its advice, copy its chat link, open its wiki page or see the collection that wants it.
-4. Open your inventory in game with your Inventory key and click the bag next to Deposit All Materials (or right-click the icon) to turn on its markers. If your key isn't I, set Inventory Key in the settings. At a banker, a crafting station or a vendor the bag is shown after your Interact key (set Interact Key if it isn't F), next to the window's close button, and turns that window's markers on; at a vendor, choose its Sell tab. In the Hero window (your Hero key, set Hero Key if it isn't H), choose its Equipment tab. If the inventory a vendor opens isn't marked, press Toggle Display in Inventory Hotkey, which also turns every open window's markers on or off together. The Refresh button next to the bag reads your bags again. Right-click the bag to open the Inventory Cleanup window at what that window shows.
+### Set Up Your API Key
 
-The GW2 API updates your bags every few minutes, so very recent changes may not show yet; press Refresh to read them again.
+1. In Blish HUD's settings, under API Keys, add a key with the account, characters and inventories permissions.
+2. Allow Inventory Cleanup to use it.
+
+The other permissions are optional. Allow unlocks and progression to get advice on unlock items and collection items. Allow tradingpost to see your Trading Post orders, and builds to find gear in your other equipment templates.
+
+### Clean Up Your Items
+
+1. Left-click the Inventory Cleanup icon at the top left.
+2. Choose Walkthrough, or choose a place on the left to look through it yourself.
+3. Hover an item to see its advice, the reason and its prices.
+4. Right-click an item to choose Always Keep or Set Advice. You can change your choices later in the settings' Kept Items tab.
+
+### Find an Item
+
+1. Choose Search at the top of the list on the left.
+2. Type a name, an item id or a chat code, or use the filters.
+3. Click a result to see where it is, or press Save Search to keep the search for next time.
+
+### Mark Items in the Game's Windows
+
+Click the small bag in a game window to turn its marks on or off, then hover a marked item to see its advice.
+
+- In your inventory, the bag is next to the Deposit All Materials button.
+- At a bank, crafting station or vendor, it's next to the window's close button. A vendor's items are marked on its Sell tab.
+- In the Hero window, it's also next to the close button. Your gear is marked on the Equipment tab.
+
+If you've changed the game's keys, set Inventory Key (I), Interact Key (F) and Hero Key (H) in the settings to match.
+
+### If Something Looks Wrong
+
+- If a recent change doesn't show, press Refresh a little later. The GW2 API can be a few minutes behind.
+- At character select, Refresh updates only the advice and prices of your saved items. Enter the game to read your items again.
+- If a window has no bag or marks, set Toggle Display in Inventory Hotkey in the settings and press it with the window open.
 
 ## Credits
 

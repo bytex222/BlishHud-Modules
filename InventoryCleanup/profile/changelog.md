@@ -1,9 +1,11 @@
 ## 1.0.0
 
-- **First release:** what to do with every item in your bags, shared slots, bank and material storage, and why.
-- **Advice from data:** the GW2 API and the wiki, no item lists to go out of date.
-- **Inventory Cleanup window:** your storage, gear and Trading Post as in the game, marked by advice.
-- **Search:** any item anywhere on your account, gear and Trading Post too, with filters and saved searches.
-- **Walkthrough:** the cleanup step by step, from depositing materials to deleting what's left.
-- **Display in Inventory:** colours on the game's own inventory, Account Vault, crafting stations, vendors' Sell tab and the Hero window's Equipment tab, each with its own on/off bag, marker style and advice shown, and Refresh.
-- **Your own advice:** Always Keep or choose the advice for any item.
+First release.
+
+- Advice, with the reason, for every item in your bags, shared slots, bank and material storage.
+- A walkthrough that takes you through the cleanup step by step.
+- A window showing your storage, equipped gear and Trading Post, with items marked by their advice.
+- Marks on the game's own inventory, Account Vault, crafting station, vendor and Hero windows.
+- Search across your whole account, with filters and saved searches.
+- Refresh at character select, for the advice and prices of your saved items.
+- Always Keep, or your own choice of advice, for any item.
