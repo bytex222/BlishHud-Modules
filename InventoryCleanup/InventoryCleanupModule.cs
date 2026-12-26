@@ -133,6 +133,8 @@ namespace Bytex.InventoryCleanup
         private Texture2D _icon;
         private Texture2D _icon32;
         private Texture2D _iconHover32;
+        // The icon in the colours of the game's bag, for the button in the game's own windows.
+        private Texture2D _buttonIcon;
         private Texture2D _refreshArrows;
         private Texture2D _searchIcon;
         private Texture2D _savedSearchIcon;
@@ -494,6 +496,7 @@ namespace Bytex.InventoryCleanup
             _icon = ModuleParameters.ContentsManager.GetTexture(@"textures\InventoryCleanup.png");
             _icon32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InventoryCleanup-32.png");
             _iconHover32 = ModuleParameters.ContentsManager.GetTexture(@"textures\InventoryCleanupHover-32.png");
+            _buttonIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\InventoryCleanupButton-32.png");
             _refreshArrows = ModuleParameters.ContentsManager.GetTexture(@"textures\RefreshArrows.png");
             _searchIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\Search.png");
             _savedSearchIcon = ModuleParameters.ContentsManager.GetTexture(@"textures\SearchSaved.png");
@@ -519,7 +522,7 @@ namespace Bytex.InventoryCleanup
                 Parent = GameService.Graphics.SpriteScreen,
             };
             _refreshButton.Click += RefreshButton_Click;
-            _toggleButton = new DisplayToggleButton(_icon32, ButtonOverlays, () => (ButtonOverlays() & ShownOverlays()) != Overlays.None)
+            _toggleButton = new DisplayToggleButton(_buttonIcon, ButtonOverlays, () => (ButtonOverlays() & ShownOverlays()) != Overlays.None)
             {
                 Parent = GameService.Graphics.SpriteScreen,
             };
@@ -725,6 +728,8 @@ namespace Bytex.InventoryCleanup
             _icon32 = null;
             _iconHover32?.Dispose();
             _iconHover32 = null;
+            _buttonIcon?.Dispose();
+            _buttonIcon = null;
             _refreshArrows?.Dispose();
             _refreshArrows = null;
             _searchIcon?.Dispose();

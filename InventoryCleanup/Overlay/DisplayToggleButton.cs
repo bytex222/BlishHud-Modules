@@ -6,14 +6,14 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Bytex.InventoryCleanup.Overlay
 {
     /// <summary>
-    /// The module's icon (the game's bag with a tick), as big as the Deposit All Materials button and just left of it (or of the vault's or vendor's
+    /// The module's icon in the colours of the game's bag, as big as the Deposit All Materials button and just left of it (or of the vault's or vendor's
     /// close button): turns the markers of the overlays its window shows on or off (the inventory's, the bank's or the
     /// material storage's, the vendor's). Shown whenever the window and that button are found (unless its setting
     /// hides it), greyed out while they're off. Right-clicking it opens the Inventory Cleanup window (the module's handler).
     /// </summary>
     internal sealed class DisplayToggleButton : OverlayButton
     {
-        // The module's 32 px corner icon, owned by the module.
+        // InventoryCleanupButton-32.png, owned by the module.
         private readonly Texture2D _icon;
         private readonly Func<Overlays> _overlays;
         private readonly Func<bool> _on;
