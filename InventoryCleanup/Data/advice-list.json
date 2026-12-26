@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "about": "Advice Inventory Cleanup knows that no API gives. Add or fix entries here if the module is out of date. Entries with \"builtIn\": true are replaced when a module update brings a newer list; take that line out of an entry you change to keep your change. Your own Always Keep and Set Advice choices are in overrides.json, not here.",
   "format": "Each entry: item (its name) and id (its game id; without one, the name is matched), advice (Gobbler, or any other advice: Deposit, Stack, UseToUnlock, AddToCollection, Open, Use, Convert, SellToVendor, ExtractUpgrades, Salvage, SellOnTradingPost, Refine, Delete, PlayToUse, Keep), reason (the sentence shown; needed for anything but Gobbler). A Gobbler entry has gobbler: name and id (the gizmo's), takes (how many a trade takes), with (anything else each trade takes, optional), dailyTrades (null: no limit), gives.",
   "entries": [
@@ -378,6 +378,13 @@
       "id": 88278,
       "advice": "SellToVendor",
       "reason": "The notes only describe a Mystic Forge recipe and aren't used in it: sell them to a vendor.",
+      "builtIn": true
+    },
+    {
+      "item": "Mystic Forge Stone",
+      "id": 19983,
+      "advice": "Keep",
+      "reason": "Keep it for the Mystic Forge, where it goes in with gear or other items to make something better.",
       "builtIn": true
     }
   ]

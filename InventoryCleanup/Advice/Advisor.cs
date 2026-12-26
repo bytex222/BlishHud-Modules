@@ -69,6 +69,8 @@ namespace Bytex.InventoryCleanup.Advice
         // Refining is advised only for a gain of at least this (copper) and this share of the ingredients' worth, a craft.
         private const int MinRefineGain = 100;
         private const double MinRefineGainShare = 0.05;
+        // An unopened container that sells for this much (copper, after fees) is sold when what's in it can't be priced.
+        private const int UnopenedWorthSelling = 10000;
         // The game's stack size, and the step material storage grows by.
         private const int StackSize = 250;
         // The game's own words for an item kept only for a collection (gw2stacks' Delete rule); English only.
@@ -189,7 +191,8 @@ namespace Bytex.InventoryCleanup.Advice
                 && main.Advice != AdviceKind.UseToUnlock && main.Also.All(a => a.Advice != AdviceKind.UseToUnlock))
                 main.Also.Insert(0, new Verdict(AdviceKind.UseToUnlock, "Equip it to add its skin to your wardrobe; it becomes bound to you."));
             AddAlternatives(main, item);
-            // Delete is advised only when nothing else is: with any other advice, that comes first and Delete goes.
+            // Delete is advised only when nothing else is: with any other advice, that comes first and Delete goes (only an
+            // unlocked skin item, in Unlock, lists it under its Use).
             if (main.Advice == AdviceKind.Delete && main.Also.Count > 0)
             {
                 var first = main.Also[0];
@@ -378,7 +381,14 @@ namespace Bytex.InventoryCleanup.Advice
             // A collection may still want it, unlocked or not.
             var collection = Collection(item, slot);
             if (collection?.Advice == AdviceKind.AddToCollection) return collection;
-            return Disposal(item, slot, $"You've already unlocked {(what == "skins" ? "these skins" : "this " + what.Substring(what.IndexOf(' ') + 1))}.");
+            string have = $"You've already unlocked {(what == "skins" ? "these skins" : "this " + what.Substring(what.IndexOf(' ') + 1))}.";
+            var disposal = Disposal(item, slot, have);
+            if (disposal.Advice != AdviceKind.Delete || !(details?.Skins?.Count > 0)) return disposal;
+            // A skin item still puts its look on gear without a transmutation charge, so deleting it is only the other choice.
+            var apply = new Verdict(AdviceKind.Use, $"{have} Use it to put the look on gear you're wearing without a transmutation charge.");
+            if (GemStoreText(item) == null)
+                apply.Also.Add(new Verdict(AdviceKind.Delete, "If you don't want the look on any gear: it can't be sold or salvaged."));
+            return apply;
         }
 
         private bool Known(string kind) => _in.Account.HasUnlocks && !_in.Account.Unlocks.Failed.Contains(kind);
@@ -412,6 +422,9 @@ namespace Bytex.InventoryCleanup.Advice
                     {
                         Collections = needed.Select(n => n.Name).Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
                     };
+                // A consumable still does what it did before the collection (a potion, food): the later rules decide.
+                if (item.Type == "Consumable" && (item.Details?.Type == "Food" || item.Details?.Type == "Utility"
+                                                  || Clean(item.Description) is string does && does.Length > 0 && does != CollectionOnlyText)) return null;
                 return Disposal(item, slot, CollectionsDone(uses));
             }
 
@@ -549,12 +562,16 @@ namespace Bytex.InventoryCleanup.Advice
             if (!(item.HasFlag("BulkConsume") || details == "Currency" || details == "RandomUnlock" || details == "MountRandomUnlock" || IsBooster(item)))
                 return null;
             string what = Clean(item.Description);
-            return new Verdict(AdviceKind.Use, string.IsNullOrEmpty(what) ? "Use it: it turns into what it gives." : $"Use it. {what}");
+            if (!string.IsNullOrEmpty(what)) return new Verdict(AdviceKind.Use, $"Use it. {what}");
+            return new Verdict(AdviceKind.Use, IsBooster(item) ? "Use it for its boost, which lasts a limited time."
+                : details == "Booze" ? "Drink it: it's alcohol, which counts toward drinking achievements."
+                : "Use it: it turns into what it gives.");
         }
 
         /// <summary>
         /// A container: opened, unless it needs a key, or it sells unopened for more than everything in it fetches
-        /// (known only when the wiki says it always gives all of it, and each part is traded).
+        /// (known only when the wiki says it always gives all of it, and each part is traded), or, when that isn't known, for
+        /// <see cref="UnopenedWorthSelling"/> or more.
         /// </summary>
         private Verdict Container(ItemInfo item, Slot slot)
         {
@@ -562,11 +579,18 @@ namespace Bytex.InventoryCleanup.Advice
             if (item.Details?.Type == "OpenUI")
                 return new Verdict(AdviceKind.Keep, "It needs a key to open.");
             const string open = "A container: open it to see what's inside.";
-            if (!Tradeable(item, slot) || !(TradingPostValue(item.Id) is int unopened)
-                || !_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.ContentParts == null) return new Verdict(AdviceKind.Open, open);
+            if (!Tradeable(item, slot) || !(TradingPostValue(item.Id) is int unopened)) return new Verdict(AdviceKind.Open, open);
+            // Opening it can't be undone, so one worth a lot is sold rather than opened for something unknown.
+            Verdict Unpriced() => unopened >= UnopenedWorthSelling
+                ? new Verdict(AdviceKind.SellOnTradingPost, $"Unopened it sells for {Advices.Coins(unopened)} after fees; not everything in it can be priced.")
+                {
+                    Also = { new Verdict(AdviceKind.Open, "Open it if you want what it may give more than the coin.") },
+                }
+                : new Verdict(AdviceKind.Open, open);
+            if (!_in.Wiki.TryGetValue(item.Id, out var wiki) || wiki.ContentParts == null) return Unpriced();
 
             var certain = wiki.ContentParts.Where(p => p.Guaranteed).ToList();
-            if (certain.Count == 0) return new Verdict(AdviceKind.Open, open);
+            if (certain.Count == 0) return Unpriced();
             int worth = 0;
             bool allPriced = true;
             foreach (var part in certain)
@@ -581,7 +605,7 @@ namespace Bytex.InventoryCleanup.Advice
                 {
                     Also = { new Verdict(AdviceKind.Open, $"Open it: what's in it fetches {Advices.Coins(worth)}.") },
                 };
-            if (worth <= 0) return new Verdict(AdviceKind.Open, open);
+            if (worth <= 0 || !everything && unopened > worth && unopened >= UnopenedWorthSelling) return Unpriced();
             return new Verdict(AdviceKind.Open, everything
                 ? $"What's in it fetches {Advices.Coins(worth)}, more than the {Advices.Coins(unopened)} it sells for unopened."
                 : $"What it always gives fetches at least {Advices.Coins(worth)}; unopened it sells for {Advices.Coins(unopened)}.");
@@ -900,8 +924,9 @@ namespace Bytex.InventoryCleanup.Advice
             if (!CanVendor(item) || item.VendorValue <= 0 || Tradeable(item, slot)) return null;
             if (UsedInCrafting(item) || _in.Wiki.TryGetValue(item.Id, out var wiki) && wiki.SeasonalEvent != null) return null;
             if (!item.AlwaysBound && slot.Binding == null) return null; // tradeable but unpriced: leave it
-            // Account-bound items with a vendor price and no other use the data knows of.
-            if (!string.IsNullOrEmpty(Clean(item.Description)) && (item.Type == "Trophy" || item.Type == "Gizmo")) return null;
+            // Account-bound items with a vendor price and no other use the data knows of. A description says what it's for
+            // (a consumable's buff, say), which Play to Use gives.
+            if (!string.IsNullOrEmpty(Clean(item.Description)) && (item.Type == "Trophy" || item.Type == "Gizmo" || item.Type == "Consumable")) return null;
             return new Verdict(AdviceKind.SellToVendor, Noted(BoundNote(item, slot), $"Its only use is selling it to a vendor, for {Advices.Coins(item.VendorValue)}."));
         }
 
@@ -928,7 +953,8 @@ namespace Bytex.InventoryCleanup.Advice
 
         /// <summary>
         /// When no rule applies: kept if it's used in crafting (with its sale listed under it); else whatever still brings
-        /// something, even under Sell on Trading Post From: the Trading Post, a vendor, using it up; else kept.
+        /// something, even under Sell on Trading Post From: the Trading Post, a vendor (using a consumable listed under them),
+        /// using it up; else kept.
         /// </summary>
         private Verdict Leftover(ItemInfo item, Slot slot)
         {
@@ -941,11 +967,15 @@ namespace Bytex.InventoryCleanup.Advice
                     keep.Also.Add(new Verdict(AdviceKind.SellOnTradingPost, $"If you won't craft with it: it sells for {Advices.Coins(each)} after fees."));
                 return keep;
             }
+            // A consumable (a tonic, say) can also just be used.
+            string does = item.Type == "Consumable" ? Clean(item.Description) : null;
+            var use = string.IsNullOrEmpty(does) ? new Verdict[0] : new[] { new Verdict(AdviceKind.Use, $"Use it. {does}") };
+            string unused = use.Length > 0 ? "" : "Nothing else uses it. ";
             if (tradingPost is int value && value > vendor)
                 return new Verdict(AdviceKind.SellOnTradingPost,
-                    $"Nothing else uses it. It sells for only {Advices.Coins(value)} after fees, under Sell on Trading Post From ({Advices.Coins(_options.SellThreshold)}), but that's the most it brings.");
+                    $"{unused}It sells for only {Advices.Coins(value)} after fees, under Sell on Trading Post From ({Advices.Coins(_options.SellThreshold)}), but that's the most it brings.") { Also = use.ToList() };
             if (vendor > 0)
-                return new Verdict(AdviceKind.SellToVendor, Noted(BoundNote(item, slot), $"Nothing else uses it: a vendor pays {Advices.Coins(vendor)}."));
+                return new Verdict(AdviceKind.SellToVendor, Noted(BoundNote(item, slot), $"{unused}A vendor pays {Advices.Coins(vendor)}.")) { Also = use.ToList() };
             if (item.Type == "Consumable")
                 return new Verdict(AdviceKind.Use, "Double-click it to use it up: the data doesn't say what else it's for.");
             return new Verdict(AdviceKind.Keep, "Nothing in the data says what it's for, so keep it for now: Open Wiki, in its menu, says more.");
@@ -980,6 +1010,9 @@ namespace Bytex.InventoryCleanup.Advice
                 return Convert(item, slot) is Verdict convert && convert.Advice == AdviceKind.Convert
                     ? new Verdict(AdviceKind.Convert, $"{why} {convert.Reason}")
                     : new Verdict(AdviceKind.Keep, $"{why} It may still be useful in play, though: {does}");
+            // Worth less than Sell on Trading Post From, but it can be sold.
+            if (Tradeable(item, slot) && TradingPostValue(item.Id) is int little && little > 0)
+                return new Verdict(AdviceKind.SellOnTradingPost, $"{why} It sells for only {Advices.Coins(little)} after fees, but nothing else brings anything for it.");
             return new Verdict(AdviceKind.Delete, $"{why} It can't be sold or salvaged.");
         }
 
